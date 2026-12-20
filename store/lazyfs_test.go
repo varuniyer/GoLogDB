@@ -19,7 +19,7 @@ func TestPowerCutLazyFS(t *testing.T) {
 		t.Fatal(err)
 	}
 	clearCache := func() error {
-		if err := os.WriteFile(pipe, []byte("lazyfs::clearCache-cache\n"), 0); err != nil {
+		if err := os.WriteFile(pipe, []byte("lazyfs::clear-cache\n"), 0); err != nil {
 			return err
 		}
 		time.Sleep(500 * time.Millisecond)
