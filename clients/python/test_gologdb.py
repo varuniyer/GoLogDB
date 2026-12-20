@@ -7,113 +7,112 @@ import subprocess
 import tempfile
 import time
 import unittest
+from typing import final, override
 
 import gologdb
 
 ADMIN_PASSWORD = "the administrative password"
 
 
-# setUpModule sets the server's port and the files that hold its certificate and another certificate.
-port: int
-ca_file: str
-other_ca_file: str
-
-
-def setUpModule() -> None:
-    """Starts the server that every test connects to and creates the credentials of two projects."""
-    global port, ca_file, other_ca_file
-    directory = tempfile.TemporaryDirectory()
-    unittest.addModuleCleanup(directory.cleanup)
-
-    def path(name: str) -> str:
-        return os.path.join(directory.name, name)
-
-    os.mkdir(path("data"))
-    # "gologdb hash" reads the password from a terminal alone, which a pseudoterminal's line stands for.
-    typing_end, terminal = pty.openpty()
-    _ = os.write(typing_end, (ADMIN_PASSWORD + "\n").encode())
-    with open(path("hash"), "w") as hash_file:
-        _ = subprocess.run(
-            [os.environ["GOLOGDB_BINARY"], "hash"],
-            stdin=terminal,
-            stdout=hash_file,
-            stderr=subprocess.DEVNULL,
-            check=True,
-        )
-    os.close(terminal)
-    os.close(typing_end)
-    for name in ("certificate", "other"):
-        _ = subprocess.run(
-            [
-                "openssl",
-                "req",
-                "-x509",
-                "-newkey",
-                "ec",
-                "-pkeyopt",
-                "ec_paramgen_curve:P-256",
-                "-nodes",
-                "-days",
-                "1",
-                "-subj",
-                "/CN=gologdb test",
-                "-addext",
-                "subjectAltName=IP:127.0.0.1",
-                "-keyout",
-                path(name + "-key.pem"),
-                "-out",
-                path(name + ".pem"),
-            ],
-            check=True,
-            capture_output=True,
-        )
-    ca_file = path("certificate.pem")
-    other_ca_file = path("other.pem")
-    log_end, server_end = os.pipe()
-    server = subprocess.Popen(
-        [
-            os.environ["GOLOGDB_BINARY"],
-            "-data",
-            path("data"),
-            "-admin-password-hash",
-            path("hash"),
-            "-certificate",
-            ca_file,
-            "-key",
-            path("certificate-key.pem"),
-            "-listen",
-            "127.0.0.1:0",
-        ],
-        stderr=server_end,
-    )
-    os.close(server_end)
-    log = open(log_end)
-    # The cleanups run in the reverse of this order, so the server ends before its directory goes.
-    unittest.addModuleCleanup(log.close)
-    unittest.addModuleCleanup(server.wait)
-    unittest.addModuleCleanup(server.kill)
-    # The server's first log line ends with its address and a period.
-    port = int(log.readline().rstrip(".\n").rsplit(":", 1)[1])
-    with connect("admin", ADMIN_PASSWORD) as admin:
-        admin.set_credential("one", "the password of one")
-        admin.set_credential("two", "the password of two")
-
-
-def connect(name: str, password: str) -> gologdb.Client:
-    return gologdb.Client("127.0.0.1", port, name, password, ca_file=ca_file)
-
-
+@final
 class ClientTest(unittest.TestCase):
-    def connect_to_emptied_project(self) -> gologdb.Client:
-        """Returns a connection as the project one, whose keys it deletes first."""
-        client = connect("one", "the password of one")
-        self.addCleanup(client.close)
-        for entry in list(client.scan(keys_only=True)):
-            _ = client.delete(entry.key)
-        return client
+    @classmethod
+    @override
+    def setUpClass(cls) -> None:
+        """Starts the server that every test connects to, creates two credentials, and connects with one."""
+        cls.directory = tempfile.TemporaryDirectory()
+
+        def path(name: str) -> str:
+            return os.path.join(cls.directory.name, name)
+
+        os.mkdir(path("data"))
+        # "gologdb hash" reads the password from a terminal alone, which a pseudoterminal's line stands for.
+        typing_end, terminal = pty.openpty()
+        _ = os.write(typing_end, (ADMIN_PASSWORD + "\n").encode())
+        with open(path("hash"), "w") as hash_file:
+            _ = subprocess.run(
+                [os.environ["GOLOGDB_BINARY"], "hash"],
+                stdin=terminal,
+                stdout=hash_file,
+                stderr=subprocess.DEVNULL,
+                check=True,
+            )
+        os.close(terminal)
+        os.close(typing_end)
+        for name in ("certificate", "other"):
+            _ = subprocess.run(
+                [
+                    "openssl",
+                    "req",
+                    "-x509",
+                    "-newkey",
+                    "ec",
+                    "-pkeyopt",
+                    "ec_paramgen_curve:P-256",
+                    "-nodes",
+                    "-days",
+                    "1",
+                    "-subj",
+                    "/CN=gologdb test",
+                    "-addext",
+                    "subjectAltName=IP:127.0.0.1",
+                    "-keyout",
+                    path(name + "-key.pem"),
+                    "-out",
+                    path(name + ".pem"),
+                ],
+                check=True,
+                capture_output=True,
+            )
+        cls.ca_file = path("certificate.pem")
+        cls.other_ca_file = path("other.pem")
+        log_end, server_end = os.pipe()
+        cls.server = subprocess.Popen(
+            [
+                os.environ["GOLOGDB_BINARY"],
+                "-data",
+                path("data"),
+                "-admin-password-hash",
+                path("hash"),
+                "-certificate",
+                cls.ca_file,
+                "-key",
+                path("certificate-key.pem"),
+                "-listen",
+                "127.0.0.1:0",
+            ],
+            stderr=server_end,
+        )
+        os.close(server_end)
+        cls.log = open(log_end)
+        # The server's first log line ends with its address and a period.
+        cls.port = int(cls.log.readline().rstrip(".\n").rsplit(":", 1)[1])
+        with cls.connect("admin", ADMIN_PASSWORD) as admin:
+            admin.set_credential("one", "the password of one")
+            admin.set_credential("two", "the password of two")
+        cls.client = cls.connect("one", "the password of one")
+
+    @classmethod
+    @override
+    def tearDownClass(cls) -> None:
+        cls.client.close()
+        cls.server.kill()
+        _ = cls.server.wait()
+        cls.log.close()
+        cls.directory.cleanup()
+
+    @classmethod
+    def connect(cls, name: str, password: str) -> gologdb.Client:
+        return gologdb.Client("127.0.0.1", cls.port, name, password, ca_file=cls.ca_file)
+
+    @override
+    def setUp(self) -> None:
+        """Deletes the keys of the project one, as which every test shares one connection."""
+        for entry in list(self.client.scan(keys_only=True)):
+            _ = self.client.delete(entry.key)
 
     def test_get_put_delete(self) -> None:
-        c = self.connect_to_emptied_project()
+        c = self.client
         self.assertIsNone(c.get(b"k"))
         self.assertIsNone(c.version(b"k"))
         first = c.put(b"k", b"v")
@@ -128,7 +127,7 @@ class ClientTest(unittest.TestCase):
         self.assertIsNone(c.get(b"k"))
 
     def test_multi_get_and_scan_across_pages(self) -> None:
-        c = self.connect_to_emptied_project()
+        c = self.client
         megabyte = b"v" * (1 << 20)
         keys = [b"k%02d" % number for number in range(20)]
         versions = c.put_many([(key, megabyte) for key in keys])
@@ -147,7 +146,7 @@ class ClientTest(unittest.TestCase):
         self.assertEqual(list(c.scan(limit=0)), [])
 
     def test_counts(self) -> None:
-        c = self.connect_to_emptied_project()
+        c = self.client
         _ = c.put_many([(b"a/1", b""), (b"a/2", b""), (b"b/1", b""), (b"c", b"")])
         self.assertEqual(c.count(), 4)
         self.assertEqual(c.count(b"a/"), 2)
@@ -155,7 +154,7 @@ class ClientTest(unittest.TestCase):
         self.assertEqual(c.count_by_length(b"", 1), [(b"a", 2), (b"b", 1), (b"c", 1)])
 
     def test_transaction(self) -> None:
-        c = self.connect_to_emptied_project()
+        c = self.client
         first = c.put(b"k", b"v")
         self.assertIsNone(c.transaction([gologdb.AtVersion(b"k", first + 1)], [gologdb.Delete(b"k")]))
         self.assertIsNone(c.transaction([gologdb.Absent(b"k")], [gologdb.Delete(b"k")]))
@@ -180,7 +179,7 @@ class ClientTest(unittest.TestCase):
         self.assertIsNone(c.get(b"z"))
 
     def test_lease(self) -> None:
-        c = self.connect_to_emptied_project()
+        c = self.client
         before = time.time_ns()
         taken = c.lease(b"lease", b"me", 60_000)
         self.assertTrue(taken.taken)
@@ -191,9 +190,9 @@ class ClientTest(unittest.TestCase):
         self.assertTrue(c.lease(b"lease", b"you", 1).taken)
 
     def test_projects_and_credentials(self) -> None:
-        c = self.connect_to_emptied_project()
+        c = self.client
         version_of_one = c.put(b"k", b"of one")
-        with connect("two", "the password of two") as two:
+        with self.connect("two", "the password of two") as two:
             self.assertIsNone(two.get(b"k"))
             self.assertEqual(list(two.scan()), [])
             with self.assertRaises(gologdb.ServerError) as raised:
@@ -201,17 +200,17 @@ class ClientTest(unittest.TestCase):
             self.assertEqual(raised.exception.status, 3)
         for name, password in (("one", "the password of two"), ("three", "the password of one"), ("admin", "")):
             with self.assertRaises(gologdb.ServerError) as raised:
-                _ = connect(name, password)
+                _ = self.connect(name, password)
             self.assertEqual(raised.exception.status, 4)
-        with connect("admin", ADMIN_PASSWORD) as admin:
+        with self.connect("admin", ADMIN_PASSWORD) as admin:
             self.assertEqual(admin.list_credentials(), ["one", "two"])
             admin.set_credential("three", "first")
-            with connect("three", "first") as replaced:
+            with self.connect("three", "first") as replaced:
                 version_of_three = replaced.put(b"k", b"of three")
                 admin.set_credential("three", "second")
                 with self.assertRaises(OSError):
                     _ = replaced.get(b"k")
-            with connect("three", "second") as three:
+            with self.connect("three", "second") as three:
                 self.assertEqual(three.get(b"k"), gologdb.Entry(b"k", b"of three", version_of_three))
             with self.assertRaises(gologdb.ServerError) as raised:
                 _ = admin.delete_project_keys("three")
@@ -224,9 +223,9 @@ class ClientTest(unittest.TestCase):
 
     def test_certificate_checks(self) -> None:
         with self.assertRaises(ssl.SSLCertVerificationError):
-            _ = gologdb.Client("127.0.0.1", port, "one", "the password of one", ca_file=other_ca_file)
+            _ = gologdb.Client("127.0.0.1", self.port, "one", "the password of one", ca_file=self.other_ca_file)
         with self.assertRaises(ssl.SSLCertVerificationError):
-            _ = gologdb.Client("localhost", port, "one", "the password of one", ca_file=ca_file)
+            _ = gologdb.Client("localhost", self.port, "one", "the password of one", ca_file=self.ca_file)
 
 
 if __name__ == "__main__":
