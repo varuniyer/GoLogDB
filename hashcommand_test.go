@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"fmt"
 	"io"
@@ -25,10 +26,10 @@ func terminalSettings(t *testing.T, pts *os.File) (settings syscall.Termios) {
 	return settings
 }
 
-// startHashOnTerminal runs the hash command in a session whose terminal is a new pseudoterminal and
-// returns once the command has printed its prompt. ptmx is the end that a terminal emulator holds, pts
-// is the end that the command reads, and before holds the settings that pts had before the command.
-func startHashOnTerminal(t *testing.T, built string) (hashing *exec.Cmd, ptmx, pts *os.File, before syscall.Termios, printed *bytes.Buffer) {
+// startHashOnTerminal starts a command that runs the hash command, in a session whose terminal is a new
+// pseudoterminal, and returns once the prompt is printed. ptmx is the end that a terminal emulator holds,
+// pts is the end that the command reads, and before holds the settings that pts had before the command.
+func startHashOnTerminal(t *testing.T, hashing *exec.Cmd) (ptmx, pts *os.File, before syscall.Termios, prompted io.Reader, printed *bytes.Buffer) {
 	t.Helper()
 	ptmx, err := os.OpenFile("/dev/ptmx", os.O_RDWR|syscall.O_NOCTTY, 0)
 	if err != nil {
@@ -49,11 +50,11 @@ func startHashOnTerminal(t *testing.T, built string) (hashing *exec.Cmd, ptmx, p
 	if before = terminalSettings(t, pts); before.Lflag&syscall.ECHO == 0 {
 		t.Fatal("a new pseudoterminal has its echo off")
 	}
-	hashing, printed = exec.Command(built, "hash"), new(bytes.Buffer)
+	printed = new(bytes.Buffer)
 	hashing.Stdin, hashing.Stdout = pts, printed
 	// The session makes the pseudoterminal the command's controlling terminal, so a typed Ctrl-C signals it.
 	hashing.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true}
-	prompted, err := hashing.StderrPipe()
+	prompted, err = hashing.StderrPipe()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,11 +66,12 @@ func startHashOnTerminal(t *testing.T, built string) (hashing *exec.Cmd, ptmx, p
 	if _, err := io.ReadFull(prompted, prompt); err != nil || string(prompt) != "Password: " {
 		t.Fatalf("the hash command prompted with %q, %v", prompt, err)
 	}
-	return hashing, ptmx, pts, before, printed
+	return ptmx, pts, before, prompted, printed
 }
 
 func TestHashReadsATypedPasswordWithTheEchoOff(t *testing.T) {
-	hashing, ptmx, pts, before, printed := startHashOnTerminal(t, buildBinary(t))
+	hashing := exec.Command(buildBinary(t), "hash")
+	ptmx, pts, before, _, printed := startHashOnTerminal(t, hashing)
 	if waiting := terminalSettings(t, pts); waiting.Lflag&syscall.ECHO != 0 {
 		t.Fatalf("the terminal's local flags are %#o while the prompt waits", waiting.Lflag)
 	}
@@ -105,7 +107,8 @@ func TestHashRestoresTheTerminalWhenASignalEndsIt(t *testing.T) {
 		"SIGHUP":         func(hashing *exec.Cmd, _ *os.File) error { return hashing.Process.Signal(syscall.SIGHUP) },
 	} {
 		t.Run(name, func(t *testing.T) {
-			hashing, ptmx, pts, before, printed := startHashOnTerminal(t, built)
+			hashing := exec.Command(built, "hash")
+			ptmx, pts, before, _, printed := startHashOnTerminal(t, hashing)
 			if waiting := terminalSettings(t, pts); waiting.Lflag&syscall.ECHO != 0 {
 				t.Fatalf("the terminal's local flags are %#o while the prompt waits", waiting.Lflag)
 			}
@@ -122,6 +125,65 @@ func TestHashRestoresTheTerminalWhenASignalEndsIt(t *testing.T) {
 				t.Fatalf("the terminal's settings are %+v after the signal and were %+v before the command", after, before)
 			}
 		})
+	}
+}
+
+func TestHashStopsAtATypedCtrlZWithTheTerminalsSettings(t *testing.T) {
+	stopsRead, stopsWrite, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stopsRead.Close()
+	// TestMain runs these arguments as a shell with job control, which writes the hash command's process
+	// number and then the signal of each of its stops to its file 3.
+	shell := exec.Command(os.Args[0], "job-control-shell", buildBinary(t))
+	shell.ExtraFiles = []*os.File{stopsWrite}
+	ptmx, pts, before, prompted, printed := startHashOnTerminal(t, shell)
+	stopsWrite.Close()
+	stops := bufio.NewReader(stopsRead)
+	var hashing, stopSignal int
+	if _, err := fmt.Fscanln(stops, &hashing); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ptmx.WriteString("\x1a"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fmt.Fscanln(stops, &stopSignal); err != nil || syscall.Signal(stopSignal) != syscall.SIGTSTP {
+		t.Fatalf("the shell saw the hash command stop under the signal %d, %v", stopSignal, err)
+	}
+	if stopped := terminalSettings(t, pts); stopped != before {
+		t.Fatalf("the terminal's settings are %+v while the command is stopped and were %+v before it", stopped, before)
+	}
+	// A shell may change the terminal's settings while a job is stopped, as this erase character stands for.
+	changed := before
+	changed.Cc[syscall.VERASE] = 'H' - '@'
+	if _, _, errno := syscall.Syscall(syscall.SYS_IOCTL, pts.Fd(), syscall.TCSETS, uintptr(unsafe.Pointer(&changed))); errno != 0 {
+		t.Fatal(errno)
+	}
+	if err := syscall.Kill(hashing, syscall.SIGCONT); err != nil {
+		t.Fatal(err)
+	}
+	prompt := make([]byte, len("Password: "))
+	if _, err := io.ReadFull(prompted, prompt); err != nil || string(prompt) != "Password: " {
+		t.Fatalf("the continued hash command prompted with %q, %v", prompt, err)
+	}
+	withoutEcho := changed
+	withoutEcho.Lflag &^= syscall.ECHO
+	if continued := terminalSettings(t, pts); continued != withoutEcho {
+		t.Fatalf("the terminal's settings are %+v while the continued command waits, and %+v are the changed settings without the echo", continued, withoutEcho)
+	}
+	if _, err := ptmx.WriteString(typedPassword + "\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := shell.Wait(); err != nil {
+		t.Fatal(err)
+	}
+	check, err := readPasswordHash(strings.TrimSuffix(printed.String(), "\n"))
+	if err != nil || !check.accepts(typedPassword) {
+		t.Fatalf("the hash command printed %q, which reads with %v", printed, err)
+	}
+	if after := terminalSettings(t, pts); after != changed {
+		t.Fatalf("the terminal's settings are %+v after the command and were %+v when it continued", after, changed)
 	}
 }
 

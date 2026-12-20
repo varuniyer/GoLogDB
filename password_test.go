@@ -3,13 +3,36 @@ package main
 import (
 	"crypto/sha256"
 	"encoding/base64"
+	"fmt"
+	"log"
 	"os"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
 
 func TestMain(m *testing.M) {
+	// Under these arguments the process is a shell with job control: it runs the hash command in a foreground
+	// process group of its own and writes the command's process number and each stop's signal to its file 3.
+	if len(os.Args) == 3 && os.Args[1] == "job-control-shell" {
+		hashing, err := syscall.ForkExec(os.Args[2], []string{os.Args[2], "hash"}, &syscall.ProcAttr{Files: []uintptr{0, 1, 2}, Sys: &syscall.SysProcAttr{Foreground: true}})
+		if err != nil {
+			log.Fatal(err)
+		}
+		stops := os.NewFile(3, "stops")
+		fmt.Fprintln(stops, hashing)
+		for {
+			var status syscall.WaitStatus
+			if _, err := syscall.Wait4(hashing, &status, syscall.WUNTRACED, nil); err != nil {
+				log.Fatal(err)
+			}
+			if !status.Stopped() {
+				os.Exit(status.ExitStatus())
+			}
+			fmt.Fprintln(stops, int(status.StopSignal()))
+		}
+	}
 	// The tests hash many passwords, and a hash carries its own count for the checks.
 	hashIterations = 20000
 	os.Exit(m.Run())

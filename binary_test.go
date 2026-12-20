@@ -58,7 +58,8 @@ func runBinary(t *testing.T, built string, arguments ...string) (process *exec.C
 
 func TestTheBinaryServesTLSUnderAHashThatItPrinted(t *testing.T) {
 	built, directory := buildBinary(t), t.TempDir()
-	hashing, ptmx, _, _, hash := startHashOnTerminal(t, built)
+	hashing := exec.Command(built, "hash")
+	ptmx, _, _, _, hash := startHashOnTerminal(t, hashing)
 	if _, err := ptmx.WriteString(adminPassword + "\n"); err != nil {
 		t.Fatal(err)
 	}

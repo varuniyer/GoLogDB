@@ -12,6 +12,7 @@ import (
 	"net/netip"
 	"os"
 	"os/signal"
+	"runtime"
 	"strings"
 	"syscall"
 	"unsafe"
@@ -21,31 +22,52 @@ import (
 
 func main() {
 	if len(os.Args) == 2 && os.Args[1] == "hash" {
-		var settings syscall.Termios
-		if _, _, errno := syscall.Syscall(syscall.SYS_IOCTL, os.Stdin.Fd(), syscall.TCGETS, uintptr(unsafe.Pointer(&settings))); errno != 0 {
-			log.Fatal("Standard input must be a terminal, because \"gologdb hash\" reads the password there with the echo off.")
-		}
-		// A signal waits in the channel until the terminal has its settings again.
-		signals := make(chan os.Signal, 1)
+		// A signal waits in its channel until the terminal has its settings again.
+		signals, stops := make(chan os.Signal, 1), make(chan os.Signal, 1)
 		signal.Notify(signals, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
-		withoutEcho := settings
-		withoutEcho.Lflag &^= syscall.ECHO
-		if _, _, errno := syscall.Syscall(syscall.SYS_IOCTL, os.Stdin.Fd(), syscall.TCSETS, uintptr(unsafe.Pointer(&withoutEcho))); errno != 0 {
-			log.Fatal(errno)
-		}
-		fmt.Fprint(os.Stderr, "Password: ")
-		lines := make(chan string, 1)
-		go func() {
-			line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
-			lines <- line
-		}()
+		signal.Notify(stops, syscall.SIGTSTP)
+		var lines chan string
 		var password string
 		var received os.Signal
-		select {
-		case password = <-lines:
-		case received = <-signals:
+		var errno syscall.Errno
+		for stopped := true; stopped; {
+			// The settings are read after each stop, because a shell can change them while the command is stopped.
+			var settings syscall.Termios
+			if _, _, errno := syscall.Syscall(syscall.SYS_IOCTL, os.Stdin.Fd(), syscall.TCGETS, uintptr(unsafe.Pointer(&settings))); errno != 0 {
+				log.Fatal("Standard input must be a terminal, because \"gologdb hash\" reads the password there with the echo off.")
+			}
+			withoutEcho := settings
+			withoutEcho.Lflag &^= syscall.ECHO
+			if _, _, errno := syscall.Syscall(syscall.SYS_IOCTL, os.Stdin.Fd(), syscall.TCSETS, uintptr(unsafe.Pointer(&withoutEcho))); errno != 0 {
+				log.Fatal(errno)
+			}
+			fmt.Fprint(os.Stderr, "Password: ")
+			if lines == nil {
+				lines = make(chan string, 1)
+				go func() {
+					line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
+					lines <- line
+				}()
+			}
+			stopped = false
+			select {
+			case password = <-lines:
+			case received = <-signals:
+			case <-stops:
+				stopped = true
+			}
+			_, _, errno = syscall.Syscall(syscall.SYS_IOCTL, os.Stdin.Fd(), syscall.TCSETS, uintptr(unsafe.Pointer(&settings)))
+			if stopped {
+				// os/signal keeps its handler for SIGTSTP once Notify names it, so the kernel gets the default action
+				// for this stop alone. It delivers a signal that a thread sends to itself before the call returns.
+				var defaultAction, notifyingAction [4]uintptr
+				runtime.LockOSThread()
+				syscall.Syscall6(syscall.SYS_RT_SIGACTION, uintptr(syscall.SIGTSTP), uintptr(unsafe.Pointer(&defaultAction)), uintptr(unsafe.Pointer(&notifyingAction)), 8, 0, 0)
+				syscall.Tgkill(syscall.Getpid(), syscall.Gettid(), syscall.SIGTSTP)
+				syscall.Syscall6(syscall.SYS_RT_SIGACTION, uintptr(syscall.SIGTSTP), uintptr(unsafe.Pointer(&notifyingAction)), 0, 8, 0, 0)
+				runtime.UnlockOSThread()
+			}
 		}
-		_, _, errno := syscall.Syscall(syscall.SYS_IOCTL, os.Stdin.Fd(), syscall.TCSETS, uintptr(unsafe.Pointer(&settings)))
 		// The typed line end stays hidden while the echo is off, so standard error gets one here.
 		fmt.Fprintln(os.Stderr)
 		if received != nil {
