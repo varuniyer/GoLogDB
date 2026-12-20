@@ -17,12 +17,14 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # GOTOOLCHAIN makes every later step run the Go release that go.mod names, whichever Go the runner holds.
+      - &install-newest-go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+          check-latest: true
+          cache: false
       - &take-newest-modules
         run: |
-          toolchain=$(sed -n 's/^toolchain //p' go.mod)
-          echo "GOTOOLCHAIN=$toolchain" >> "$GITHUB_ENV"
-          export GOTOOLCHAIN=$toolchain
           go get -u -t ./...
           go mod tidy
       - run: test -z "$(gofmt -l .)"
@@ -38,6 +40,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - *checkout
+      - *install-newest-go
       - *take-newest-modules
       - run: CGO_ENABLED=1 go test -race -timeout 40m ./...
   fuzz:
@@ -48,6 +51,7 @@ jobs:
         target: [FuzzReplay, FuzzReplayFramed, FuzzMutatedLog]
     steps:
       - *checkout
+      - *install-newest-go
       - *take-newest-modules
       - run: go test -run '^$' -fuzz '^${{ matrix.target }}$' -fuzztime 60s ./store
   power-cut-flakey:
@@ -61,6 +65,7 @@ jobs:
       GOLOGDB_POWERCUT_FILE_SYSTEM: ${{ matrix.file-system }}
     steps:
       - *checkout
+      - *install-newest-go
       - *take-newest-modules
       - run: sudo apt-get install --yes --no-install-recommends dmsetup xfsprogs
       - run: sudo modprobe dm-flakey
@@ -80,6 +85,7 @@ jobs:
       CMAKE_POLICY_VERSION_MINIMUM: '3.5'
     steps:
       - *checkout
+      - *install-newest-go
       - *take-newest-modules
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
