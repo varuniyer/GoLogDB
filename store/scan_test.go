@@ -80,7 +80,7 @@ func TestKeysOnlyScanListsAKeyWithADamagedValue(t *testing.T) {
 }
 
 // TestScanMatchesAMap scans prefixes forward and in reverse, with and without a limit, after random
-// commits.
+// commits. Half of the scans resume after a random key, which the store holds or lacks.
 func TestScanMatchesAMap(t *testing.T) {
 	s, err := openOn(newMemFS(nil), "d")
 	if err != nil {
@@ -100,13 +100,19 @@ func TestScanMatchesAMap(t *testing.T) {
 		if selected.Reverse {
 			slices.Reverse(expected)
 		}
+		if random.IntN(2) == 0 {
+			selected.Resume, selected.After = true, []byte([]string{"", "k", "k1", "k15", "k150", "k29", "k3", "z"}[random.IntN(8)])
+			expected = slices.DeleteFunc(expected, func(entry Entry) bool {
+				return bytes.Compare(entry.Key, selected.After) != map[bool]int{false: 1, true: -1}[selected.Reverse]
+			})
+		}
 		limit := random.IntN(12)
 		expectedMore := len(expected) > limit
 		expected = expected[:min(limit, len(expected))]
 		s.View(func(r Reader) error {
 			entries, more, err := r.Scan(selected, false, limit)
 			if err != nil || more != expectedMore || !slices.EqualFunc(entries, expected, func(a, b Entry) bool { return reflect.DeepEqual(a, b) }) {
-				t.Fatalf("Scan(%q, reverse %v, limit %d) = %v, %v, %v and the model holds %v", selected.Prefix, selected.Reverse, limit, entries, more, err, expected)
+				t.Fatalf("Scan(%+v, limit %d) = %v, %v, %v and the model holds %v", selected, limit, entries, more, err, expected)
 			}
 			return nil
 		})
