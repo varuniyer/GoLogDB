@@ -58,8 +58,11 @@ func (x *index) lastWithPrefix(prefix string) *node {
 	return at
 }
 
+// atOrAfter returns the first node whose key is key or sorts after it.
+func (x *index) atOrAfter(key string) *node { return x.before(key)[0].next[0] }
+
 func (x *index) find(key string) (*node, bool) {
-	found := x.before(key)[0].next[0]
+	found := x.atOrAfter(key)
 	return found, found != nil && found.key == key
 }
 

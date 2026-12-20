@@ -23,14 +23,14 @@ type Range struct {
 // lists a key whose value the disk damaged, and a Get of that key returns the error.
 func (r Reader) Scan(selected Range, keysOnly bool, limit int) (entries []Entry, more bool, err error) {
 	keys, prefix := &r.store.keys, string(selected.Prefix)
-	at, following := keys.before(prefix)[0].next[0], func(n *node) *node { return n.next[0] }
+	at, following := keys.atOrAfter(prefix), func(n *node) *node { return n.next[0] }
 	if selected.Reverse {
 		at, following = keys.lastWithPrefix(prefix), func(n *node) *node { return n.previous }
 	}
 	if after := string(selected.After); selected.Resume && selected.Reverse && after <= at.key {
 		at = keys.before(after)[0]
 	} else if selected.Resume && !selected.Reverse && after >= prefix {
-		if at = keys.before(after)[0].next[0]; at != nil && at.key == after {
+		if at = keys.atOrAfter(after); at != nil && at.key == after {
 			at = at.next[0]
 		}
 	}

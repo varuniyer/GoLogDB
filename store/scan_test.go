@@ -79,6 +79,22 @@ func TestKeysOnlyScanListsAKeyWithADamagedValue(t *testing.T) {
 	})
 }
 
+// A prefixed holds a prefix and the model's entries whose keys start with it, in key order.
+type prefixed struct {
+	prefix  []byte
+	entries []Entry
+}
+
+func randomPrefix(random *rand.Rand, model map[string]Entry) (drawn prefixed) {
+	drawn.prefix = []byte([]string{"", "k", "k0", "k1", "k2", "k29", "k3", "j", "l"}[random.IntN(9)])
+	for _, key := range slices.Sorted(maps.Keys(model)) {
+		if strings.HasPrefix(key, string(drawn.prefix)) {
+			drawn.entries = append(drawn.entries, model[key])
+		}
+	}
+	return drawn
+}
+
 // TestScanMatchesAMap scans prefixes forward and in reverse, with and without a limit, after random
 // commits. Half of the scans resume after a random key, which the store holds or lacks.
 func TestScanMatchesAMap(t *testing.T) {
@@ -90,13 +106,8 @@ func TestScanMatchesAMap(t *testing.T) {
 	model := map[string]Entry{}
 	for range 300 {
 		commitRandomly(t, s, random, model)
-		selected := Range{Prefix: []byte([]string{"", "k", "k0", "k1", "k2", "k29", "k3", "j", "l"}[random.IntN(9)]), Reverse: random.IntN(2) == 0}
-		var expected []Entry
-		for _, key := range slices.Sorted(maps.Keys(model)) {
-			if strings.HasPrefix(key, string(selected.Prefix)) {
-				expected = append(expected, model[key])
-			}
-		}
+		drawn := randomPrefix(random, model)
+		selected, expected := Range{Prefix: drawn.prefix, Reverse: random.IntN(2) == 0}, drawn.entries
 		if selected.Reverse {
 			slices.Reverse(expected)
 		}
