@@ -1,0 +1,416 @@
+package main
+
+import (
+	"bufio"
+	"encoding/binary"
+	"fmt"
+	"io"
+	"maps"
+	"math"
+	"net"
+	"net/netip"
+	"slices"
+	"strings"
+	"time"
+
+	"gologdb/store"
+)
+
+// These are the server's limits. A frame's length counts its body.
+const (
+	maxConnections         = 4096
+	authenticationDeadline = 10 * time.Second
+	idleTimeout            = 5 * time.Minute
+	maxHelloBytes          = 4096
+	maxRequestBytes        = 64 << 20
+	maxReplyBytes          = 8 << 20
+	scanPage               = 1024
+	deletedKeysPerCommit   = 4096
+)
+
+// limits holds the limits that a test lowers on its own server.
+type limits struct {
+	maxConnections         int
+	authenticationDeadline time.Duration
+	idleTimeout            time.Duration
+	groupBytes             int
+}
+
+// A server serves one store. administering serializes the administrative requests, so the
+// store's credentials and the credentials in memory change in one order.
+type server struct {
+	limits        limits
+	store         *store.Store
+	pending       chan *submission
+	credentials   credentials
+	administering chan struct{}
+}
+
+// newServer loads each project's credential from the store.
+func newServer(opened *store.Store, admin *passwordCheck, adminNetworks []netip.Prefix) (*server, error) {
+	unknown, err := hashPassword(string(randomBytes(16)))
+	if err != nil {
+		return nil, err
+	}
+	unknownCheck, err := readPasswordHash(unknown)
+	if err != nil {
+		return nil, err
+	}
+	s := &server{limits: limits{maxConnections, authenticationDeadline, idleTimeout, groupBytes}, store: opened, pending: make(chan *submission, maxConnections), administering: make(chan struct{}, 1),
+		credentials: credentials{projects: map[string]*credential{}, admin: newCredential(nil, admin), adminNetworks: adminNetworks, unknown: unknownCheck}}
+	err = opened.View(func(r store.Reader) error {
+		entries, _, err := r.Scan(store.Range{Prefix: []byte(credentialKeyStart)}, false, math.MaxInt)
+		for _, entry := range entries {
+			name := string(entry.Key[len(credentialKeyStart):])
+			check, err := readPasswordHash(string(entry.Value))
+			if err != nil {
+				return fmt.Errorf("the stored credential of %s: %w", name, err)
+			}
+			s.credentials.projects[name] = newCredential(projectPrefix(name), check)
+		}
+		return err
+	})
+	return s, err
+}
+
+// projectPrefix returns the prefix of a project, which starts each of its stored keys. A name
+// holds only bytes other than zero, so the keys of two projects start differently.
+func projectPrefix(name string) []byte { return []byte(projectKeyStart + name + "\x00") }
+
+// stored returns the stored key of a key that a request names.
+func (c *credential) stored(key []byte) []byte { return slices.Concat(c.prefix, key) }
+
+// serve starts the committer and accepts connections without end. At maxConnections it accepts
+// the next one only once a connection ends.
+func (s *server) serve(listener net.Listener) error {
+	go s.commitGroups()
+	open := make(chan struct{}, s.limits.maxConnections)
+	for {
+		open <- struct{}{}
+		socket, err := listener.Accept()
+		if err != nil {
+			return err
+		}
+		go func() {
+			s.serveConnection(socket)
+			socket.Close()
+			<-open
+		}()
+	}
+}
+
+// readFrame reads one frame's body of at most a number of bytes. It allocates as the bytes
+// arrive, so a length alone costs no memory. tooLarge reports a length over the most.
+func readFrame(reader *bufio.Reader, most uint32) (body []byte, tooLarge bool, err error) {
+	var header [4]byte
+	if _, err := io.ReadFull(reader, header[:]); err != nil {
+		return nil, false, err
+	}
+	length := binary.BigEndian.Uint32(header[:])
+	if length > most {
+		return nil, true, nil
+	}
+	body, err = io.ReadAll(io.LimitReader(reader, int64(length)))
+	if err == nil && len(body) < int(length) {
+		err = io.ErrUnexpectedEOF
+	}
+	return body, false, err
+}
+
+// serveConnection reads the first frame, which logs a credential in, and then answers each
+// request frame with one reply frame, in the order of the requests.
+func (s *server) serveConnection(socket net.Conn) {
+	reader, writer := bufio.NewReaderSize(socket, 64<<10), bufio.NewWriterSize(socket, 64<<10)
+	send := func(reply []byte) {
+		writer.Write(binary.BigEndian.AppendUint32(nil, uint32(len(reply))))
+		writer.Write(reply)
+	}
+	socket.SetDeadline(time.Now().Add(s.limits.authenticationDeadline))
+	hello, tooLarge, err := readFrame(reader, maxHelloBytes)
+	if err != nil {
+		return
+	}
+	f := fields{rest: hello, whole: true}
+	version, name, password := f.byte(), f.bytes(), f.bytes()
+	var from *credential
+	switch {
+	case tooLarge:
+		send([]byte{statusTooLarge})
+	case len(hello) > 0 && version != protocolVersion:
+		send([]byte{statusUnsupportedVersion, protocolVersion})
+	case !f.whole || len(f.rest) > 0:
+		send([]byte{statusMalformed})
+	default:
+		var accepted bool
+		if from, accepted = s.credentials.login(string(name), string(password), socket); accepted {
+			defer func() {
+				s.credentials.changing.Lock()
+				delete(from.connections, socket)
+				s.credentials.changing.Unlock()
+			}()
+			send([]byte{statusOK})
+		} else {
+			send([]byte{statusAuthenticationFailed})
+		}
+	}
+	if writer.Flush() != nil || from == nil {
+		return
+	}
+	// held is a frame that was read behind the writes of a submission and waits for their replies.
+	var held *incoming
+	for {
+		socket.SetDeadline(time.Now().Add(s.limits.idleTimeout))
+		next := held
+		if held = nil; next == nil {
+			next = readRequest(reader)
+		}
+		if next.status != statusOK {
+			// The frames after this one cannot be found, so the connection ends with this reply.
+			send([]byte{next.status})
+		}
+		if next.err != nil || next.status != statusOK {
+			writer.Flush()
+			return
+		}
+		r := &next.request
+		administrative := r.operation >= opSetCredential
+		switch {
+		case administrative != (from == s.credentials.admin):
+			send([]byte{statusForbidden})
+		case administrative:
+			send(s.administer(r, from))
+		case r.operation < opPut:
+			send(s.read(r, from))
+		default:
+			// The writes that arrived whole behind this one join its submission, up to the next frame
+			// of another type or to maxRequestBytes.
+			submitted := &submission{writes: []*write{{request: *r, from: from}}, size: next.size, done: make(chan struct{})}
+			for submitted.size < maxRequestBytes {
+				header, err := reader.Peek(min(4, reader.Buffered()))
+				if err != nil || len(header) < 4 || uint64(binary.BigEndian.Uint32(header)) > uint64(reader.Buffered()-4) {
+					break
+				}
+				held = readRequest(reader)
+				if held.err != nil || held.status != statusOK || held.request.operation < opPut || held.request.operation >= opSetCredential {
+					break
+				}
+				submitted.writes = append(submitted.writes, &write{request: held.request, from: from})
+				submitted.size += held.size
+				held = nil
+			}
+			s.pending <- submitted
+			<-submitted.done
+			for _, queued := range submitted.writes {
+				send(queued.reply)
+			}
+		}
+		if held == nil && reader.Buffered() == 0 && writer.Flush() != nil {
+			return
+		}
+	}
+}
+
+// An incoming is a request frame as it arrived. A status other than statusOK is the reply to a
+// frame that is too large or outside the protocol, and err is a failed read.
+type incoming struct {
+	request request
+	size    int
+	status  byte
+	err     error
+}
+
+func readRequest(reader *bufio.Reader) *incoming {
+	body, tooLarge, err := readFrame(reader, maxRequestBytes)
+	if err != nil {
+		return &incoming{err: err}
+	}
+	if tooLarge {
+		return &incoming{status: statusTooLarge}
+	}
+	decoded, defined := decodeRequest(body)
+	if !defined {
+		return &incoming{status: statusMalformed}
+	}
+	return &incoming{request: decoded, size: len(body)}
+}
+
+// read answers a request that changes nothing, from one state of the store.
+func (s *server) read(r *request, from *credential) (reply []byte) {
+	reply = []byte{statusOK}
+	err := s.store.View(func(reader store.Reader) error {
+		switch r.operation {
+		case opGet:
+			if r.flags&flagKeysOnly != 0 {
+				// A keys-only scan from the key answers from the index, and the key sorts first under itself.
+				entries, _, _ := reader.Scan(store.Range{Prefix: from.stored(r.key)}, true, 1)
+				if len(entries) == 0 || len(entries[0].Key) != len(from.prefix)+len(r.key) {
+					reply = append(reply, 0)
+				} else {
+					reply = append(binary.BigEndian.AppendUint64(append(reply, 1), entries[0].Version), 0)
+				}
+				return nil
+			}
+			value, version, found, err := reader.GetIfVersionDiffers(from.stored(r.key), r.version)
+			if !found || err != nil {
+				reply = append(reply, 0)
+				return err
+			}
+			if reply = binary.BigEndian.AppendUint64(append(reply, 1), version); version == r.version {
+				reply = append(reply, 0)
+			} else {
+				reply = appendBytes(append(reply, 1), value)
+			}
+		case opMultiGet:
+			var answers []byte
+			answered := 0
+			for ; answered < len(r.keys) && (answered == 0 || len(answers) < maxReplyBytes); answered++ {
+				value, version, found, err := reader.Get(from.stored(r.keys[answered]))
+				if err != nil {
+					return err
+				}
+				if found {
+					answers = appendBytes(binary.BigEndian.AppendUint64(append(answers, 1), version), value)
+				} else {
+					answers = append(answers, 0)
+				}
+			}
+			reply = append(reply, asByte(answered < len(r.keys)))
+			reply = append(binary.BigEndian.AppendUint32(reply, uint32(answered)), answers...)
+		case opScan:
+			selected := store.Range{Prefix: from.stored(r.key), Reverse: r.flags&flagReverse != 0, Resume: r.flags&flagResume != 0}
+			if selected.Resume {
+				selected.After = from.stored(r.after)
+			}
+			var listed []byte
+			count, more := uint32(0), true
+			for more && len(listed) < maxReplyBytes && count < r.limit {
+				// The keys come from the index a page at a time, and each value is read only while
+				// the reply has room.
+				entries, following, err := reader.Scan(selected, true, min(scanPage, int(r.limit-count)))
+				if err != nil {
+					return err
+				}
+				more = following
+				for _, entry := range entries {
+					if len(listed) >= maxReplyBytes {
+						more = true
+						break
+					}
+					listed = binary.BigEndian.AppendUint64(appendBytes(listed, entry.Key[len(from.prefix):]), entry.Version)
+					if r.flags&flagKeysOnly == 0 {
+						value, _, _, err := reader.Get(entry.Key)
+						if err != nil {
+							return err
+						}
+						listed = appendBytes(listed, value)
+					}
+					count++
+					selected.Resume, selected.After = true, entry.Key
+				}
+			}
+			if r.limit == 0 {
+				// A scan of at most zero keys still reports whether its range holds a key.
+				_, more, _ = reader.Scan(selected, true, 0)
+			}
+			reply = append(reply, asByte(more))
+			reply = append(binary.BigEndian.AppendUint32(reply, count), listed...)
+		case opCount:
+			prefix := from.stored(r.key)
+			var groups []store.Group
+			switch r.grouping {
+			case groupingNone:
+				reply = binary.BigEndian.AppendUint64(reply, uint64(reader.Count(prefix)))
+				return nil
+			case groupingByDelimiter:
+				groups = reader.CountByDelimiter(prefix, byte(r.parameter))
+			case groupingByLength:
+				groups = reader.CountByLength(prefix, len(from.prefix)+int(r.parameter))
+			}
+			reply = binary.BigEndian.AppendUint32(reply, uint32(len(groups)))
+			for _, group := range groups {
+				reply = binary.BigEndian.AppendUint64(appendBytes(reply, group.Key[len(from.prefix):]), uint64(group.Count))
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return refusal(err)
+	}
+	return reply
+}
+
+// administer answers a request of the administrative credential.
+func (s *server) administer(r *request, from *credential) []byte {
+	s.administering <- struct{}{}
+	defer func() { <-s.administering }()
+	commit := func(changed request) []byte {
+		submitted := &submission{writes: []*write{{request: changed, from: from}}, size: 1, done: make(chan struct{})}
+		s.pending <- submitted
+		<-submitted.done
+		return submitted.writes[0].reply
+	}
+	name := string(r.key)
+	valid := len(name) >= 1 && len(name) <= 64 && name != adminName
+	for _, character := range name {
+		valid = valid && (character >= 'a' && character <= 'z' || character >= '0' && character <= '9' || strings.ContainsRune("._-", character))
+	}
+	if r.operation != opListCredentials && !valid {
+		return append([]byte{statusInvalid}, "A project's name is 1 to 64 of the characters a to z, 0 to 9, '.', '_', and '-', and another name than admin."...)
+	}
+	s.credentials.changing.Lock()
+	_, held := s.credentials.projects[name]
+	names := slices.Sorted(maps.Keys(s.credentials.projects))
+	s.credentials.changing.Unlock()
+	switch r.operation {
+	case opSetCredential:
+		hash, err := hashPassword(string(r.value))
+		if err != nil {
+			return refusal(err)
+		}
+		check, err := readPasswordHash(hash)
+		if err != nil {
+			return refusal(err)
+		}
+		if reply := commit(request{operation: opSetCredential, key: []byte(credentialKeyStart + name), value: []byte(hash)}); reply[0] != statusOK {
+			return reply
+		}
+		s.credentials.replace(name, newCredential(projectPrefix(name), check))
+	case opDeleteCredential:
+		if reply := commit(request{operation: opDeleteCredential, key: []byte(credentialKeyStart + name)}); reply[0] != statusOK {
+			return reply
+		}
+		s.credentials.replace(name, nil)
+		return []byte{statusOK, asByte(held)}
+	case opListCredentials:
+		reply := binary.BigEndian.AppendUint32([]byte{statusOK}, uint32(len(names)))
+		for _, listed := range names {
+			reply = appendBytes(reply, []byte(listed))
+		}
+		return reply
+	case opDeleteProjectKeys:
+		if held {
+			return append([]byte{statusInvalid}, "The project's credential exists, and its keys are deleted after its credential."...)
+		}
+		deleted := uint64(0)
+		for {
+			var keys [][]byte
+			if err := s.store.View(func(reader store.Reader) error {
+				entries, _, err := reader.Scan(store.Range{Prefix: projectPrefix(name)}, true, deletedKeysPerCommit)
+				for _, entry := range entries {
+					keys = append(keys, entry.Key)
+				}
+				return err
+			}); err != nil {
+				return refusal(err)
+			}
+			if len(keys) == 0 {
+				return binary.BigEndian.AppendUint64([]byte{statusOK}, deleted)
+			}
+			if reply := commit(request{operation: opDeleteProjectKeys, keys: keys}); reply[0] != statusOK {
+				return reply
+			}
+			deleted += uint64(len(keys))
+		}
+	}
+	return []byte{statusOK}
+}

@@ -1,0 +1,198 @@
+package main
+
+import (
+	"bytes"
+	"fmt"
+	"io"
+	"net"
+	"net/netip"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"gologdb/store"
+)
+
+// attempt sends a first frame on a new connection and returns the reply.
+func attempt(t *testing.T, address string, frame []byte) []byte {
+	t.Helper()
+	reply, err := connect(t, address, nil).call(frame)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return reply
+}
+
+// requireEnd requires that the server ends the connection within a second.
+func (c *testClient) requireEnd(t *testing.T) {
+	t.Helper()
+	c.socket.SetReadDeadline(time.Now().Add(time.Second))
+	if reply, err := c.receive(); err != io.EOF && !strings.Contains(fmt.Sprint(err), "reset") {
+		t.Fatalf("the connection stays open and answers %q, %v", reply, err)
+	}
+}
+
+func TestCredentialsChangeWhileTheServerRuns(t *testing.T) {
+	opened, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer opened.Close()
+	_, address := serveStore(t, opened, nil, keepLimits)
+	admin := login(t, address, nil, adminName, adminPassword)
+	failed := []byte{statusAuthenticationFailed}
+	if reply := attempt(t, address, helloFrame("one", "first")); !bytes.Equal(reply, failed) {
+		t.Fatalf("a login before the credential exists answers %q", reply)
+	}
+	admin.must(t, statusOK, setCredentialRequest("one", "first"))
+	admin.must(t, statusOK, setCredentialRequest("two", "other"))
+	one, idle, two := login(t, address, nil, "one", "first"), login(t, address, nil, "one", "first"), login(t, address, nil, "two", "other")
+	one.must(t, statusOK, putRequest("k", "kept"))
+	for _, wrong := range [][]byte{helloFrame("one", "other"), helloFrame("one", ""), helloFrame("two", "first"), helloFrame("", "first"), helloFrame(adminName, "first")} {
+		if reply := attempt(t, address, wrong); !bytes.Equal(reply, failed) {
+			t.Fatalf("the login %q answers %q", wrong, reply)
+		}
+	}
+	admin.must(t, statusOK, setCredentialRequest("one", "second"))
+	one.requireEnd(t)
+	idle.requireEnd(t)
+	if reply := attempt(t, address, helloFrame("one", "first")); !bytes.Equal(reply, failed) {
+		t.Fatalf("the replaced password answers %q", reply)
+	}
+	one = login(t, address, nil, "one", "second")
+	if value, _, _ := one.get(t, "k"); value != "kept" {
+		t.Fatalf("after the replacement k holds %q", value)
+	}
+	if f := admin.must(t, statusOK, []byte{opListCredentials}); f.uint32() != 2 || string(f.bytes()) != "one" || string(f.bytes()) != "two" || len(f.rest) != 0 {
+		t.Fatal("the list holds other names than one and two")
+	}
+	admin.must(t, statusInvalid, appendBytes([]byte{opDeleteProjectKeys}, []byte("one")))
+	if existed := admin.must(t, statusOK, appendBytes([]byte{opDeleteCredential}, []byte("one"))).byte(); existed != 1 {
+		t.Fatal("the deletion reports that the credential was absent")
+	}
+	one.requireEnd(t)
+	if existed := admin.must(t, statusOK, appendBytes([]byte{opDeleteCredential}, []byte("one"))).byte(); existed != 0 {
+		t.Fatal("a second deletion reports that the credential existed")
+	}
+	if reply := attempt(t, address, helloFrame("one", "second")); !bytes.Equal(reply, failed) {
+		t.Fatalf("the deleted credential answers %q", reply)
+	}
+	// The deleted credential's key stays until the administrative credential deletes the project's keys.
+	admin.must(t, statusOK, setCredentialRequest("one", "third"))
+	if value, _, _ := login(t, address, nil, "one", "third").get(t, "k"); value != "kept" {
+		t.Fatalf("a new credential of the project reads k as %q", value)
+	}
+	admin.must(t, statusOK, appendBytes([]byte{opDeleteCredential}, []byte("one")))
+	two.must(t, statusOK, putRequest("k", "of two"))
+	if deleted := admin.must(t, statusOK, appendBytes([]byte{opDeleteProjectKeys}, []byte("one"))).uint64(); deleted != 1 {
+		t.Fatalf("the deletion of the project's keys counts %d", deleted)
+	}
+	if deleted := admin.must(t, statusOK, appendBytes([]byte{opDeleteProjectKeys}, []byte("one"))).uint64(); deleted != 0 {
+		t.Fatalf("a second deletion of the project's keys counts %d", deleted)
+	}
+	admin.must(t, statusOK, setCredentialRequest("one", "fourth"))
+	if _, _, found := login(t, address, nil, "one", "fourth").get(t, "k"); found {
+		t.Fatal("a deleted key of the project is found")
+	}
+	for _, name := range []string{"", adminName, "One", "a b", "a\x00", "a/b", string(bytes.Repeat([]byte{'a'}, 65))} {
+		admin.must(t, statusInvalid, setCredentialRequest(name, "password"))
+		admin.must(t, statusInvalid, appendBytes([]byte{opDeleteCredential}, []byte(name)))
+		admin.must(t, statusInvalid, appendBytes([]byte{opDeleteProjectKeys}, []byte(name)))
+	}
+	admin.must(t, statusOK, setCredentialRequest(string(bytes.Repeat([]byte{'a'}, 64)), "password"))
+
+	// A second server on the same store reads the credentials that the first one stored.
+	_, restarted := serveStore(t, opened, nil, keepLimits)
+	if value, _, _ := login(t, restarted, nil, "two", "other").get(t, "k"); value != "of two" {
+		t.Fatalf("after the restart k of two holds %q", value)
+	}
+	login(t, restarted, nil, "one", "fourth")
+	if reply := attempt(t, restarted, helloFrame("one", "third")); !bytes.Equal(reply, failed) {
+		t.Fatalf("after the restart an earlier password answers %q", reply)
+	}
+}
+
+func TestDeletingManyKeysOfAProject(t *testing.T) {
+	s, address := startServer(t, nil, keepLimits)
+	c := newProject(t, address, nil, "many")
+	other := newProject(t, address, nil, "many2")
+	other.must(t, statusOK, putRequest("k", "v"))
+	total := 2*deletedKeysPerCommit + 5
+	if err := s.store.Update(func(tx *store.Transaction) error {
+		for i := range total {
+			tx.Put(fmt.Appendf(nil, "pmany\x00%d", i), nil)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if count := c.must(t, statusOK, countRequest("", groupingNone, 0)).uint64(); count != uint64(total) {
+		t.Fatalf("the project counts %d keys", count)
+	}
+	admin := login(t, address, nil, adminName, adminPassword)
+	admin.must(t, statusOK, appendBytes([]byte{opDeleteCredential}, []byte("many")))
+	if deleted := admin.must(t, statusOK, appendBytes([]byte{opDeleteProjectKeys}, []byte("many"))).uint64(); deleted != uint64(total) {
+		t.Fatalf("the deletion counts %d keys", deleted)
+	}
+	if outside := storedOutside(t, s, "many"); len(outside) != 2 || outside[1] != `"pmany2\x00k"="v"` {
+		t.Fatalf("after the deletion the store holds %q", outside)
+	}
+}
+
+// TestTheAdministrativeCredentialLogsInFromItsNetworksAlone checks the server's choice with
+// connections whose remote addresses the test sets.
+func TestTheAdministrativeCredentialLogsInFromItsNetworksAlone(t *testing.T) {
+	s, _ := startServer(t, nil, keepLimits)
+	s.credentials.adminNetworks = []netip.Prefix{netip.MustParsePrefix("192.0.2.0/24"), netip.MustParsePrefix("2001:db8::/64")}
+	for remote, admitted := range map[string]bool{"192.0.2.9:40000": true, "[2001:db8::7]:40000": true, "[::ffff:192.0.2.9]:40000": true,
+		"127.0.0.1:40000": false, "198.51.100.1:40000": false, "[2001:db8:1::7]:40000": false} {
+		address, err := net.ResolveTCPAddr("tcp", remote)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, accepted := s.credentials.login(adminName, adminPassword, remoteConnection{address}); accepted != admitted {
+			t.Errorf("the administrative login from %s is accepted as %v", remote, accepted)
+		}
+	}
+}
+
+// A remoteConnection is a connection that only reports a remote address.
+type remoteConnection struct{ address net.Addr }
+
+func (c remoteConnection) RemoteAddr() net.Addr             { return c.address }
+func (c remoteConnection) Read([]byte) (int, error)         { return 0, net.ErrClosed }
+func (c remoteConnection) Write([]byte) (int, error)        { return 0, net.ErrClosed }
+func (c remoteConnection) Close() error                     { return nil }
+func (c remoteConnection) LocalAddr() net.Addr              { return c.address }
+func (c remoteConnection) SetDeadline(time.Time) error      { return nil }
+func (c remoteConnection) SetReadDeadline(time.Time) error  { return nil }
+func (c remoteConnection) SetWriteDeadline(time.Time) error { return nil }
+
+// TestAnUnknownNameCostsAWrongPasswordsTime compares the median times of failed logins. A server that
+// skipped the key derivation for an unknown name would answer it in a fraction of the other's time.
+func TestAnUnknownNameCostsAWrongPasswordsTime(t *testing.T) {
+	_, address := startServer(t, nil, keepLimits)
+	newProject(t, address, nil, "known")
+	median := func(name string) time.Duration {
+		var times []time.Duration
+		for i := range 41 {
+			c := connect(t, address, nil)
+			start := time.Now()
+			if reply, err := c.call(helloFrame(name, fmt.Sprint("wrong", i))); err != nil || !bytes.Equal(reply, []byte{statusAuthenticationFailed}) {
+				t.Fatalf("the login answers %q, %v", reply, err)
+			}
+			times = append(times, time.Since(start))
+			c.socket.Close()
+		}
+		slices.Sort(times)
+		return times[20]
+	}
+	known, unknown, administrative := median("known"), median("unknown"), median(adminName)
+	t.Logf("A wrong password takes %v for a project, %v for an unknown name, and %v for the administrative name.", known, unknown, administrative)
+	for name, taken := range map[string]time.Duration{"an unknown name": unknown, "the administrative name": administrative} {
+		if taken < known*2/3 || taken > known*3/2 {
+			t.Errorf("a failed login of %s takes %v, and one of a project takes %v", name, taken, known)
+		}
+	}
+}

@@ -1,0 +1,186 @@
+package main
+
+import (
+	"bytes"
+	"fmt"
+	"runtime"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestTheServerWaitsForAConnectionBeyondItsMaximum(t *testing.T) {
+	_, address := startServer(t, nil, func(l *limits) { l.maxConnections = 3 })
+	first := login(t, address, nil, adminName, adminPassword)
+	login(t, address, nil, adminName, adminPassword)
+	login(t, address, nil, adminName, adminPassword)
+	waiting := connect(t, address, nil)
+	if err := waiting.send(helloFrame(adminName, adminPassword)); err != nil {
+		t.Fatal(err)
+	}
+	waiting.socket.SetReadDeadline(time.Now().Add(300 * time.Millisecond))
+	if reply, err := waiting.receive(); err == nil {
+		t.Fatalf("a fourth connection of at most three is answered with %q", reply)
+	}
+	first.socket.Close()
+	waiting.socket.SetReadDeadline(time.Now().Add(5 * time.Second))
+	waiting.reader.Reset(waiting.socket)
+	if reply, err := waiting.receive(); err != nil || !bytes.Equal(reply, []byte{statusOK}) {
+		t.Fatalf("after a connection ended the waiting one is answered with %q, %v", reply, err)
+	}
+}
+
+func TestTheServerEndsASilentConnection(t *testing.T) {
+	_, address := startServer(t, nil, func(l *limits) {
+		l.authenticationDeadline, l.idleTimeout = 200*time.Millisecond, 400*time.Millisecond
+	})
+	for least, open := range map[time.Duration]func() *testClient{
+		200 * time.Millisecond: func() *testClient { return connect(t, address, nil) },
+		400 * time.Millisecond: func() *testClient { return login(t, address, nil, adminName, adminPassword) },
+	} {
+		silent, start := open(), time.Now()
+		silent.requireEnd(t)
+		if waited := time.Since(start); waited < least-50*time.Millisecond {
+			t.Fatalf("the connection ended after %v, before its limit of %v", waited, least)
+		}
+	}
+	// A partial first frame ends at the same deadline as an absent one.
+	partial := connect(t, address, nil)
+	partial.socket.Write([]byte{0, 0, 0, 20, protocolVersion})
+	partial.requireEnd(t)
+	// Each request starts the idle time again.
+	busy := login(t, address, nil, adminName, adminPassword)
+	for range 6 {
+		time.Sleep(150 * time.Millisecond)
+		busy.must(t, statusOK, []byte{opListCredentials})
+	}
+}
+
+func TestTheServerRefusesAFrameOverItsCapBeforeTheBodyArrives(t *testing.T) {
+	_, address := startServer(t, nil, keepLimits)
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	for i := range 64 {
+		c := connect(t, address, nil)
+		c.socket.Write(uint32Bytes(maxHelloBytes + 1))
+		if reply, err := c.receive(); err != nil || !bytes.Equal(reply, []byte{statusTooLarge}) {
+			t.Fatalf("a first frame over its cap answers %q, %v", reply, err)
+		}
+		c.requireEnd(t)
+		c = login(t, address, nil, adminName, adminPassword)
+		c.socket.Write(uint32Bytes(maxRequestBytes + 1 + uint32(i)<<20))
+		if reply, err := c.receive(); err != nil || !bytes.Equal(reply, []byte{statusTooLarge}) {
+			t.Fatalf("a request frame over its cap answers %q, %v", reply, err)
+		}
+		c.requireEnd(t)
+		// A frame at the cap whose body stays away costs the bytes that arrived.
+		c = login(t, address, nil, adminName, adminPassword)
+		c.socket.Write(append(uint32Bytes(maxRequestBytes), opPut))
+	}
+	runtime.ReadMemStats(&after)
+	if allocated := after.TotalAlloc - before.TotalAlloc; allocated > 64<<20 {
+		t.Fatalf("192 frame headers that announce 64 MiB or more made the test's process allocate %d bytes", allocated)
+	}
+	c := newProject(t, address, nil, "one")
+	largest := putRequest("k", strings.Repeat("v", maxRequestBytes-10))
+	if len(largest) != maxRequestBytes {
+		t.Fatalf("the test's largest frame holds %d bytes", len(largest))
+	}
+	c.must(t, statusOK, largest)
+}
+
+func TestTheServerCapsTheBytesOfAReply(t *testing.T) {
+	_, address := startServer(t, nil, keepLimits)
+	c := newProject(t, address, nil, "one")
+	var keys [][]byte
+	var names []string
+	megabyte := strings.Repeat("v", 1<<20)
+	for i := range 20 {
+		keys, names = append(keys, fmt.Appendf(nil, "k%02d", i)), append(names, fmt.Sprintf("k%02d", i))
+		c.must(t, statusOK, putRequest(names[i], megabyte))
+	}
+	for _, flags := range []byte{0, flagReverse} {
+		var listed []string
+		after, resume, pages := "", byte(0), 0
+		for more := true; more; pages++ {
+			page := c.scan(t, "", flags|resume, after, everything)
+			if size := len(strings.Join(page.values, "")); size < maxReplyBytes || size > maxReplyBytes+1<<20 {
+				if page.more {
+					t.Fatalf("a page with more behind it holds %d bytes of values", size)
+				}
+			}
+			listed, more = append(listed, page.keys...), page.more
+			after, resume = page.keys[len(page.keys)-1], flagResume
+		}
+		if flags == flagReverse {
+			slices.Reverse(listed)
+		}
+		if !slices.Equal(listed, names) || pages != 3 {
+			t.Fatalf("%d pages list %q", pages, listed)
+		}
+	}
+	if page := c.scan(t, "", flagKeysOnly, "", everything); len(page.keys) != 20 || page.more {
+		t.Fatalf("a keys-only scan lists %d keys with more as %v", len(page.keys), page.more)
+	}
+	answered := 0
+	for requests := 0; answered < 20; requests++ {
+		f := c.must(t, statusOK, encodeRequest(request{operation: opMultiGet, keys: keys[answered:]}))
+		more, count := f.byte(), int(f.uint32())
+		if count != min(8, 20-answered) || (more == 1) != (answered+count < 20) || len(f.rest) != count*(13+1<<20) {
+			t.Fatalf("a multi-get of %d keys answers %d with more as %d in %d bytes", 20-answered, count, more, len(f.rest))
+		}
+		answered += count
+	}
+}
+
+func TestTheServerEndsAConnectionAtAMalformedFrame(t *testing.T) {
+	_, address := startServer(t, nil, keepLimits)
+	newProject(t, address, nil, "one")
+	for broken, body := range malformedRequests {
+		for _, name := range []string{"one", adminName} {
+			c := login(t, address, nil, name, map[string]string{"one": "one password", adminName: adminPassword}[name])
+			// The valid request before the malformed one is answered first.
+			if err := c.send([]byte{opListCredentials}); err != nil {
+				t.Fatal(err)
+			}
+			if reply, err := c.call(body); err != nil || len(reply) == 0 || reply[0] == statusMalformed {
+				t.Fatalf("the request before %s answers %q, %v", broken, reply, err)
+			}
+			if reply, err := c.receive(); err != nil || !bytes.Equal(reply, []byte{statusMalformed}) {
+				t.Fatalf("%s answers %q, %v", broken, reply, err)
+			}
+			c.requireEnd(t)
+		}
+	}
+	// A malformed frame behind pipelined writes is answered after them.
+	c := login(t, address, nil, "one", "one password")
+	c.socket.Write(slices.Concat(uint32Bytes(11), putRequest("k", "v"), uint32Bytes(11), putRequest("k", "w"), uint32Bytes(1), []byte{9}, uint32Bytes(11), putRequest("k", "x")))
+	for _, expected := range []byte{statusOK, statusOK, statusMalformed} {
+		if reply, err := c.receive(); err != nil || reply[0] != expected {
+			t.Fatalf("a frame of the pipeline answers %q, %v, and the test expects the status %d", reply, err, expected)
+		}
+	}
+	c.requireEnd(t)
+	if value, _, _ := login(t, address, nil, "one", "one password").get(t, "k"); value != "w" {
+		t.Fatalf("the writes before the malformed frame leave k as %q", value)
+	}
+	for broken, frame := range map[string][]byte{
+		"an empty first frame":                 {},
+		"a first frame without a password":     appendBytes([]byte{protocolVersion}, []byte("one")),
+		"a first frame with a byte at its end": append(helloFrame("one", "one password"), 0),
+	} {
+		if reply := attempt(t, address, frame); !bytes.Equal(reply, []byte{statusMalformed}) {
+			t.Fatalf("%s answers %q", broken, reply)
+		}
+	}
+	for _, version := range []byte{0, 2, 255} {
+		frame := helloFrame("one", "one password")
+		frame[0] = version
+		c := connect(t, address, nil)
+		if reply, err := c.call(frame); err != nil || !bytes.Equal(reply, []byte{statusUnsupportedVersion, protocolVersion}) {
+			t.Fatalf("the protocol version %d answers %q, %v", version, reply, err)
+		}
+		c.requireEnd(t)
+	}
+}

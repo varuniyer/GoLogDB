@@ -1,0 +1,201 @@
+package main
+
+import "encoding/binary"
+
+// protocolVersion is the first byte of a connection's first frame.
+const protocolVersion = 1
+
+// These are a request's operations. The administrative ones start at 16.
+const (
+	opGet               = 1
+	opMultiGet          = 2
+	opScan              = 3
+	opCount             = 4
+	opPut               = 5
+	opDelete            = 6
+	opTransaction       = 7
+	opLease             = 8
+	opSetCredential     = 16
+	opDeleteCredential  = 17
+	opListCredentials   = 18
+	opDeleteProjectKeys = 19
+)
+
+// These are the first byte of a reply.
+const (
+	statusOK                   = 0
+	statusRefused              = 1
+	statusMalformed            = 2
+	statusForbidden            = 3
+	statusAuthenticationFailed = 4
+	statusUnsupportedVersion   = 5
+	statusTooLarge             = 6
+	statusInvalid              = 7
+	statusFailed               = 8
+)
+
+const (
+	flagKeysOnly = 1
+	flagReverse  = 2
+	flagResume   = 4
+)
+
+const (
+	groupingNone        = 0
+	groupingByDelimiter = 1
+	groupingByLength    = 2
+)
+
+const (
+	effectPut    = 0
+	effectDelete = 1
+	effectAdd    = 2
+)
+
+func appendBytes(to, content []byte) []byte {
+	return append(binary.BigEndian.AppendUint32(to, uint32(len(content))), content...)
+}
+
+// asByte returns a flag as the byte that a reply carries.
+func asByte(set bool) byte {
+	if set {
+		return 1
+	}
+	return 0
+}
+
+// maxLeaseMilliseconds is 365 days, which keeps a lease's expiry inside a time.Duration.
+const maxLeaseMilliseconds = 365 * 24 * 60 * 60 * 1000
+
+// A condition requires its key at a version, or with absent set requires the key's absence.
+type condition struct {
+	key     []byte
+	absent  bool
+	version uint64
+}
+
+// An effect is one of a transaction's changes, as its operation says.
+type effect struct {
+	operation byte
+	key       []byte
+	value     []byte
+	amount    int64
+}
+
+// A request holds the fields of one request frame. Each operation uses the fields that the
+// protocol gives it, and key holds a scan's or a count's prefix and a credential's name.
+type request struct {
+	operation    byte
+	key          []byte
+	value        []byte
+	flags        byte
+	version      uint64
+	keys         [][]byte
+	after        []byte
+	limit        uint32
+	grouping     byte
+	parameter    uint32
+	conditions   []condition
+	effects      []effect
+	milliseconds uint64
+}
+
+// fields reads a frame's body from its start. whole turns false at the first field that the
+// remaining bytes cannot hold, and every later field then reads as zero.
+type fields struct {
+	rest  []byte
+	whole bool
+}
+
+func (f *fields) take(length uint64) []byte {
+	if !f.whole || uint64(len(f.rest)) < length {
+		f.whole = false
+		return nil
+	}
+	taken := f.rest[:length]
+	f.rest = f.rest[length:]
+	return taken
+}
+
+func (f *fields) byte() byte {
+	if taken := f.take(1); taken != nil {
+		return taken[0]
+	}
+	return 0
+}
+
+func (f *fields) uint32() uint32 {
+	if taken := f.take(4); taken != nil {
+		return binary.BigEndian.Uint32(taken)
+	}
+	return 0
+}
+
+func (f *fields) uint64() uint64 {
+	if taken := f.take(8); taken != nil {
+		return binary.BigEndian.Uint64(taken)
+	}
+	return 0
+}
+
+func (f *fields) bytes() []byte { return f.take(uint64(f.uint32())) }
+
+// decodeRequest reads a request frame's body. It accepts exactly the bodies that the protocol
+// defines, so a body with a byte after its last field or with an undefined flag is refused.
+func decodeRequest(body []byte) (r request, defined bool) {
+	f := fields{rest: body, whole: true}
+	r.operation = f.byte()
+	switch r.operation {
+	case opGet:
+		r.key, r.flags, r.version = f.bytes(), f.byte(), f.uint64()
+		defined = r.flags <= flagKeysOnly
+	case opMultiGet:
+		for count := f.uint32(); count > 0 && f.whole; count-- {
+			r.keys = append(r.keys, f.bytes())
+		}
+		defined = true
+	case opScan:
+		r.key, r.flags, r.after, r.limit = f.bytes(), f.byte(), f.bytes(), f.uint32()
+		defined = r.flags <= flagKeysOnly|flagReverse|flagResume && (r.flags&flagResume != 0 || len(r.after) == 0)
+	case opCount:
+		r.key, r.grouping, r.parameter = f.bytes(), f.byte(), f.uint32()
+		defined = r.grouping == groupingNone && r.parameter == 0 || r.grouping == groupingByDelimiter && r.parameter < 256 || r.grouping == groupingByLength
+	case opPut:
+		r.key, r.value = f.bytes(), f.bytes()
+		defined = true
+	case opDelete, opDeleteCredential, opDeleteProjectKeys:
+		r.key = f.bytes()
+		defined = true
+	case opTransaction:
+		defined = true
+		for count := f.uint32(); count > 0 && f.whole; count-- {
+			required := condition{key: f.bytes()}
+			absent := f.byte()
+			required.absent, required.version = absent == 1, f.uint64()
+			defined = defined && absent <= 1 && (absent == 0 || required.version == 0)
+			r.conditions = append(r.conditions, required)
+		}
+		for count := f.uint32(); count > 0 && f.whole; count-- {
+			change := effect{operation: f.byte(), key: f.bytes()}
+			switch change.operation {
+			case effectPut:
+				change.value = f.bytes()
+			case effectDelete:
+			case effectAdd:
+				change.amount = int64(f.uint64())
+			default:
+				defined = false
+			}
+			r.effects = append(r.effects, change)
+		}
+	case opLease:
+		r.key, r.value, r.milliseconds = f.bytes(), f.bytes(), f.uint64()
+		defined = r.milliseconds <= maxLeaseMilliseconds
+	case opSetCredential:
+		r.key, r.value = f.bytes(), f.bytes()
+		defined = true
+	case opListCredentials:
+		defined = true
+	}
+	return r, defined && f.whole && len(f.rest) == 0
+}

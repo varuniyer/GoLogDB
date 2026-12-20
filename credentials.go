@@ -1,0 +1,86 @@
+package main
+
+import (
+	"net"
+	"net/netip"
+	"sync"
+	"sync/atomic"
+)
+
+// adminName is the administrative credential's name.
+const adminName = "admin"
+
+// credentialKeyStart and a project's name are the stored key of the project's password hash, and
+// projectKeyStart starts a project's prefix.
+const credentialKeyStart, projectKeyStart = "c", "p"
+
+// A credential is a name's password check and the connections that logged in with it. The
+// administrative credential has a nil prefix.
+type credential struct {
+	prefix      []byte
+	check       *passwordCheck
+	revoked     atomic.Bool
+	connections map[net.Conn]bool
+}
+
+func newCredential(prefix []byte, check *passwordCheck) *credential {
+	return &credential{prefix: prefix, check: check, connections: map[net.Conn]bool{}}
+}
+
+// credentials holds the administrative credential and each project's. changing guards projects
+// and every credential's connections.
+type credentials struct {
+	changing      sync.Mutex
+	projects      map[string]*credential
+	admin         *credential
+	adminNetworks []netip.Prefix
+	unknown       *passwordCheck
+}
+
+// login checks a name's password and adds the connection to the credential's. An unknown name,
+// and the administrative name from outside its networks, costs the key derivation of a wrong password.
+func (c *credentials) login(name, password string, socket net.Conn) (*credential, bool) {
+	c.changing.Lock()
+	found, known := c.projects[name]
+	c.changing.Unlock()
+	if name == adminName {
+		peer, _ := netip.ParseAddrPort(socket.RemoteAddr().String())
+		for _, network := range c.adminNetworks {
+			if network.Contains(peer.Addr().Unmap()) {
+				found, known = c.admin, true
+			}
+		}
+	}
+	if !known {
+		found = &credential{check: c.unknown}
+	}
+	if !found.check.accepts(password) || !known {
+		return nil, false
+	}
+	c.changing.Lock()
+	defer c.changing.Unlock()
+	// A credential that was replaced or deleted during the check admits nobody.
+	if found.revoked.Load() {
+		return nil, false
+	}
+	found.connections[socket] = true
+	return found, true
+}
+
+// replace puts a project's credential in place of its earlier one, which it revokes, and closes
+// the earlier one's connections. A nil credential deletes the project's.
+func (c *credentials) replace(name string, next *credential) {
+	c.changing.Lock()
+	defer c.changing.Unlock()
+	if earlier, held := c.projects[name]; held {
+		earlier.revoked.Store(true)
+		for socket := range earlier.connections {
+			socket.Close()
+		}
+	}
+	if next == nil {
+		delete(c.projects, name)
+	} else {
+		c.projects[name] = next
+	}
+}

@@ -1,0 +1,175 @@
+package main
+
+import (
+	"bytes"
+	"encoding/binary"
+	"testing"
+)
+
+// encodeRequest writes a decoded request as the protocol lays its fields out.
+func encodeRequest(r request) []byte {
+	switch r.operation {
+	case opGet:
+		body := getRequest(string(r.key))
+		body[len(body)-9] = r.flags
+		return binary.BigEndian.AppendUint64(body[:len(body)-8], r.version)
+	case opMultiGet:
+		body := append([]byte{opMultiGet}, uint32Bytes(uint32(len(r.keys)))...)
+		for _, key := range r.keys {
+			body = appendBytes(body, key)
+		}
+		return body
+	case opScan:
+		return scanRequest(string(r.key), r.flags, string(r.after), r.limit)
+	case opCount:
+		return countRequest(string(r.key), r.grouping, r.parameter)
+	case opPut:
+		return putRequest(string(r.key), string(r.value))
+	case opDelete, opDeleteCredential, opDeleteProjectKeys:
+		return appendBytes([]byte{r.operation}, r.key)
+	case opTransaction:
+		return transactionRequest(r.conditions, r.effects)
+	case opLease:
+		return leaseRequest(string(r.key), string(r.value), r.milliseconds)
+	case opSetCredential:
+		return setCredentialRequest(string(r.key), string(r.value))
+	}
+	return []byte{r.operation}
+}
+
+var definedRequests = [][]byte{
+	getRequest("k"),
+	{opGet, 0, 0, 0, 1, 'k', flagKeysOnly, 0, 0, 0, 0, 0, 0, 0, 9},
+	{opMultiGet, 0, 0, 0, 0},
+	{opMultiGet, 0, 0, 0, 2, 0, 0, 0, 1, 'a', 0, 0, 0, 0},
+	scanRequest("p", flagKeysOnly|flagReverse|flagResume, "p1", 7),
+	scanRequest("", 0, "", 0),
+	countRequest("p", groupingNone, 0),
+	countRequest("p", groupingByDelimiter, '/'),
+	countRequest("p", groupingByLength, 1<<20),
+	putRequest("k", "v"),
+	putRequest("", ""),
+	deleteRequest("k"),
+	transactionRequest(nil, nil),
+	transactionRequest([]condition{{key: []byte("a"), absent: true}, {key: []byte("b"), version: 3}},
+		[]effect{{operation: effectPut, key: []byte("a"), value: []byte("1")}, {operation: effectDelete, key: []byte("b")}, {operation: effectAdd, key: []byte("c"), amount: -5}}),
+	leaseRequest("k", "owner", maxLeaseMilliseconds),
+	setCredentialRequest("name", "password"),
+	{opDeleteCredential, 0, 0, 0, 1, 'n'},
+	{opListCredentials},
+	{opDeleteProjectKeys, 0, 0, 0, 1, 'n'},
+}
+
+// These bodies each break one rule of the protocol.
+var malformedRequests = map[string][]byte{
+	"an empty body":                              {},
+	"the operation 0":                            {0},
+	"the operation 9":                            {9},
+	"the operation 20":                           {20},
+	"a get with a byte after its version":        append(getRequest("k"), 0),
+	"a get without its version":                  getRequest("k")[:6],
+	"a get with the flag 2":                      {opGet, 0, 0, 0, 1, 'k', 2, 0, 0, 0, 0, 0, 0, 0, 0},
+	"a key longer than the body":                 {opDelete, 0, 0, 0, 9, 'k'},
+	"a key of 4 GiB":                             {opDelete, 0xff, 0xff, 0xff, 0xff, 'k'},
+	"a multi-get with fewer keys than its count": {opMultiGet, 0, 0, 0, 2, 0, 0, 0, 1, 'a'},
+	"a multi-get with a count of 4 billion":      {opMultiGet, 0xff, 0xff, 0xff, 0xff},
+	"a scan with the flag 8":                     scanRequest("p", 8, "", 0),
+	"a scan with a cursor and without resume":    scanRequest("p", 0, "p1", 0),
+	"a count with the grouping 3":                countRequest("p", 3, 0),
+	"a count with a parameter and no grouping":   countRequest("p", groupingNone, 1),
+	"a count with a delimiter of 256":            countRequest("p", groupingByDelimiter, 256),
+	"a put without a value":                      {opPut, 0, 0, 0, 1, 'k'},
+	"a transaction with the absence 2":           {opTransaction, 0, 0, 0, 1, 0, 0, 0, 1, 'k', 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},
+	"a transaction with absence and a version":   transactionRequest([]condition{{key: []byte("k"), absent: true, version: 1}}, nil),
+	"a transaction with the effect 3":            {opTransaction, 0, 0, 0, 0, 0, 0, 0, 1, 3, 0, 0, 0, 1, 'k'},
+	"a transaction without its effect count":     {opTransaction, 0, 0, 0, 0},
+	"a lease of more than 365 days":              leaseRequest("k", "o", maxLeaseMilliseconds+1),
+	"a credential list with a field":             {opListCredentials, 0},
+}
+
+func TestDecodeRequestAcceptsTheDefinedBodies(t *testing.T) {
+	for _, body := range definedRequests {
+		decoded, defined := decodeRequest(body)
+		if !defined {
+			t.Errorf("the body %q is refused", body)
+		} else if encoded := encodeRequest(decoded); !bytes.Equal(encoded, body) {
+			t.Errorf("the body %q decodes to the fields of %q", body, encoded)
+		}
+	}
+	for broken, body := range malformedRequests {
+		if _, defined := decodeRequest(body); defined {
+			t.Errorf("%s is accepted", broken)
+		}
+	}
+}
+
+// FuzzDecodeRequest requires that each body decodes to the fields that encode to it, or is refused.
+func FuzzDecodeRequest(f *testing.F) {
+	for _, body := range definedRequests {
+		f.Add(body)
+	}
+	for _, body := range malformedRequests {
+		f.Add(body)
+	}
+	f.Fuzz(func(t *testing.T, body []byte) {
+		decoded, defined := decodeRequest(body)
+		if !defined {
+			return
+		}
+		if encoded := encodeRequest(decoded); !bytes.Equal(encoded, body) {
+			t.Fatalf("the body %q decodes to the fields of %q", body, encoded)
+		}
+	})
+}
+
+func helloFrame(name, password string) []byte {
+	return appendBytes(appendBytes([]byte{protocolVersion}, []byte(name)), []byte(password))
+}
+
+func getRequest(key string) []byte {
+	return binary.BigEndian.AppendUint64(append(appendBytes([]byte{opGet}, []byte(key)), 0), 0)
+}
+
+func putRequest(key, value string) []byte {
+	return appendBytes(appendBytes([]byte{opPut}, []byte(key)), []byte(value))
+}
+
+func deleteRequest(key string) []byte { return appendBytes([]byte{opDelete}, []byte(key)) }
+
+func scanRequest(prefix string, flags byte, after string, limit uint32) []byte {
+	body := append(appendBytes([]byte{opScan}, []byte(prefix)), flags)
+	return binary.BigEndian.AppendUint32(appendBytes(body, []byte(after)), limit)
+}
+
+func countRequest(prefix string, grouping byte, parameter uint32) []byte {
+	return binary.BigEndian.AppendUint32(append(appendBytes([]byte{opCount}, []byte(prefix)), grouping), parameter)
+}
+
+func leaseRequest(key, owner string, milliseconds uint64) []byte {
+	return binary.BigEndian.AppendUint64(appendBytes(appendBytes([]byte{opLease}, []byte(key)), []byte(owner)), milliseconds)
+}
+
+func setCredentialRequest(name, password string) []byte {
+	return appendBytes(appendBytes([]byte{opSetCredential}, []byte(name)), []byte(password))
+}
+
+func transactionRequest(conditions []condition, effects []effect) []byte {
+	body := binary.BigEndian.AppendUint32([]byte{opTransaction}, uint32(len(conditions)))
+	for _, required := range conditions {
+		body = append(appendBytes(body, required.key), asByte(required.absent))
+		body = binary.BigEndian.AppendUint64(body, required.version)
+	}
+	body = binary.BigEndian.AppendUint32(body, uint32(len(effects)))
+	for _, change := range effects {
+		body = appendBytes(append(body, change.operation), change.key)
+		switch change.operation {
+		case effectPut:
+			body = appendBytes(body, change.value)
+		case effectAdd:
+			body = binary.BigEndian.AppendUint64(body, uint64(change.amount))
+		}
+	}
+	return body
+}
+
+func uint32Bytes(number uint32) []byte { return binary.BigEndian.AppendUint32(nil, number) }
