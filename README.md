@@ -1,10 +1,39 @@
 # gologdb
 
-gologdb is a key-value store for one user, written in Go. It keeps its keys and values in an append-only log, and its code imports Go's standard library alone. A server puts the store on a network for several projects, each with a credential and keys of its own.
+gologdb is a key-value store for one user, written in Go. It keeps its keys and values in an append-only log, and its code imports Go's standard library alone. A server puts the store on a network for several projects, each with a credential and keys of its own, and a Python client speaks to it.
 
 ## Quickstart
 
-You need Go and a checkout of this repository.
+You need Go, Python, and a checkout of this repository. The steps run the server on a loopback address over plain TCP (see [Server](docs/server.md) for TLS).
+
+1. Build the server and hash an administrative password, which `gologdb hash` reads from standard input (see [Credentials](docs/credentials.md)):
+   ```
+   go build
+   ./gologdb hash > admin-password-hash
+   ```
+2. Start the server on a new directory. Its first log line names `127.0.0.1:7001`:
+   ```
+   mkdir data
+   ./gologdb -data data -admin-password-hash admin-password-hash
+   ```
+3. Install the Python client from the checkout. `pip install "git+https://github.com/varuniyer/gologdb@<commit>#subdirectory=clients/python"` installs it from a commit without a checkout:
+   ```
+   pip install ./clients/python
+   ```
+4. In Python, create a project's credential as `admin`, then write and read a key as the project (see [Protocol](docs/protocol.md) for every operation):
+   ```python
+   import getpass
+   import gologdb
+
+   with gologdb.Client("127.0.0.1", 7001, "admin", getpass.getpass("Administrative password: ")) as admin:
+       admin.set_credential("example", getpass.getpass("New password of example: "))
+
+   with gologdb.Client("127.0.0.1", 7001, "example", getpass.getpass("Password of example: ")) as client:
+       version = client.put(b"greeting", b"hello")
+       print(client.get(b"greeting"), version)
+   ```
+
+## Quickstart for the Go Package
 
 1. Run the tests (see [Durability](docs/durability.md) for what they cover):
    ```

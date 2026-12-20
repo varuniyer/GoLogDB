@@ -1,0 +1,237 @@
+"""A client of a gologdb server on Python's standard library, by docs/protocol.md of gologdb's repository."""
+
+import collections
+import socket
+import ssl
+import struct
+
+PROTOCOL_VERSION = 1
+
+_GET, _MULTI_GET, _SCAN, _COUNT, _PUT, _DELETE, _TRANSACTION, _LEASE = range(1, 9)
+_SET_CREDENTIAL, _DELETE_CREDENTIAL, _LIST_CREDENTIALS, _DELETE_PROJECT_KEYS = range(16, 20)
+_OK, _REFUSED = 0, 1
+_KEYS_ONLY, _REVERSE, _RESUME = 1, 2, 4
+
+Entry = collections.namedtuple("Entry", "key value version")
+AtVersion = collections.namedtuple("AtVersion", "key version")
+Absent = collections.namedtuple("Absent", "key")
+Put = collections.namedtuple("Put", "key value")
+Delete = collections.namedtuple("Delete", "key")
+Add = collections.namedtuple("Add", "key amount")
+Lease = collections.namedtuple("Lease", "taken expiry")
+
+
+class ServerError(Exception):
+    """A reply whose status is another one than OK or Refused."""
+
+    def __init__(self, status, text):
+        super().__init__("The server answered the status %d. %s" % (status, text))
+        self.status = status
+
+
+def _bytes(content):
+    return struct.pack(">I", len(content)) + content
+
+
+class _Fields:
+    """The fields of one reply, read from its start."""
+
+    def __init__(self, reply):
+        self.reply, self.at = reply, 1
+
+    def take(self, length):
+        taken = self.reply[self.at:self.at + length]
+        if len(taken) != length:
+            raise ValueError("The reply ends inside a field.")
+        self.at += length
+        return taken
+
+    def byte(self):
+        return self.take(1)[0]
+
+    def uint32(self):
+        return struct.unpack(">I", self.take(4))[0]
+
+    def uint64(self):
+        return struct.unpack(">Q", self.take(8))[0]
+
+    def int64(self):
+        return struct.unpack(">q", self.take(8))[0]
+
+    def bytes(self):
+        return self.take(self.uint32())
+
+
+class Client:
+    """A Client is one connection that logs in with one credential, with the password that the caller's code passes.
+    Keys and values are bytes. With ca_file the connection is TLS, and the server's certificate must chain to that
+    file and name host."""
+
+    def __init__(self, host, port, name, password, ca_file=None, timeout=60):
+        self._socket = socket.create_connection((host, port), timeout=timeout)
+        try:
+            if ca_file is not None:
+                self._socket = ssl.create_default_context(cafile=ca_file).wrap_socket(self._socket, server_hostname=host)
+            self._reader = self._socket.makefile("rb")
+            self._call(bytes([PROTOCOL_VERSION]) + _bytes(name.encode()) + _bytes(password.encode()))
+        except BaseException:
+            self._socket.close()
+            raise
+
+    def close(self):
+        self._reader.close()
+        self._socket.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *raised):
+        self.close()
+
+    def _receive(self):
+        header = self._reader.read(4)
+        if len(header) != 4:
+            raise ConnectionError("The server ended the connection.")
+        length = struct.unpack(">I", header)[0]
+        reply = self._reader.read(length)
+        if length < 1 or len(reply) != length:
+            raise ConnectionError("The server ended the connection inside a reply.")
+        if reply[0] > _REFUSED:
+            raise ServerError(reply[0], reply[1:].decode(errors="replace"))
+        return _Fields(reply)
+
+    def _call(self, body):
+        self._socket.sendall(struct.pack(">I", len(body)) + body)
+        return self._receive()
+
+    def get(self, key):
+        """Returns the key's Entry, or None for a key that the project lacks."""
+        f = self._call(bytes([_GET]) + _bytes(key) + bytes([0]) + struct.pack(">Q", 0))
+        if f.byte() == 0:
+            return None
+        version = f.uint64()
+        f.byte()
+        return Entry(key, f.bytes(), version)
+
+    def version(self, key):
+        """Returns the key's version without its value, or None for a key that the project lacks."""
+        f = self._call(bytes([_GET]) + _bytes(key) + bytes([_KEYS_ONLY]) + struct.pack(">Q", 0))
+        return f.uint64() if f.byte() == 1 else None
+
+    def get_if_version_differs(self, key, version):
+        """Returns the key's Entry, whose value is None while the key is at the caller's version."""
+        f = self._call(bytes([_GET]) + _bytes(key) + bytes([0]) + struct.pack(">Q", version))
+        if f.byte() == 0:
+            return None
+        current = f.uint64()
+        return Entry(key, f.bytes() if f.byte() == 1 else None, current)
+
+    def multi_get(self, keys):
+        """Returns one Entry or None for each key, in the keys' order."""
+        entries = []
+        while len(entries) < len(keys):
+            remaining = keys[len(entries):]
+            f = self._call(bytes([_MULTI_GET]) + struct.pack(">I", len(remaining)) + b"".join(_bytes(key) for key in remaining))
+            f.byte()
+            for key in remaining[:f.uint32()]:
+                if f.byte() == 1:
+                    version = f.uint64()
+                    entries.append(Entry(key, f.bytes(), version))
+                else:
+                    entries.append(None)
+        return entries
+
+    def scan(self, prefix=b"", reverse=False, keys_only=False, limit=None):
+        """Yields the entries whose keys start with prefix, in key order or its reverse, and at most limit of them
+        when limit is set. A keys-only scan yields each value as None. Each page reads the store at its own request."""
+        flags = (_KEYS_ONLY if keys_only else 0) | (_REVERSE if reverse else 0)
+        after, more, yielded = b"", True, 0
+        while more and yielded != limit:
+            page = 0xFFFFFFFF if limit is None else min(limit - yielded, 0xFFFFFFFF)
+            f = self._call(bytes([_SCAN]) + _bytes(prefix) + bytes([flags]) + _bytes(after) + struct.pack(">I", page))
+            more = f.byte() == 1
+            for _ in range(f.uint32()):
+                key = f.bytes()
+                version = f.uint64()
+                yield Entry(key, None if keys_only else f.bytes(), version)
+                after, yielded = key, yielded + 1
+            flags |= _RESUME
+
+    def count(self, prefix=b""):
+        """Returns the number of keys that start with prefix."""
+        return self._call(bytes([_COUNT]) + _bytes(prefix) + bytes([0]) + struct.pack(">I", 0)).uint64()
+
+    def _grouped_count(self, prefix, grouping, parameter):
+        f = self._call(bytes([_COUNT]) + _bytes(prefix) + bytes([grouping]) + struct.pack(">I", parameter))
+        groups = []
+        for _ in range(f.uint32()):
+            group = f.bytes()
+            groups.append((group, f.uint64()))
+        return groups
+
+    def count_by_delimiter(self, prefix, delimiter):
+        """Returns (group, count) pairs. A key's group is the key through the first delimiter byte after prefix."""
+        return self._grouped_count(prefix, 1, delimiter)
+
+    def count_by_length(self, prefix, length):
+        """Returns (group, count) pairs. A key's group is its first length bytes."""
+        return self._grouped_count(prefix, 2, length)
+
+    def put(self, key, value):
+        """Sets the key's value and returns the key's new version."""
+        return self._call(bytes([_PUT]) + _bytes(key) + _bytes(value)).uint64()
+
+    def put_many(self, pairs):
+        """Sends every put before it reads a reply, and returns the versions in the pairs' order."""
+        self._socket.sendall(b"".join(struct.pack(">I", 9 + len(key) + len(value)) + bytes([_PUT]) + _bytes(key) + _bytes(value) for key, value in pairs))
+        return [self._receive().uint64() for _ in pairs]
+
+    def delete(self, key):
+        """Removes the key and returns the sequence number of the removal."""
+        return self._call(bytes([_DELETE]) + _bytes(key)).uint64()
+
+    def transaction(self, conditions, effects):
+        """Applies the Put, Delete, and Add effects when every AtVersion and Absent condition holds. Returns None when
+        a condition fails, and otherwise the sequence number and the sum of each Add."""
+        body = bytes([_TRANSACTION]) + struct.pack(">I", len(conditions))
+        for condition in conditions:
+            if isinstance(condition, Absent):
+                body += _bytes(condition.key) + bytes([1]) + struct.pack(">Q", 0)
+            else:
+                body += _bytes(condition.key) + bytes([0]) + struct.pack(">Q", condition.version)
+        body += struct.pack(">I", len(effects))
+        for effect in effects:
+            if isinstance(effect, Put):
+                body += bytes([0]) + _bytes(effect.key) + _bytes(effect.value)
+            elif isinstance(effect, Delete):
+                body += bytes([1]) + _bytes(effect.key)
+            else:
+                body += bytes([2]) + _bytes(effect.key) + struct.pack(">q", effect.amount)
+        f = self._call(body)
+        if f.reply[0] == _REFUSED:
+            return None
+        version = f.uint64()
+        return version, [f.int64() for _ in range(f.uint32())]
+
+    def lease(self, key, owner, milliseconds):
+        """Asks for the key's lease and returns whether the owner holds it and the holder's expiry. The expiry is on
+        the server's clock, in nanoseconds since the Unix epoch."""
+        f = self._call(bytes([_LEASE]) + _bytes(key) + _bytes(owner) + struct.pack(">Q", milliseconds))
+        return Lease(f.reply[0] == _OK, f.uint64())
+
+    def set_credential(self, name, password):
+        """Creates or replaces a project's credential. The administrative credential alone may call this."""
+        self._call(bytes([_SET_CREDENTIAL]) + _bytes(name.encode()) + _bytes(password.encode()))
+
+    def delete_credential(self, name):
+        """Deletes a project's credential and returns whether it existed. The project's keys stay."""
+        return self._call(bytes([_DELETE_CREDENTIAL]) + _bytes(name.encode())).byte() == 1
+
+    def list_credentials(self):
+        """Returns the names of the projects that have a credential, in order."""
+        f = self._call(bytes([_LIST_CREDENTIALS]))
+        return [f.bytes().decode() for _ in range(f.uint32())]
+
+    def delete_project_keys(self, name):
+        """Deletes every key of a project whose credential is deleted, and returns their number."""
+        return self._call(bytes([_DELETE_PROJECT_KEYS]) + _bytes(name.encode())).uint64()

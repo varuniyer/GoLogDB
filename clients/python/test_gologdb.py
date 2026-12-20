@@ -1,0 +1,160 @@
+"""Tests of the client against a gologdb server, whose binary GOLOGDB_BINARY names."""
+
+import os
+import ssl
+import subprocess
+import tempfile
+import time
+import unittest
+
+import gologdb
+
+ADMIN_PASSWORD = "the administrative password"
+
+
+class ClientTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.directory = tempfile.TemporaryDirectory()
+        path = lambda name: os.path.join(cls.directory.name, name)
+        os.mkdir(path("data"))
+        hashed = subprocess.run([os.environ["GOLOGDB_BINARY"], "hash"], input=ADMIN_PASSWORD + "\n", capture_output=True, text=True, check=True)
+        with open(path("hash"), "w") as hash_file:
+            hash_file.write(hashed.stdout)
+        for name in ("certificate", "other"):
+            subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-days", "1",
+                            "-subj", "/CN=gologdb test", "-addext", "subjectAltName=IP:127.0.0.1",
+                            "-keyout", path(name + "-key.pem"), "-out", path(name + ".pem")], check=True, capture_output=True)
+        cls.ca_file = path("certificate.pem")
+        cls.other_ca_file = path("other.pem")
+        cls.server = subprocess.Popen([os.environ["GOLOGDB_BINARY"], "-data", path("data"), "-admin-password-hash", path("hash"),
+                                       "-certificate", cls.ca_file, "-key", path("certificate-key.pem"), "-listen", "127.0.0.1:0"],
+                                      stderr=subprocess.PIPE, text=True)
+        # The server's first log line ends with its address and a period.
+        cls.port = int(cls.server.stderr.readline().rstrip(".\n").rsplit(":", 1)[1])
+        with cls.connect("admin", ADMIN_PASSWORD) as admin:
+            admin.set_credential("one", "the password of one")
+            admin.set_credential("two", "the password of two")
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.kill()
+        cls.server.wait()
+        cls.server.stderr.close()
+        cls.directory.cleanup()
+
+    @classmethod
+    def connect(cls, name, password):
+        return gologdb.Client("127.0.0.1", cls.port, name, password, ca_file=cls.ca_file)
+
+    def setUp(self):
+        self.client = self.connect("one", "the password of one")
+        self.addCleanup(self.client.close)
+        for entry in list(self.client.scan(keys_only=True)):
+            self.client.delete(entry.key)
+
+    def test_get_put_delete(self):
+        c = self.client
+        self.assertIsNone(c.get(b"k"))
+        self.assertIsNone(c.version(b"k"))
+        first = c.put(b"k", b"v")
+        self.assertEqual(c.get(b"k"), gologdb.Entry(b"k", b"v", first))
+        self.assertEqual(c.version(b"k"), first)
+        self.assertEqual(c.get_if_version_differs(b"k", first), gologdb.Entry(b"k", None, first))
+        second = c.put(b"k", b"")
+        self.assertEqual(second, first + 1)
+        self.assertEqual(c.get_if_version_differs(b"k", first), gologdb.Entry(b"k", b"", second))
+        self.assertIsNone(c.get_if_version_differs(b"absent", first))
+        self.assertEqual(c.delete(b"k"), second + 1)
+        self.assertIsNone(c.get(b"k"))
+
+    def test_multi_get_and_scan_across_pages(self):
+        c = self.client
+        megabyte = b"v" * (1 << 20)
+        keys = [b"k%02d" % number for number in range(20)]
+        versions = c.put_many([(key, megabyte) for key in keys])
+        self.assertEqual(versions, list(range(versions[0], versions[0] + 20)))
+        expected = [gologdb.Entry(key, megabyte, version) for key, version in zip(keys, versions)]
+        self.assertEqual(c.multi_get(keys + [b"absent"]), expected + [None])
+        self.assertEqual(c.multi_get([]), [])
+        self.assertEqual(list(c.scan()), expected)
+        self.assertEqual(list(c.scan(reverse=True)), expected[::-1])
+        self.assertEqual(list(c.scan(b"k1", limit=3)), expected[10:13])
+        self.assertEqual(list(c.scan(b"k1", reverse=True, limit=11)), expected[19:9:-1])
+        self.assertEqual(list(c.scan(keys_only=True)), [gologdb.Entry(key, None, version) for key, version in zip(keys, versions)])
+        self.assertEqual(list(c.scan(b"x")), [])
+        self.assertEqual(list(c.scan(limit=0)), [])
+
+    def test_counts(self):
+        c = self.client
+        c.put_many([(b"a/1", b""), (b"a/2", b""), (b"b/1", b""), (b"c", b"")])
+        self.assertEqual(c.count(), 4)
+        self.assertEqual(c.count(b"a/"), 2)
+        self.assertEqual(c.count_by_delimiter(b"", ord("/")), [(b"a/", 2), (b"b/", 1), (b"c", 1)])
+        self.assertEqual(c.count_by_length(b"", 1), [(b"a", 2), (b"b", 1), (b"c", 1)])
+
+    def test_transaction(self):
+        c = self.client
+        first = c.put(b"k", b"v")
+        self.assertIsNone(c.transaction([gologdb.AtVersion(b"k", first + 1)], [gologdb.Delete(b"k")]))
+        self.assertIsNone(c.transaction([gologdb.Absent(b"k")], [gologdb.Delete(b"k")]))
+        applied = c.transaction([gologdb.AtVersion(b"k", first), gologdb.Absent(b"n")],
+                                [gologdb.Put(b"p", b"q"), gologdb.Delete(b"k"), gologdb.Add(b"n", 5), gologdb.Add(b"n", -7), gologdb.Add(b"m", -(1 << 62))])
+        self.assertEqual(applied, (first + 1, [5, -2, -(1 << 62)]))
+        self.assertEqual([(entry.key, entry.value) for entry in c.scan()], [(b"m", b"-4611686018427387904"), (b"n", b"-2"), (b"p", b"q")])
+        with self.assertRaises(gologdb.ServerError) as raised:
+            c.transaction([], [gologdb.Put(b"z", b""), gologdb.Add(b"p", 1)])
+        self.assertEqual(raised.exception.status, 7)
+        self.assertIsNone(c.get(b"z"))
+
+    def test_lease(self):
+        c = self.client
+        before = time.time_ns()
+        taken = c.lease(b"lease", b"me", 60_000)
+        self.assertTrue(taken.taken)
+        self.assertTrue(before + 60 * 10**9 <= taken.expiry <= time.time_ns() + 60 * 10**9)
+        self.assertEqual(c.lease(b"lease", b"you", 1), gologdb.Lease(False, taken.expiry))
+        self.assertTrue(c.lease(b"lease", b"me", 1).taken)
+        time.sleep(0.01)
+        self.assertTrue(c.lease(b"lease", b"you", 1).taken)
+
+    def test_projects_and_credentials(self):
+        self.client.put(b"k", b"of one")
+        with self.connect("two", "the password of two") as two:
+            self.assertIsNone(two.get(b"k"))
+            self.assertEqual(list(two.scan()), [])
+            with self.assertRaises(gologdb.ServerError) as raised:
+                two.list_credentials()
+            self.assertEqual(raised.exception.status, 3)
+        for name, password in (("one", "the password of two"), ("three", "the password of one"), ("admin", "")):
+            with self.assertRaises(gologdb.ServerError) as raised:
+                self.connect(name, password)
+            self.assertEqual(raised.exception.status, 4)
+        with self.connect("admin", ADMIN_PASSWORD) as admin:
+            self.assertEqual(admin.list_credentials(), ["one", "two"])
+            admin.set_credential("three", "first")
+            with self.connect("three", "first") as replaced:
+                replaced.put(b"k", b"of three")
+                admin.set_credential("three", "second")
+                with self.assertRaises(OSError):
+                    replaced.get(b"k")
+            with self.connect("three", "second") as three:
+                self.assertEqual(three.get(b"k").value, b"of three")
+            with self.assertRaises(gologdb.ServerError) as raised:
+                admin.delete_project_keys("three")
+            self.assertEqual(raised.exception.status, 7)
+            self.assertTrue(admin.delete_credential("three"))
+            self.assertFalse(admin.delete_credential("three"))
+            self.assertEqual(admin.delete_project_keys("three"), 1)
+            self.assertEqual(admin.list_credentials(), ["one", "two"])
+        self.assertEqual(self.client.get(b"k").value, b"of one")
+
+    def test_certificate_checks(self):
+        with self.assertRaises(ssl.SSLCertVerificationError):
+            gologdb.Client("127.0.0.1", self.port, "one", "the password of one", ca_file=self.other_ca_file)
+        with self.assertRaises(ssl.SSLCertVerificationError):
+            gologdb.Client("localhost", self.port, "one", "the password of one", ca_file=self.ca_file)
+
+
+if __name__ == "__main__":
+    unittest.main()

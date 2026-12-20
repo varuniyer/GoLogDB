@@ -55,6 +55,21 @@ jobs:
       - *checkout
       - *take-newest-go-and-modules
       - run: go test -run '^$' -fuzz '^${{ matrix.target }}$' -fuzztime 60s ${{ matrix.package }}
+  python-client:
+    runs-on: ubuntu-24.04
+    steps:
+      - *checkout
+      - *take-newest-go-and-modules
+      - run: go build -o "$RUNNER_TEMP/gologdb" .
+      - name: Install the client with pip and run its tests under the oldest and the newest Python of the runner's tool cache.
+        run: |
+          versions=$(ls "$RUNNER_TOOL_CACHE/Python" | sort --version-sort)
+          for version in $(echo "$versions" | head -n 1) $(echo "$versions" | tail -n 1); do
+            "$RUNNER_TOOL_CACHE/Python/$version/x64/bin/python3" -m venv "$RUNNER_TEMP/$version"
+            "$RUNNER_TEMP/$version/bin/python" --version
+            "$RUNNER_TEMP/$version/bin/pip" install ./clients/python
+            GOLOGDB_BINARY="$RUNNER_TEMP/gologdb" "$RUNNER_TEMP/$version/bin/python" -m unittest --verbose clients/python/test_gologdb.py
+          done
   power-cut-flakey:
     runs-on: ubuntu-24.04
     timeout-minutes: 45

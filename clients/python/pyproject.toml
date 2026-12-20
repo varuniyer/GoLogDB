@@ -1,0 +1,13 @@
+[build-system]
+requires = ["setuptools"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "gologdb"
+version = "0"
+description = "Client of a gologdb server on Python's standard library alone"
+requires-python = ">=3.9"
+license = "MIT"
+
+[tool.setuptools]
+py-modules = ["gologdb"]
