@@ -182,10 +182,10 @@ func (s *server) serveConnection(socket net.Conn) {
 		case r.operation < opPut:
 			send(s.read(r, from))
 		default:
-			// The writes that arrived whole behind this one join its submission, up to the next frame
-			// of another type or to maxRequestBytes.
+			// The writes that are whole in the reader's buffer behind this one join its submission, up
+			// to the next frame of another type.
 			submitted := &submission{writes: []*write{{request: *r, from: from}}, size: next.size, done: make(chan struct{})}
-			for submitted.size < maxRequestBytes {
+			for {
 				header, err := reader.Peek(min(4, reader.Buffered()))
 				if err != nil || len(header) < 4 || uint64(binary.BigEndian.Uint32(header)) > uint64(reader.Buffered()-4) {
 					break
