@@ -14,7 +14,8 @@ type Range struct {
 }
 
 // Scan returns at most limit entries of a range in key order, and more reports whether the range
-// holds a key after them. With keysOnly it reads no value and leaves each entry's Value nil.
+// holds a key after them. With keysOnly it leaves each Value nil and reads the index alone, so it
+// lists a key whose value the disk damaged, and a Get of that key returns the error.
 func (r Reader) Scan(selected Range, keysOnly bool, limit int) (entries []Entry, more bool, err error) {
 	prefix := string(selected.Prefix)
 	for at := r.store.keys.before(prefix)[0].next[0]; at != nil && strings.HasPrefix(at.key, prefix); at = at.next[0] {
