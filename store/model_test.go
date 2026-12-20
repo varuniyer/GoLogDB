@@ -52,7 +52,7 @@ func runModel(seed uint64, operations int, directory string, onDisk bool) (resta
 			}
 		}
 		if random.IntN(4) == 0 {
-			st.condition = &condition{key: key()}
+			st.condition = &valueCondition{key: key()}
 			held, found := model[st.condition.key]
 			st.condition.value, st.condition.absent = held, !found
 			if random.IntN(2) == 0 {

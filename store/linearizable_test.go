@@ -72,7 +72,7 @@ func linearizable(t *testing.T, s *Store, clients, each int) {
 				case "delete":
 					err = commitStep(s, step{changes: []change{{key: request.key, isDelete: true}}})
 				default:
-					err = commitStep(s, step{changes: []change{{key: request.key, value: []byte(request.value)}}, condition: &condition{key: request.key, value: request.conditionValue}})
+					err = commitStep(s, step{changes: []change{{key: request.key, value: []byte(request.value)}}, condition: &valueCondition{key: request.key, value: request.conditionValue}})
 					if reply.applied = err == nil; err == errCondition {
 						err = nil
 					}

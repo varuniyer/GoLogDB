@@ -1,0 +1,58 @@
+package store
+
+import (
+	"fmt"
+	"math"
+	"strconv"
+)
+
+// A Condition holds when the store holds Key at Version, or with Absent when it lacks Key.
+type Condition struct {
+	Key     []byte
+	Absent  bool
+	Version uint64
+}
+
+// Add adds an amount to the counter under a key and returns the sum. A counter is a value that
+// holds a 64-bit integer in decimal, and a key that the store lacks counts as 0.
+func (t *Transaction) Add(key []byte, amount int64) (sum int64, err error) {
+	value, _, found, err := t.Get(key)
+	if err != nil {
+		return 0, err
+	}
+	if found {
+		if sum, err = strconv.ParseInt(string(value), 10, 64); err != nil {
+			return 0, fmt.Errorf("the value of %q holds %q, and a counter holds a decimal 64-bit integer", key, value)
+		}
+	}
+	if amount > 0 && sum > math.MaxInt64-amount || amount < 0 && sum < math.MinInt64-amount {
+		return 0, fmt.Errorf("the counter %q at %d overflows with %d added", key, sum, amount)
+	}
+	sum += amount
+	t.Put(key, strconv.AppendInt(nil, sum, 10))
+	return sum, nil
+}
+
+// Batch runs write when every condition holds in the commit so far, and reports whether it did. An
+// error from write removes the changes that write made and leaves the commit's earlier changes.
+func (t *Transaction) Batch(conditions []Condition, write func() error) (applied bool, err error) {
+	for _, condition := range conditions {
+		_, version, found, err := t.Get(condition.Key)
+		if err != nil {
+			return false, err
+		}
+		if found == condition.Absent || found && version != condition.Version {
+			return false, nil
+		}
+	}
+	earlier := len(t.changes)
+	if err := write(); err != nil {
+		t.changes = t.changes[:earlier]
+		clear(t.latest)
+		for at, kept := range t.changes {
+			t.latest[kept.key] = at
+		}
+		return false, err
+	}
+	return true, nil
+}

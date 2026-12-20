@@ -1,0 +1,131 @@
+package store
+
+import (
+	"fmt"
+	"maps"
+	"math"
+	"math/big"
+	"math/rand/v2"
+	"slices"
+	"testing"
+)
+
+// TestBatchMatchesAMap commits one to three random batches at a time and applies each to a map of
+// values and versions by the rules of Batch. Some counters hold text, and some sums overflow.
+func TestBatchMatchesAMap(t *testing.T) {
+	memory := newMemFS(nil)
+	s, err := openOn(memory, "d")
+	if err != nil {
+		t.Fatal(err)
+	}
+	random := rand.New(rand.NewPCG(6, 6))
+	model := map[string]Entry{}
+	key := func() []byte { return fmt.Append(nil, "k", random.IntN(6)) }
+	applications, refusals, failures := 0, 0, 0
+	for range 600 {
+		// A commit without a change leaves the sequence number, so the next version is the store's.
+		sequence := s.sequence + 1
+		if err := s.Update(func(tx *Transaction) error {
+			for range 1 + random.IntN(3) {
+				var conditions []Condition
+				expected := true
+				for range random.IntN(3) {
+					condition := Condition{Key: key(), Absent: random.IntN(3) == 0}
+					held, found := model[string(condition.Key)]
+					// Two conditions in three state the model's version, and the third states another.
+					if condition.Version = held.Version; random.IntN(3) == 0 {
+						condition.Version = uint64(random.IntN(int(sequence)))
+					}
+					if condition.Absent {
+						expected = expected && !found
+					} else {
+						expected = expected && found && held.Version == condition.Version
+					}
+					conditions = append(conditions, condition)
+				}
+				var effects []func() error
+				var described []string
+				var sums []int64
+				after := maps.Clone(model)
+				var expectedSums []int64
+				expectedFailure := false
+				for range random.IntN(4) {
+					effectKey := key()
+					switch random.IntN(3) {
+					case 0:
+						value := [][]byte{[]byte("text"), []byte("7"), []byte("-3"), fmt.Append(nil, math.MaxInt64-2), {}}[random.IntN(5)]
+						described = append(described, fmt.Sprintf("put %s=%q", effectKey, value))
+						effects = append(effects, func() error { tx.Put(effectKey, value); return nil })
+						after[string(effectKey)] = Entry{Value: value, Version: sequence}
+					case 1:
+						described = append(described, fmt.Sprintf("delete %s", effectKey))
+						effects = append(effects, func() error { tx.Delete(effectKey); return nil })
+						delete(after, string(effectKey))
+					case 2:
+						amount := []int64{1, -1, 5, math.MaxInt64, math.MinInt64}[random.IntN(5)]
+						described = append(described, fmt.Sprintf("add %d to %s", amount, effectKey))
+						effects = append(effects, func() error {
+							sum, err := tx.Add(effectKey, amount)
+							sums = append(sums, sum)
+							return err
+						})
+						counter := new(big.Int)
+						if held, found := after[string(effectKey)]; found {
+							if _, isInteger := counter.SetString(string(held.Value), 10); !isInteger {
+								expectedFailure = true
+							}
+						}
+						if counter.Add(counter, big.NewInt(amount)); !counter.IsInt64() {
+							expectedFailure = true
+						}
+						if !expectedFailure {
+							expectedSums = append(expectedSums, counter.Int64())
+						}
+						after[string(effectKey)] = Entry{Value: []byte(counter.String()), Version: sequence}
+					}
+				}
+				applied, err := tx.Batch(conditions, func() error {
+					for _, effect := range effects {
+						if err := effect(); err != nil {
+							return err
+						}
+					}
+					return nil
+				})
+				expectedFailure = expected && expectedFailure
+				switch {
+				case expectedFailure:
+					failures++
+					expected, expectedSums, sums = false, nil, nil
+				case !expected:
+					refusals++
+					expectedSums = nil
+				default:
+					applications++
+					model = after
+				}
+				if applied != expected || (err != nil) != expectedFailure || !slices.Equal(sums, expectedSums) {
+					t.Fatalf("commit %d: Batch(%+v, %v) = %v, %v with the sums %v, and the model expects %v with %v", sequence, conditions, described, applied, err, sums, expected, expectedSums)
+				}
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		found := map[string]Entry{}
+		s.View(func(r Reader) error {
+			entries, _, err := r.Scan(Range{}, false, math.MaxInt)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, entry := range entries {
+				found[string(entry.Key)] = Entry{Value: entry.Value, Version: entry.Version}
+			}
+			return nil
+		})
+		if !maps.EqualFunc(found, model, func(a, b Entry) bool { return string(a.Value) == string(b.Value) && a.Version == b.Version }) {
+			t.Fatalf("after commit %d the store holds %v and the model holds %v", sequence, found, model)
+		}
+	}
+	t.Logf("The store applied %d batches, refused %d on a condition, and returned an error for %d.", applications, refusals, failures)
+}

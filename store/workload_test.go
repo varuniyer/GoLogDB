@@ -18,17 +18,17 @@ import (
 type step struct {
 	name      string
 	changes   []change
-	condition *condition
+	condition *valueCondition
 }
 
-type condition struct {
+type valueCondition struct {
 	key    string
 	value  string
 	absent bool
 }
 
 // holds reports whether a condition holds for what the store or the model has under its key.
-func (c *condition) holds(value string, found bool) bool {
+func (c *valueCondition) holds(value string, found bool) bool {
 	return found != c.absent && (!found || value == c.value)
 }
 
@@ -158,7 +158,7 @@ func workload(seed uint64) []step {
 	commit := func(changes ...change) { steps = append(steps, step{name: "commit", changes: changes}) }
 	counter := 0
 	batch := func() {
-		st := step{name: "commit", condition: &condition{key: "counter", value: fmt.Sprint(counter), absent: counter == 0}}
+		st := step{name: "commit", condition: &valueCondition{key: "counter", value: fmt.Sprint(counter), absent: counter == 0}}
 		counter++
 		st.changes = append(st.changes, change{key: "counter", value: []byte(fmt.Sprint(counter))})
 		for i := range 4 {
