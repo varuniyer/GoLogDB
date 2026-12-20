@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"fmt"
 	"math/rand/v2"
 	"reflect"
@@ -36,6 +37,25 @@ func TestExistsFollowsPutsAndDeletes(t *testing.T) {
 	}
 }
 
+// commitRandomly puts or deletes one of 30 keys in the store and in the model, whose entries hold
+// the version that the commit gives a put.
+func commitRandomly(t *testing.T, s *Store, random *rand.Rand, model map[string]Entry) {
+	key := fmt.Sprintf("k%02d", random.IntN(30))
+	value := []byte(fmt.Sprint(random.IntN(1000)))
+	if err := s.Update(func(tx *Transaction) error {
+		if random.IntN(4) == 0 {
+			tx.Delete([]byte(key))
+			delete(model, key)
+		} else {
+			tx.Put([]byte(key), value)
+			model[key] = Entry{Key: []byte(key), Value: value, Version: s.sequence + 1}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // TestMultiGetMatchesAMap asks for random keys, present and missing and repeated, after random
 // commits.
 func TestMultiGetMatchesAMap(t *testing.T) {
@@ -46,20 +66,7 @@ func TestMultiGetMatchesAMap(t *testing.T) {
 	random := rand.New(rand.NewPCG(1, 1))
 	model := map[string]Entry{}
 	for sequence := uint64(1); sequence <= 200; sequence++ {
-		key := fmt.Sprintf("k%02d", random.IntN(30))
-		value := []byte(fmt.Sprint(random.IntN(1000)))
-		if err := s.Update(func(tx *Transaction) error {
-			if random.IntN(4) == 0 {
-				tx.Delete([]byte(key))
-				delete(model, key)
-			} else {
-				tx.Put([]byte(key), value)
-				model[key] = Entry{Key: []byte(key), Value: value, Version: sequence}
-			}
-			return nil
-		}); err != nil {
-			t.Fatal(err)
-		}
+		commitRandomly(t, s, random, model)
 		var keys, expectedMissing [][]byte
 		var expected []Entry
 		for range random.IntN(8) {
@@ -76,6 +83,33 @@ func TestMultiGetMatchesAMap(t *testing.T) {
 			if err != nil || !reflect.DeepEqual(entries, expected) || !reflect.DeepEqual(missing, expectedMissing) {
 				t.Fatalf("after commit %d, MultiGet(%q) = %v, %q, %v", sequence, keys, entries, missing, err)
 			}
+			return nil
+		})
+	}
+}
+
+// TestGetIfVersionDiffersMatchesAMap asks for random keys under the version that an earlier read
+// returned, under another version, and for missing keys.
+func TestGetIfVersionDiffersMatchesAMap(t *testing.T) {
+	s, err := openOn(newMemFS(nil), "d")
+	if err != nil {
+		t.Fatal(err)
+	}
+	random := rand.New(rand.NewPCG(2, 2))
+	model, seen := map[string]Entry{}, map[string]uint64{}
+	for range 400 {
+		commitRandomly(t, s, random, model)
+		key := fmt.Sprintf("k%02d", random.IntN(35))
+		s.View(func(r Reader) error {
+			value, version, found, err := r.GetIfVersionDiffers([]byte(key), seen[key])
+			expected, held := model[key]
+			if expected.Version == seen[key] {
+				expected.Value = nil
+			}
+			if err != nil || found != held || version != expected.Version || !bytes.Equal(value, expected.Value) || (value == nil) != (expected.Value == nil) {
+				t.Fatalf("GetIfVersionDiffers(%s, %d) = %q, %d, %v, %v and the model holds %q at version %d", key, seen[key], value, version, found, err, expected.Value, expected.Version)
+			}
+			seen[key] = version
 			return nil
 		})
 	}
