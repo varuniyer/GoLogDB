@@ -35,6 +35,7 @@ func (c *condition) holds(value string, found bool) bool {
 var errCondition = errors.New("the condition fails")
 
 func commitStep(s *Store, st step) error {
+	defer s.CompactIfDue()
 	return s.Update(func(tx *Transaction) error {
 		if c := st.condition; c != nil {
 			value, _, found, err := tx.Get([]byte(c.key))
@@ -141,7 +142,7 @@ func short(model map[string]string) string {
 }
 
 // workload returns a fixed sequence with puts, deletes, overwrites, conditional batches that hold and
-// that fail, values of several sizes, three requested compactions, one compaction that a commit starts,
+// that fail, values of several sizes, three requested compactions, one compaction that a commit makes due,
 // and two reopens.
 func workload(seed uint64) []step {
 	random := rand.New(rand.NewPCG(seed, 1))
@@ -190,7 +191,7 @@ func workload(seed uint64) []step {
 	steps = append(steps, step{name: "compact"})
 	batch()
 	commit(put("k00", 40), change{key: "k00", isDelete: true}, put("k00", 5))
-	// These overwrites grow the log past four times the live bytes, so one of them starts a compaction.
+	// These overwrites grow the log past four times the live bytes, so one of them makes a compaction due.
 	for i := range 14 {
 		commit(put("big", 2000-i))
 	}
@@ -206,7 +207,7 @@ func TestMain(m *testing.M) {
 	if directory := os.Getenv("GOLOGDB_WRITER_DIRECTORY"); directory != "" {
 		writer(directory)
 	}
-	// The low limits make a compaction write many records and let a commit start one in a small workload.
+	// The low limits make a compaction write many records and make one due in a small workload.
 	groupBytes, compactSlack = 64, 64
 	os.Exit(m.Run())
 }
@@ -253,7 +254,7 @@ func runClean(t *testing.T, memory *memFS, files fileSystem, steps []step) []ack
 }
 
 // TestWorkloadOnMemFS runs each workload on the test double and requires more renames than the
-// workload requests compactions, so a commit started one.
+// workload requests compactions, so a commit made one due.
 func TestWorkloadOnMemFS(t *testing.T) {
 	for seed := uint64(1); seed <= 3; seed++ {
 		memory := newMemFS(nil)

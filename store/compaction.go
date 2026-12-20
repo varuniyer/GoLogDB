@@ -5,8 +5,8 @@ import (
 	"os"
 )
 
-// A compaction writes groupBytes of keys and values to a record, and a commit starts one once the log
-// passes four times the live bytes plus compactSlack. Both are variables so that a test can lower them.
+// A compaction writes groupBytes of keys and values to a record, and one is due once the log passes
+// four times the live bytes plus compactSlack. Both are variables so that a test can lower them.
 var groupBytes, compactSlack = 1 << 20, int64(64 << 20)
 
 // Compact writes the live records to a new segment that replaces the log.
@@ -14,6 +14,17 @@ func (s *Store) Compact() error {
 	s.writing.Lock()
 	defer s.writing.Unlock()
 	if s.failed != nil {
+		return s.failed
+	}
+	return s.compact()
+}
+
+// CompactIfDue compacts a log that has outgrown its live records and returns the compaction's
+// error. A caller runs it after its commits, which stay committed whatever it returns.
+func (s *Store) CompactIfDue() error {
+	s.writing.Lock()
+	defer s.writing.Unlock()
+	if s.failed != nil || s.size <= 4*s.keys.liveBytes+compactSlack {
 		return s.failed
 	}
 	return s.compact()
