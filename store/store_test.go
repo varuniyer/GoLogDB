@@ -126,3 +126,28 @@ func TestOpenRefusesADamagedRecord(t *testing.T) {
 		}
 	}
 }
+
+// TestOpenRefusesALogWithoutASegmentNumber names logs that the store did not write.
+func TestOpenRefusesALogWithoutASegmentNumber(t *testing.T) {
+	for _, name := range []string{"notes.log", "1.log", "0000000a.log", "-0000001.log", "000000001.log", ".log"} {
+		if _, err := openOn(newMemFS(map[string][]byte{name: nil}), "d"); err == nil {
+			t.Errorf("the store opened a directory that holds %s", name)
+		}
+	}
+}
+
+// TestOpenKeepsTheSegmentWithTheHighestNumber leaves two segments, as a power cut after a
+// compaction's rename does.
+func TestOpenKeepsTheSegmentWithTheHighestNumber(t *testing.T) {
+	older, _ := encodeRecord(1, []change{{key: "k", value: []byte("old"), version: 1}}, 2)
+	newer, _ := encodeRecord(1, []change{{key: "k", value: []byte("new"), version: 1}}, 10)
+	memory := newMemFS(map[string][]byte{"00000002.log": older, "00000010.log": newer})
+	s, err := openOn(memory, "d")
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireGet(t, s, "k", "new", 1)
+	if files := memory.volatile(); len(files) != 1 || files["00000010.log"] == nil {
+		t.Errorf("the directory holds %d files after the open", len(files))
+	}
+}

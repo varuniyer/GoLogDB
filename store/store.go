@@ -10,7 +10,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 )
@@ -42,28 +43,32 @@ func openOn(files fileSystem, directory string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	var names []string
+	var segments []uint32
 	for _, entry := range entries {
 		if strings.HasSuffix(entry, ".tmp") {
 			files.Remove(filepath.Join(directory, entry))
-		} else if strings.HasSuffix(entry, ".log") {
-			names = append(names, entry)
+		} else if number, isLog := strings.CutSuffix(entry, ".log"); isLog {
+			segment, err := strconv.ParseUint(number, 10, 32)
+			if err != nil || len(number) != 8 {
+				return nil, fmt.Errorf("the directory holds %s, whose name states no segment number", entry)
+			}
+			segments = append(segments, uint32(segment))
 		}
 	}
-	sort.Strings(names)
 	// A segment that a compaction wrote holds every live record, so the newest one stands alone. Its
 	// name may not be on the disk yet, so the directory is synced before the others are deleted.
-	if len(names) > 1 {
+	if len(segments) > 1 {
 		if err := files.SyncDirectory(directory); err != nil {
 			return nil, err
 		}
-	}
-	for len(names) > 1 {
-		files.Remove(filepath.Join(directory, names[0]))
-		names = names[1:]
-	}
-	if len(names) == 1 {
-		fmt.Sscanf(names[0], "%d.log", &s.segment)
+		s.segment = slices.Max(segments)
+		for _, segment := range segments {
+			if segment != s.segment {
+				files.Remove(s.path(segment))
+			}
+		}
+	} else if len(segments) == 1 {
+		s.segment = segments[0]
 	}
 	if s.log, err = files.OpenFile(s.path(s.segment), os.O_CREATE|os.O_RDWR, 0o600); err != nil {
 		return nil, err
