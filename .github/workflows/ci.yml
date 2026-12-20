@@ -47,10 +47,14 @@ jobs:
       fail-fast: false
       matrix:
         target: [FuzzReplay, FuzzReplayFramed, FuzzMutatedLog]
+        package: [./store]
+        include:
+          - target: FuzzDecodeRequest
+            package: .
     steps:
       - *checkout
       - *take-newest-go-and-modules
-      - run: go test -run '^$' -fuzz '^${{ matrix.target }}$' -fuzztime 60s ./store
+      - run: go test -run '^$' -fuzz '^${{ matrix.target }}$' -fuzztime 60s ${{ matrix.package }}
   power-cut-flakey:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
