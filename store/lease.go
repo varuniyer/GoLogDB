@@ -1,0 +1,29 @@
+package store
+
+import (
+	"bytes"
+	"encoding/binary"
+	"fmt"
+	"time"
+)
+
+// Lease gives a key's lease to an owner until now plus a duration, when the key is absent, its
+// lease expired by now, or the owner holds it. Otherwise it returns the holder's expiry. The value
+// under the key is the expiry in nanoseconds since the Unix epoch, 8 bytes, and then the owner.
+func (t *Transaction) Lease(key, owner []byte, duration time.Duration, now time.Time) (expiry time.Time, taken bool, err error) {
+	value, _, found, err := t.Get(key)
+	if err != nil {
+		return time.Time{}, false, err
+	}
+	if found {
+		if len(value) < 8 {
+			return time.Time{}, false, fmt.Errorf("the value of %q is %d bytes, and a lease starts with an expiry of 8 bytes", key, len(value))
+		}
+		if held := time.Unix(0, int64(binary.BigEndian.Uint64(value))); held.After(now) && !bytes.Equal(value[8:], owner) {
+			return held, false, nil
+		}
+	}
+	expiry = now.Add(duration)
+	t.Put(key, append(binary.BigEndian.AppendUint64(nil, uint64(expiry.UnixNano())), owner...))
+	return expiry, true, nil
+}
