@@ -17,14 +17,13 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - &install-newest-go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version: stable
-          check-latest: true
-          cache: false
-      - &take-newest-modules
+      # The first line of go.dev's answer names the newest stable Go release. The test fails a run whose Go
+      # is another release, as it is when a failed request to go.dev leaves GOTOOLCHAIN empty.
+      - &take-newest-go-and-modules
         run: |
+          export GOTOOLCHAIN=$(curl --fail --silent --show-error 'https://go.dev/VERSION?m=text' | head -n 1)
+          echo "GOTOOLCHAIN=$GOTOOLCHAIN" >> "$GITHUB_ENV"
+          test "$(go env GOVERSION)" = "$GOTOOLCHAIN"
           go get -u -t ./...
           go mod tidy
       - run: test -z "$(gofmt -l .)"
@@ -40,8 +39,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - *checkout
-      - *install-newest-go
-      - *take-newest-modules
+      - *take-newest-go-and-modules
       - run: CGO_ENABLED=1 go test -race -timeout 40m ./...
   fuzz:
     runs-on: ubuntu-24.04
@@ -51,8 +49,7 @@ jobs:
         target: [FuzzReplay, FuzzReplayFramed, FuzzMutatedLog]
     steps:
       - *checkout
-      - *install-newest-go
-      - *take-newest-modules
+      - *take-newest-go-and-modules
       - run: go test -run '^$' -fuzz '^${{ matrix.target }}$' -fuzztime 60s ./store
   power-cut-flakey:
     runs-on: ubuntu-24.04
@@ -65,8 +62,7 @@ jobs:
       GOLOGDB_POWERCUT_FILE_SYSTEM: ${{ matrix.file-system }}
     steps:
       - *checkout
-      - *install-newest-go
-      - *take-newest-modules
+      - *take-newest-go-and-modules
       - run: sudo apt-get install --yes --no-install-recommends dmsetup xfsprogs
       - run: sudo modprobe dm-flakey
       - run: go test -c -o "$RUNNER_TEMP/store.test" ./store
@@ -85,8 +81,7 @@ jobs:
       CMAKE_POLICY_VERSION_MINIMUM: '3.5'
     steps:
       - *checkout
-      - *install-newest-go
-      - *take-newest-modules
+      - *take-newest-go-and-modules
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: dsrhaslab/lazyfs
