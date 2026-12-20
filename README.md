@@ -6,7 +6,7 @@ gologdb is a key-value store for one user, written in Go. It keeps its keys and 
 
 You need Go, Python, and a checkout of this repository. The steps run the server on a loopback address over plain TCP (see [Server](docs/server.md) for TLS).
 
-1. Build the server and hash an administrative password, which `gologdb hash` reads from standard input (see [Credentials](docs/credentials.md)):
+1. Build the server and hash an administrative password, which `gologdb hash` reads from your terminal with the echo off (see [Credentials](docs/credentials.md)):
    ```
    go build
    ./gologdb hash > admin-password-hash

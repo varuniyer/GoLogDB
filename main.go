@@ -1,5 +1,5 @@
 // Command gologdb serves a store's keys and values over TCP. "gologdb hash" prints the hash of a
-// password that it reads from standard input.
+// password that it reads from a terminal whose echo it turns off.
 package main
 
 import (
@@ -14,13 +14,47 @@ import (
 	"os/signal"
 	"strings"
 	"syscall"
+	"unsafe"
 
 	"gologdb/store"
 )
 
 func main() {
 	if len(os.Args) == 2 && os.Args[1] == "hash" {
-		password, _ := bufio.NewReader(os.Stdin).ReadString('\n')
+		var settings syscall.Termios
+		if _, _, errno := syscall.Syscall(syscall.SYS_IOCTL, os.Stdin.Fd(), syscall.TCGETS, uintptr(unsafe.Pointer(&settings))); errno != 0 {
+			log.Fatal("Standard input must be a terminal, because \"gologdb hash\" reads the password there with the echo off.")
+		}
+		// A signal waits in the channel until the terminal has its settings again.
+		signals := make(chan os.Signal, 1)
+		signal.Notify(signals, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+		withoutEcho := settings
+		withoutEcho.Lflag &^= syscall.ECHO
+		if _, _, errno := syscall.Syscall(syscall.SYS_IOCTL, os.Stdin.Fd(), syscall.TCSETS, uintptr(unsafe.Pointer(&withoutEcho))); errno != 0 {
+			log.Fatal(errno)
+		}
+		fmt.Fprint(os.Stderr, "Password: ")
+		lines := make(chan string, 1)
+		go func() {
+			line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
+			lines <- line
+		}()
+		var password string
+		var received os.Signal
+		select {
+		case password = <-lines:
+		case received = <-signals:
+		}
+		_, _, errno := syscall.Syscall(syscall.SYS_IOCTL, os.Stdin.Fd(), syscall.TCSETS, uintptr(unsafe.Pointer(&settings)))
+		// The terminal shows no line end while its echo is off.
+		fmt.Fprintln(os.Stderr)
+		if received != nil {
+			log.Fatalf("The signal %q ended \"gologdb hash\" before it read a password.", received)
+		}
+		if errno != 0 {
+			log.Fatal(errno)
+		}
+		signal.Stop(signals)
 		hash, err := hashPassword(strings.TrimRight(password, "\r\n"))
 		if err != nil {
 			log.Fatal(err)

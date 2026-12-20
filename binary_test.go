@@ -58,14 +58,15 @@ func runBinary(t *testing.T, built string, arguments ...string) (process *exec.C
 
 func TestTheBinaryServesTLSUnderAHashThatItPrinted(t *testing.T) {
 	built, directory := buildBinary(t), t.TempDir()
-	hashing := exec.Command(built, "hash")
-	hashing.Stdin = strings.NewReader(adminPassword + "\n")
-	hash, err := hashing.Output()
-	if err != nil || !strings.HasPrefix(string(hash), "pbkdf2-sha256$600000$") {
+	hashing, ptmx, _, _, hash := startHashOnTerminal(t, built)
+	if _, err := ptmx.WriteString(adminPassword + "\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := hashing.Wait(); err != nil || !strings.HasPrefix(hash.String(), "pbkdf2-sha256$600000$") {
 		t.Fatalf("the hash command printed %q, %v", hash, err)
 	}
 	hashFile := filepath.Join(directory, "hash")
-	if err := os.WriteFile(hashFile, hash, 0o600); err != nil {
+	if err := os.WriteFile(hashFile, hash.Bytes(), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	_, clientSide := newCertificate(t, directory)

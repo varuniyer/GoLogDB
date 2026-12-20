@@ -1,6 +1,7 @@
 """Tests of the client against a gologdb server, whose binary GOLOGDB_BINARY names."""
 
 import os
+import pty
 import ssl
 import subprocess
 import tempfile
@@ -18,9 +19,13 @@ class ClientTest(unittest.TestCase):
         cls.directory = tempfile.TemporaryDirectory()
         path = lambda name: os.path.join(cls.directory.name, name)
         os.mkdir(path("data"))
-        hashed = subprocess.run([os.environ["GOLOGDB_BINARY"], "hash"], input=ADMIN_PASSWORD + "\n", capture_output=True, text=True, check=True)
+        # "gologdb hash" reads the password from a terminal alone, which a pseudoterminal's line stands for.
+        typing_end, terminal = pty.openpty()
+        os.write(typing_end, (ADMIN_PASSWORD + "\n").encode())
         with open(path("hash"), "w") as hash_file:
-            hash_file.write(hashed.stdout)
+            subprocess.run([os.environ["GOLOGDB_BINARY"], "hash"], stdin=terminal, stdout=hash_file, stderr=subprocess.DEVNULL, check=True)
+        os.close(terminal)
+        os.close(typing_end)
         for name in ("certificate", "other"):
             subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-days", "1",
                             "-subj", "/CN=gologdb test", "-addext", "subjectAltName=IP:127.0.0.1",

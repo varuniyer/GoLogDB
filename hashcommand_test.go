@@ -1,0 +1,163 @@
+package main
+
+import (
+	"bytes"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+	"unsafe"
+)
+
+const typedPassword = "a typed password"
+
+// terminalSettings returns the settings of a pseudoterminal as the kernel reports them.
+func terminalSettings(t *testing.T, pts *os.File) (settings syscall.Termios) {
+	t.Helper()
+	if _, _, errno := syscall.Syscall(syscall.SYS_IOCTL, pts.Fd(), syscall.TCGETS, uintptr(unsafe.Pointer(&settings))); errno != 0 {
+		t.Fatal(errno)
+	}
+	return settings
+}
+
+// startHashOnTerminal runs the hash command in a session whose terminal is a new pseudoterminal and
+// returns once the command has printed its prompt. ptmx is the end that a terminal emulator holds, pts
+// is the end that the command reads, and before holds the settings that pts had before the command.
+func startHashOnTerminal(t *testing.T, built string) (hashing *exec.Cmd, ptmx, pts *os.File, before syscall.Termios, printed *bytes.Buffer) {
+	t.Helper()
+	ptmx, err := os.OpenFile("/dev/ptmx", os.O_RDWR|syscall.O_NOCTTY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ptmx.Close() })
+	var number, unlocked uint32
+	for request, argument := range map[uintptr]*uint32{syscall.TIOCSPTLCK: &unlocked, syscall.TIOCGPTN: &number} {
+		if _, _, errno := syscall.Syscall(syscall.SYS_IOCTL, ptmx.Fd(), request, uintptr(unsafe.Pointer(argument))); errno != 0 {
+			t.Fatal(errno)
+		}
+	}
+	pts, err = os.OpenFile(fmt.Sprint("/dev/pts/", number), os.O_RDWR|syscall.O_NOCTTY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { pts.Close() })
+	if before = terminalSettings(t, pts); before.Lflag&syscall.ECHO == 0 {
+		t.Fatal("a new pseudoterminal has its echo off")
+	}
+	hashing, printed = exec.Command(built, "hash"), new(bytes.Buffer)
+	hashing.Stdin, hashing.Stdout = pts, printed
+	// The session makes the pseudoterminal the command's controlling terminal, so a typed Ctrl-C signals it.
+	hashing.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true}
+	prompted, err := hashing.StderrPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := hashing.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { hashing.Process.Kill() })
+	prompt := make([]byte, len("Password: "))
+	if _, err := io.ReadFull(prompted, prompt); err != nil || string(prompt) != "Password: " {
+		t.Fatalf("the hash command prompted with %q, %v", prompt, err)
+	}
+	return hashing, ptmx, pts, before, printed
+}
+
+func TestHashReadsATypedPasswordWithTheEchoOff(t *testing.T) {
+	hashing, ptmx, pts, before, printed := startHashOnTerminal(t, buildBinary(t))
+	if waiting := terminalSettings(t, pts); waiting.Lflag&syscall.ECHO != 0 {
+		t.Fatalf("the terminal's local flags are %#o while the prompt waits", waiting.Lflag)
+	}
+	if _, err := ptmx.WriteString(typedPassword + "\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := hashing.Wait(); err != nil {
+		t.Fatal(err)
+	}
+	check, err := readPasswordHash(strings.TrimSuffix(printed.String(), "\n"))
+	if err != nil || !check.accepts(typedPassword) || check.accepts(typedPassword+"\n") {
+		t.Fatalf("the hash command printed %q, which reads with %v", printed, err)
+	}
+	if after := terminalSettings(t, pts); after != before {
+		t.Fatalf("the terminal's settings are %+v after the command and were %+v before it", after, before)
+	}
+	// The terminal emulator's end holds what the terminal showed, which a read without a wait returns.
+	emulator := int(ptmx.Fd())
+	if err := syscall.SetNonblock(emulator, true); err != nil {
+		t.Fatal(err)
+	}
+	shown := make([]byte, 4096)
+	if count, _ := syscall.Read(emulator, shown); count > 0 {
+		t.Fatalf("the terminal showed %q", shown[:count])
+	}
+}
+
+func TestHashRestoresTheTerminalWhenASignalEndsIt(t *testing.T) {
+	built := buildBinary(t)
+	for name, deliver := range map[string]func(*exec.Cmd, *os.File) error{
+		"a typed Ctrl-C": func(_ *exec.Cmd, ptmx *os.File) error { _, err := ptmx.WriteString("\x03"); return err },
+		"SIGTERM":        func(hashing *exec.Cmd, _ *os.File) error { return hashing.Process.Signal(syscall.SIGTERM) },
+		"SIGHUP":         func(hashing *exec.Cmd, _ *os.File) error { return hashing.Process.Signal(syscall.SIGHUP) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			hashing, ptmx, pts, before, printed := startHashOnTerminal(t, built)
+			if waiting := terminalSettings(t, pts); waiting.Lflag&syscall.ECHO != 0 {
+				t.Fatalf("the terminal's local flags are %#o while the prompt waits", waiting.Lflag)
+			}
+			if _, err := ptmx.WriteString("a part of a password"); err != nil {
+				t.Fatal(err)
+			}
+			if err := deliver(hashing, ptmx); err != nil {
+				t.Fatal(err)
+			}
+			if err := hashing.Wait(); err == nil || printed.Len() > 0 {
+				t.Fatalf("the hash command ended with %v and printed %q", err, printed)
+			}
+			if after := terminalSettings(t, pts); after != before {
+				t.Fatalf("the terminal's settings are %+v after the signal and were %+v before the command", after, before)
+			}
+		})
+	}
+}
+
+func TestHashRefusesStandardInputThatIsNoTerminal(t *testing.T) {
+	built := buildBinary(t)
+	file, err := os.Create(filepath.Join(t.TempDir(), "password"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	if _, err := file.WriteString(typedPassword + "\n"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
+		t.Fatal(err)
+	}
+	for name, input := range map[string]io.Reader{"a pipe": strings.NewReader(typedPassword + "\n"), "a file": file, "no file": nil} {
+		t.Run(name, func(t *testing.T) {
+			hashing := exec.Command(built, "hash")
+			hashing.Stdin = input
+			var printed, refusal bytes.Buffer
+			hashing.Stdout, hashing.Stderr = &printed, &refusal
+			finished := make(chan error, 1)
+			go func() { finished <- hashing.Run() }()
+			select {
+			case err := <-finished:
+				if err == nil || printed.Len() > 0 || strings.Count(refusal.String(), "\n") != 1 || !strings.Contains(refusal.String(), "terminal") {
+					t.Fatalf("the hash command ended with %v, printed %q, and refused with %q", err, &printed, &refusal)
+				}
+			case <-time.After(time.Minute):
+				t.Fatal("the hash command waits")
+			}
+		})
+	}
+	// The command and the test share the file's position, which a read would have moved.
+	if position, err := file.Seek(0, io.SeekCurrent); err != nil || position != 0 {
+		t.Fatalf("the file's position is %d after the command, %v", position, err)
+	}
+}
