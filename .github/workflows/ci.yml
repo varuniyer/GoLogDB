@@ -79,22 +79,18 @@ jobs:
       - *checkout
       - *take-newest-go-and-modules
       - run: go build -o "$RUNNER_TEMP/gologdb" .
-      - name: Install the client with pip, and run its tests and the newest basedpyright under the oldest and the newest Python of the runner's tool cache.
+      - name: Install the client with pip, and run its tests and the newest basedpyright under the Python that clients/python/fetch-python.sh unpacks.
         run: |
-          versions=$(ls "$RUNNER_TOOL_CACHE/Python" | sort --version-sort)
-          for version in $(echo "$versions" | head -n 1) $(echo "$versions" | tail -n 1); do
-            "$RUNNER_TOOL_CACHE/Python/$version/x64/bin/python3" -m venv "$RUNNER_TEMP/$version"
-            "$RUNNER_TEMP/$version/bin/python" --version
-            "$RUNNER_TEMP/$version/bin/pip" install ./clients/python
-            GOLOGDB_BINARY="$RUNNER_TEMP/gologdb" "$RUNNER_TEMP/$version/bin/python" -m unittest --verbose clients/python/test_gologdb.py
-            "$RUNNER_TEMP/$version/bin/pip" install basedpyright
-            "$RUNNER_TEMP/$version/bin/basedpyright" --warnings --pythonpath "$RUNNER_TEMP/$version/bin/python" --project clients/python
-          done
+          clients/python/fetch-python.sh "$RUNNER_TEMP/python"
+          "$RUNNER_TEMP/python/bin/python3" -m venv "$RUNNER_TEMP/environment"
+          "$RUNNER_TEMP/environment/bin/pip" install ./clients/python
+          GOLOGDB_BINARY="$RUNNER_TEMP/gologdb" "$RUNNER_TEMP/environment/bin/python" -m unittest --verbose clients/python/test_gologdb.py
+          "$RUNNER_TEMP/environment/bin/pip" install basedpyright
+          "$RUNNER_TEMP/environment/bin/basedpyright" --warnings --pythonpath "$RUNNER_TEMP/environment/bin/python" --project clients/python
       - name: Fail when the newest ruff's formatter would change one of the client's files.
         run: |
-          newest=$(ls "$RUNNER_TOOL_CACHE/Python" | sort --version-sort | tail -n 1)
-          "$RUNNER_TEMP/$newest/bin/pip" install ruff
-          "$RUNNER_TEMP/$newest/bin/ruff" format --check clients/python
+          "$RUNNER_TEMP/environment/bin/pip" install ruff
+          "$RUNNER_TEMP/environment/bin/ruff" format --check clients/python
   power-cut-flakey:
     runs-on: ubuntu-24.04
     timeout-minutes: 45

@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "gologdb"
 version = "0"
 description = "Client of a gologdb server on Python's standard library alone"
-requires-python = ">=3.9"
+requires-python = ">=3.13"
 license = "MIT"
 
 [tool.setuptools]
@@ -17,3 +17,4 @@ line-length = 120
 
 [tool.basedpyright]
 typeCheckingMode = "all"
+pythonVersion = "3.13"

@@ -1,14 +1,12 @@
 """A client of a gologdb server on Python's standard library, by docs/protocol.md of gologdb's repository."""
 
-from __future__ import annotations
-
 import io
 import os
 import socket
 import ssl
 import struct
 from collections.abc import Collection, Iterator, Sequence
-from typing import Literal, NamedTuple
+from typing import Literal, NamedTuple, Self
 
 PROTOCOL_VERSION = 1
 
@@ -131,7 +129,7 @@ class Client:
         self._reader.close()
         self._socket.close()
 
-    def __enter__(self) -> Client:
+    def __enter__(self) -> Self:
         return self
 
     def __exit__(self, *raised: object) -> None:
