@@ -203,6 +203,9 @@ func workload(seed uint64) []step {
 }
 
 func TestMain(m *testing.M) {
+	if directory := os.Getenv("GOLOGDB_WRITER_DIRECTORY"); directory != "" {
+		writer(directory)
+	}
 	// The low limits make a compaction write many records and let a commit start one in a small workload.
 	groupBytes, compactSlack = 64, 64
 	os.Exit(m.Run())
