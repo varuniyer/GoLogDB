@@ -1,0 +1,33 @@
+package store
+
+import "strings"
+
+// An Entry is a key with its value and its version, the sequence number of the commit that put it.
+type Entry struct {
+	Key, Value []byte
+	Version    uint64
+}
+
+// A Range selects the keys that start with Prefix.
+type Range struct {
+	Prefix []byte
+}
+
+// Scan returns at most limit entries of a range in key order, and more reports whether the range
+// holds a key after them. With keysOnly it reads no value and leaves each entry's Value nil.
+func (r Reader) Scan(selected Range, keysOnly bool, limit int) (entries []Entry, more bool, err error) {
+	prefix := string(selected.Prefix)
+	for at := r.store.keys.before(prefix)[0].next[0]; at != nil && strings.HasPrefix(at.key, prefix); at = at.next[0] {
+		if len(entries) == limit {
+			return entries, true, nil
+		}
+		entry := Entry{Key: []byte(at.key), Version: at.version}
+		if !keysOnly {
+			if entry.Value, err = r.store.value(at); err != nil {
+				return nil, false, err
+			}
+		}
+		entries = append(entries, entry)
+	}
+	return entries, false, nil
+}
