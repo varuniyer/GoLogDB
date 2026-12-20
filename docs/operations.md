@@ -1,0 +1,37 @@
+# Operations
+
+The package `store` is the store's interface. `store.Open` opens a directory, and `Close` releases it. `Open` holds an exclusive advisory lock on the directory until `Close`, taken with `flock`, so a second store on the same directory fails to open, in the same process or another.
+
+Keys and values are arbitrary bytes. A key or a value is at most 4 GiB less one byte, and so is the record of one commit.
+
+## Versions
+
+Every commit that changes the store takes the next sequence number, starting at 1. A key's version is the sequence number of the commit that last put it. The log stores each version beside its value, and a compaction copies the versions and the store's last sequence number, so versions survive restarts and compactions, and a key that is deleted and put again takes a higher version than before. Every key that one commit puts carries that commit's version.
+
+## Reads
+
+`View` runs a function on a `Reader`, which reads the state after the last commit. That state stays fixed while the function runs.
+
+- `Get` returns a key's value and version.
+- `MultiGet` returns the entries of the keys that the store holds and lists the keys that it lacks.
+- `Exists` reports whether the store holds a key.
+- `GetIfVersionDiffers` returns a key's version, and its value only when that version differs from the one the caller passes. A caller that holds no value passes 0.
+- `Scan` returns the entries whose keys start with a prefix, in key order or in reverse, up to a limit, and reports whether more follow. With `Resume`, it returns the keys that follow `After` in that order, so the last key of one scan continues the range in the next. With `keysOnly` it leaves the values out.
+- `Count` returns the number of keys that start with a prefix.
+- `CountByDelimiter` and `CountByLength` count the keys that start with a prefix in groups. A key's group is the key through the first delimiter after the prefix, or the key's first bytes up to a length.
+
+`Exists`, `Count`, the grouped counts, and a keys-only `Scan` read the index alone.
+
+## Writes
+
+`Update` runs a function on a `Transaction` and commits its changes as one record. The changes of one `Update` become visible together, and `Update` returns nil once they are durable. An error from the function commits nothing. One commit runs at a time.
+
+- `Put` and `Delete` change a key.
+- `Get` reads a key as the commit so far leaves it.
+- `Add` adds an amount to a counter and returns the sum. A counter is a value that holds a 64-bit integer in decimal, and a missing key counts as 0. `Add` returns an error for a value that holds other text and for a sum that overflows.
+- `Batch` takes conditions and a function. Each condition names a key and either a version or absence. When every condition holds in the commit so far, `Batch` runs the function, and an error from the function removes the function's changes and keeps the commit's earlier ones. Several batches in one `Update` share one commit and its two syncs.
+- `Lease` gives a key's lease to an owner for a duration from a time that the caller passes. It succeeds when the key is absent, when the lease expired by that time, or when that owner holds the lease, which renews it. Otherwise it returns the holder's expiry. The value under the key is the expiry in nanoseconds since the Unix epoch in 8 bytes, and then the owner.
+
+## Compaction
+
+`Compact` writes the live records to a new segment. `CompactIfDue` does so once the segment is larger than four times its live records plus 64 MiB, and returns the compaction's error. A caller runs `CompactIfDue` after its commits, which stay committed whatever it returns.

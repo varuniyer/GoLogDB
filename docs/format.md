@@ -1,0 +1,65 @@
+# Log Format and Replay
+
+The log is the sequence of the store's records. The store keeps the log in one file in its directory, a segment, whose name is the segment's number as eight decimal digits and `.log`. The first segment is `00000000.log`. A compaction writes the next segment and removes the one before it (see [Compaction](#compaction)).
+
+## Records
+
+A segment is a sequence of records. Every integer is big-endian. A record is a header of 12 bytes and a payload:
+
+| Bytes | Field |
+| --- | --- |
+| 4 | the payload's length |
+| 4 | the bitwise complement of that length |
+| 4 | the CRC-32C of the payload, continued from the checksum of the record before it |
+| length | the payload |
+
+The checksum of a segment's first record continues from the segment's number. A record therefore verifies only at its own place in its own segment, so a copied, moved, or removed record fails the check of the record that follows it.
+
+A record with an empty payload is a marker. Every other payload is one commit:
+
+| Bytes | Field |
+| --- | --- |
+| 8 | the commit's sequence number |
+| | the commit's changes, one after another |
+
+A put is the byte 0 and these fields:
+
+| Bytes | Field |
+| --- | --- |
+| 4 | the key's length |
+| | the key |
+| 8 | the version, which is the sequence number of the commit that put the key |
+| 4 | the value's length |
+| | the value |
+| 4 | the CRC-32C of the key, the version, and the value |
+
+A delete is the byte 1, the key's length in 4 bytes, and the key.
+
+The checksum after a value lets a read verify one value with one positioned read of the file, without the rest of its record. The checksum covers the key and the version, so a read returns a value only for the key and the version that the index holds for it.
+
+## Commits
+
+A commit appends its record and syncs the file, then appends a marker and syncs the file again. The store acknowledges the commit after the second sync. The marker is what separates two cases at the next open. A bad record that a marker precedes and the file's end follows is a commit that a power cut interrupted, and the store truncates it. A bad record with records after it is damage, because a synced marker follows every acknowledged record.
+
+A write or a sync that fails leaves the file's end unknown, so the store returns the error for that commit and for every later commit and compaction until the process opens the store again. A sync that fails is the store's last sync of that file.
+
+## Replay
+
+`Open` first removes every file whose name ends in `.tmp`, which is a segment that a compaction left unfinished. It returns an error for a `.log` file whose name is other than eight decimal digits. With several segments it syncs the directory, keeps the segment with the highest number, and removes the others, because a compaction's segment holds every live record.
+
+`Open` then reads the segment from its start and puts each record's changes into the index. It stops at the first of these:
+
+- The file ends inside a header or inside the payload that a header states. That is a commit that a power cut interrupted.
+- A header's two length fields disagree. When only zero bytes follow that header, a length reached the disk without its bytes, which is also an interrupted commit. Any other byte after it is damage.
+- A payload fails its checksum or holds a change that the format excludes. When the payload ends at the file's end, that is an interrupted commit. Otherwise it is damage.
+- A read fails. `Open` returns the error.
+
+`Open` returns an error for damage and names the segment and the offset. For an interrupted commit it truncates the file to the end of the last whole record, syncs the file, appends a marker when the last record lacks one, syncs the file again, and syncs the directory. A whole record without its marker is a commit that a power cut interrupted between its two syncs. `Open` keeps it.
+
+## Compaction
+
+A compaction writes every live key with its value and its version to a file named for the next segment with `.tmp` added. Its records carry the store's last sequence number, and it writes at least one record, so an empty store keeps its sequence number. It ends the file with a marker, syncs the file, renames it to the segment's name, syncs the directory, removes the old segment, and syncs the directory again.
+
+A compaction that fails before the rename removes its file and leaves the store as it was. From the rename on, the next open would take the new segment, so a failure there makes the store return that error for every later commit.
+
+A compaction reads each value through its checksum, so it returns an error for a damaged value and writes no segment.
