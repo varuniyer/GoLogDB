@@ -24,6 +24,9 @@ func (t *Transaction) Get(key []byte) (value []byte, version uint64, found bool,
 	return Reader{t.store}.Get(key)
 }
 
+// Sequence returns the commit's sequence number, which is the version of each key that it puts.
+func (t *Transaction) Sequence() uint64 { return t.sequence }
+
 // Put sets a key's value in the commit.
 func (t *Transaction) Put(key, value []byte) {
 	t.latest[string(key)] = len(t.changes)

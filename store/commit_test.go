@@ -95,3 +95,22 @@ func TestClosedStoreRefusesACommit(t *testing.T) {
 		t.Error("a closed store acknowledged a commit")
 	}
 }
+
+func TestSequenceIsTheVersionOfTheCommitsPuts(t *testing.T) {
+	s, err := openOn(newMemFS(nil), "d")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for expected := uint64(1); expected <= 3; expected++ {
+		if err := s.Update(func(tx *Transaction) error {
+			if tx.Sequence() != expected {
+				t.Errorf("commit %d has the sequence number %d", expected, tx.Sequence())
+			}
+			tx.Put([]byte("k"), nil)
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		requireGet(t, s, "k", "", expected)
+	}
+}
