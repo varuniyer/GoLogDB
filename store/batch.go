@@ -1,6 +1,7 @@
 package store
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"strconv"
@@ -13,6 +14,9 @@ type Condition struct {
 	Version uint64
 }
 
+// Add wraps ErrCounter in each error that the caller's request causes.
+var ErrCounter = errors.New("the key holds another value than a counter in range")
+
 // Add adds an amount to the counter under a key and returns the sum. A counter is a value that
 // holds a 64-bit integer in decimal, and a key that the store lacks counts as 0.
 func (t *Transaction) Add(key []byte, amount int64) (sum int64, err error) {
@@ -22,11 +26,11 @@ func (t *Transaction) Add(key []byte, amount int64) (sum int64, err error) {
 	}
 	if found {
 		if sum, err = strconv.ParseInt(string(value), 10, 64); err != nil {
-			return 0, fmt.Errorf("the value of %q holds %q, and a counter holds a decimal 64-bit integer", key, value)
+			return 0, fmt.Errorf("the value of %q holds %q: %w", key, value, ErrCounter)
 		}
 	}
 	if amount > 0 && sum > math.MaxInt64-amount || amount < 0 && sum < math.MinInt64-amount {
-		return 0, fmt.Errorf("the counter %q at %d overflows with %d added", key, sum, amount)
+		return 0, fmt.Errorf("the counter %q at %d overflows with %d added: %w", key, sum, amount, ErrCounter)
 	}
 	sum += amount
 	t.Put(key, strconv.AppendInt(nil, sum, 10))

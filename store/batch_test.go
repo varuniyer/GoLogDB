@@ -1,6 +1,7 @@
 package store
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"math"
@@ -104,7 +105,7 @@ func TestBatchMatchesAMap(t *testing.T) {
 					applications++
 					model = after
 				}
-				if applied != expected || (err != nil) != expectedFailure || !slices.Equal(sums, expectedSums) {
+				if applied != expected || errors.Is(err, ErrCounter) != expectedFailure || (err != nil) != expectedFailure || !slices.Equal(sums, expectedSums) {
 					t.Fatalf("commit %d: Batch(%+v, %v) = %v, %v with the sums %v, and the model expects %v with %v", sequence, conditions, described, applied, err, sums, expected, expectedSums)
 				}
 			}

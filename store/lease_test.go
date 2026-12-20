@@ -1,6 +1,7 @@
 package store
 
 import (
+	"errors"
 	"fmt"
 	"math/rand/v2"
 	"testing"
@@ -55,7 +56,7 @@ func TestLeaseReturnsAnErrorForAValueWithoutAnExpiry(t *testing.T) {
 	}
 	s.Update(func(tx *Transaction) error {
 		tx.Put([]byte("k"), []byte("short"))
-		if _, taken, err := tx.Lease([]byte("k"), []byte("owner"), time.Second, time.Unix(1, 0)); err == nil || taken {
+		if _, taken, err := tx.Lease([]byte("k"), []byte("owner"), time.Second, time.Unix(1, 0)); !errors.Is(err, ErrLease) || taken {
 			t.Errorf("a lease on a value of 5 bytes returned %v, %v", taken, err)
 		}
 		return nil
