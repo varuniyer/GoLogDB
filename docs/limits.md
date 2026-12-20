@@ -19,3 +19,16 @@ Each of these limits is a constant of the server.
 - The server ends a connection 5 minutes after its last complete request frame. A reply that the client leaves unread for 5 minutes also ends the connection.
 - The first frame's body is at most 4,096 bytes, and a request frame's body is at most 64 MiB. The server compares a frame's length with the cap before it allocates memory for the body, and it allocates as the body's bytes arrive.
 - The entries of a scan's reply stop at the first entry that brings them to 8 MiB, and so do the answers of a multi-get's reply, so such a reply exceeds 8 MiB by at most one entry. A grouped count's reply holds every group.
+
+## Memory and Log Space
+
+The server leaves the Go runtime's memory limit at its default, which is unlimited, and the numbers here come from one set of measurements. They ran on one processor with a plain loopback server whose data directory was on memory-backed storage, under go-ycsb's workloads A to F over 500,000 records of 1 KB. The server held 64 to 256 concurrent connections in the heavy phases.
+
+- The index holds one node per key, about 135 bytes a node. A store of 500,000 records of 1 KB has a live heap of about 70 MB, and the process takes about 90 MB of proportional set size once the Go runtime has returned its free memory.
+- Under 64 to 256 concurrent connections, the heap grew by 250 to 330 MB before a collection ran. The collector's trace in one run showed marks of 136 to 187 MB live, against an index of 70 to 105 MB, with heap goals of about twice each mark.
+- The process held about 150 MB after the load and 280 to 300 MB at the end of 256-thread update phases. It peaked at about 470 MB once 300,000 inserted records had raised the index to 780,000 nodes and short scans had allocated and freed many objects on the heap. An EC2 m9g.medium run with TLS peaked at 468 MB.
+- Memory stayed flat across ten rounds of workload A at 256 threads on one server, which ended at 280 to 299 MB each, and updates leave the index's node count unchanged.
+- A compaction adds a temporary 70 to 110 MB while it runs.
+- Setting `GOMEMLIMIT=256MiB` in the server's environment lowered the peak to 280 MB at a throughput cost of about 12% on one insert workload and 30 to 50% on scans. Setting `GOGC=50` lowered it to 412 MB at a cost of 10 to 15% on every workload. The throughput figures are relative costs.
+
+The log's space use is separate from memory. The segment's due size for a compaction is set by constants in `store/compaction.go` (see [Compaction](operations.md#compaction)), so the data directory can reach about four times its live data before a compaction shrinks it.
