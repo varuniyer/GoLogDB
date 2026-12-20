@@ -1,0 +1,128 @@
+package store
+
+import (
+	"encoding/binary"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+// twoRecords returns a log of two commits, each with its marker, and the offset where the second
+// commit's record starts.
+func twoRecords() (log []byte, second int) {
+	first, _ := encodeRecord(1, []change{{key: "a", value: []byte("one"), version: 1}, {key: "b", value: []byte("two"), version: 1}}, 0)
+	chain := binary.BigEndian.Uint32(first[8:])
+	log = append(first, encodeMarker(chain)...)
+	record, _ := encodeRecord(2, []change{{key: "a", isDelete: true}, {key: "c", value: []byte("three"), version: 2}}, chain)
+	return append(append(log, record...), encodeMarker(binary.BigEndian.Uint32(record[8:]))...), len(log)
+}
+
+// openLog opens a store on a directory whose one segment holds the given bytes, and returns the
+// segment's path.
+func openLog(t *testing.T, log []byte) (*Store, string, error) {
+	path := filepath.Join(t.TempDir(), "00000000.log")
+	if err := os.WriteFile(path, log, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(filepath.Dir(path))
+	return s, path, err
+}
+
+func requireGet(t *testing.T, s *Store, key, value string, version uint64) {
+	t.Helper()
+	s.View(func(r Reader) error {
+		got, gotVersion, found, err := r.Get([]byte(key))
+		if err != nil || !found || string(got) != value || gotVersion != version {
+			t.Errorf("get(%q) = %q, version %d, found %v, error %v", key, got, gotVersion, found, err)
+		}
+		return nil
+	})
+}
+
+func requireAbsent(t *testing.T, s *Store, key string) {
+	t.Helper()
+	s.View(func(r Reader) error {
+		if got, _, found, err := r.Get([]byte(key)); err != nil || found {
+			t.Errorf("get(%q) = %q, found %v, error %v", key, got, found, err)
+		}
+		return nil
+	})
+}
+
+func TestOpenStartsAnEmptyLog(t *testing.T) {
+	directory := t.TempDir()
+	s, err := Open(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireAbsent(t, s, "a")
+	if info, err := os.Stat(filepath.Join(directory, "00000000.log")); err != nil || info.Size() != 0 {
+		t.Errorf("the new log: %v, %v", info, err)
+	}
+	if err := s.Close(); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestOpenReplaysTheLog(t *testing.T) {
+	log, _ := twoRecords()
+	s, path, err := openLog(t, log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireAbsent(t, s, "a")
+	requireGet(t, s, "b", "two", 1)
+	requireGet(t, s, "c", "three", 2)
+	if after, _ := os.ReadFile(path); len(after) != len(log) {
+		t.Errorf("the open changed the log's size from %d to %d", len(log), len(after))
+	}
+}
+
+// TestOpenTruncatesACommitThatACrashCutShort cuts the second record at every length. The store opens
+// with the first commit alone and leaves the log as that commit and its marker.
+func TestOpenTruncatesACommitThatACrashCutShort(t *testing.T) {
+	log, second := twoRecords()
+	for cut := second; cut < len(log)-headerBytes; cut++ {
+		s, path, err := openLog(t, log[:cut])
+		if err != nil {
+			t.Fatalf("a log cut at %d of %d bytes: %v", cut, len(log), err)
+		}
+		requireGet(t, s, "a", "one", 1)
+		requireAbsent(t, s, "c")
+		if after, _ := os.ReadFile(path); len(after) != second {
+			t.Errorf("a log cut at %d bytes is %d bytes after the open, and the first commit ends at %d", cut, len(after), second)
+		}
+	}
+}
+
+func TestOpenWritesTheMarkerOfAWholeLastRecord(t *testing.T) {
+	log, _ := twoRecords()
+	s, path, err := openLog(t, log[:len(log)-headerBytes])
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireGet(t, s, "c", "three", 2)
+	if after, _ := os.ReadFile(path); string(after) != string(log) {
+		t.Errorf("the log is %d bytes after the open, and the log with the marker is %d", len(after), len(log))
+	}
+}
+
+// TestOpenRefusesADamagedRecord flips one bit in each byte of the log in turn. A bit of the last
+// marker leaves a log that opens with both commits, and every other bit is damage.
+func TestOpenRefusesADamagedRecord(t *testing.T) {
+	log, _ := twoRecords()
+	for place := range log {
+		damaged := append([]byte(nil), log...)
+		damaged[place] ^= 4
+		s, _, err := openLog(t, damaged)
+		if place < len(log)-headerBytes {
+			if err == nil {
+				t.Errorf("a log with a flipped bit in byte %d of %d opens", place, len(log))
+			}
+		} else if err != nil {
+			t.Errorf("a log with a flipped bit in its last marker: %v", err)
+		} else {
+			requireGet(t, s, "c", "three", 2)
+		}
+	}
+}
