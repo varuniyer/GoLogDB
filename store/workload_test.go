@@ -1,0 +1,269 @@
+package store
+
+import (
+	"errors"
+	"fmt"
+	"maps"
+	"math"
+	"math/rand/v2"
+	"os"
+	"sort"
+	"strings"
+	"testing"
+)
+
+// A step of a workload is a commit, a compact, or a reopen, as its name says. A commit with
+// a condition changes the store only when the store holds the condition's value under its key, or
+// when absent is set and the store lacks the key.
+type step struct {
+	name      string
+	changes   []change
+	condition *condition
+}
+
+type condition struct {
+	key    string
+	value  string
+	absent bool
+}
+
+// holds reports whether a condition holds for what the store or the model has under its key.
+func (c *condition) holds(value string, found bool) bool {
+	return found != c.absent && (!found || value == c.value)
+}
+
+var errCondition = errors.New("the condition fails")
+
+func commitStep(s *Store, st step) error {
+	return s.Update(func(tx *Transaction) error {
+		if c := st.condition; c != nil {
+			value, _, found, err := tx.Get([]byte(c.key))
+			if err != nil {
+				return err
+			}
+			if !c.holds(string(value), found) {
+				return errCondition
+			}
+		}
+		for _, c := range st.changes {
+			if c.isDelete {
+				tx.Delete([]byte(c.key))
+			} else {
+				tx.Put([]byte(c.key), c.value)
+			}
+		}
+		return nil
+	})
+}
+
+// runStep runs a step on a store and returns the store that the step leaves open.
+func runStep(s *Store, files fileSystem, st step) (*Store, error) {
+	switch st.name {
+	case "compact":
+		return s, s.Compact()
+	case "reopen":
+		s.Close()
+		return openOn(files, "d")
+	}
+	return s, commitStep(s, st)
+}
+
+// equalTo returns the test of whether a model equals the contents that a store holds.
+func equalTo(found map[string]string) func(map[string]string) bool {
+	return func(model map[string]string) bool { return maps.Equal(found, model) }
+}
+
+// applyStep applies a commit to the model and reports whether its condition held.
+func applyStep(model map[string]string, st step) bool {
+	if c := st.condition; c != nil {
+		if value, found := model[c.key]; !c.holds(value, found) {
+			return false
+		}
+	}
+	for _, c := range st.changes {
+		if c.isDelete {
+			delete(model, c.key)
+		} else {
+			model[c.key] = string(c.value)
+		}
+	}
+	return true
+}
+
+// contents reads every key through a scan and checks each against a get.
+func contents(s *Store) (map[string]string, error) {
+	stored := map[string]string{}
+	err := s.View(func(r Reader) error {
+		entries, _, err := r.Scan(Range{}, false, math.MaxInt)
+		if err != nil {
+			return err
+		}
+		for _, entry := range entries {
+			got, version, found, err := r.Get(entry.Key)
+			if err != nil {
+				return err
+			}
+			if !found || string(got) != string(entry.Value) || version != entry.Version {
+				return fmt.Errorf("get(%q) = %q, version %d, found %v and the scan gave %q, version %d", entry.Key, got, version, found, entry.Value, entry.Version)
+			}
+			stored[string(entry.Key)] = string(entry.Value)
+		}
+		return nil
+	})
+	return stored, err
+}
+
+// openGuarded opens a store and turns a panic of the open into an error.
+func openGuarded(files fileSystem, directory string) (s *Store, err error) {
+	defer func() {
+		if panicValue := recover(); panicValue != nil {
+			err = fmt.Errorf("open panicked: %v", panicValue)
+		}
+	}()
+	return openOn(files, directory)
+}
+
+func short(model map[string]string) string {
+	keys := make([]string, 0, len(model))
+	for key := range model {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	var b strings.Builder
+	for _, key := range keys {
+		value := model[key]
+		if len(value) > 12 {
+			value = fmt.Sprintf("%s...(%d)", value[:12], len(value))
+		}
+		fmt.Fprintf(&b, "%s=%s ", key, value)
+	}
+	return b.String()
+}
+
+// workload returns a fixed sequence with puts, deletes, overwrites, conditional batches that hold and
+// that fail, values of several sizes, three requested compactions, one compaction that a commit starts,
+// and two reopens.
+func workload(seed uint64) []step {
+	random := rand.New(rand.NewPCG(seed, 1))
+	var steps []step
+	value := func(n int) []byte {
+		b := make([]byte, n)
+		for i := range b {
+			b[i] = byte('a' + random.IntN(26))
+		}
+		return b
+	}
+	put := func(key string, n int) change { return change{key: key, value: value(n)} }
+	commit := func(changes ...change) { steps = append(steps, step{name: "commit", changes: changes}) }
+	counter := 0
+	batch := func() {
+		st := step{name: "commit", condition: &condition{key: "counter", value: fmt.Sprint(counter), absent: counter == 0}}
+		counter++
+		st.changes = append(st.changes, change{key: "counter", value: []byte(fmt.Sprint(counter))})
+		for i := range 4 {
+			st.changes = append(st.changes, put(fmt.Sprintf("batch/%d/%d", counter%3, i), 5+random.IntN(40)))
+		}
+		if counter%2 == 0 {
+			st.changes = append(st.changes, change{key: "batch/flag", isDelete: true})
+		} else {
+			st.changes = append(st.changes, put("batch/flag", 3))
+		}
+		steps = append(steps, st)
+		// The same condition fails the second time, because the first batch raised the counter.
+		steps = append(steps, step{name: "commit", condition: st.condition, changes: []change{put("never", 9)}})
+	}
+	for i := range 6 {
+		commit(put(fmt.Sprintf("k%02d", i), 1+random.IntN(30)))
+	}
+	batch()
+	commit(change{key: "k01", isDelete: true})
+	commit(put("k02", 300), put("big", 2000))
+	batch()
+	steps = append(steps, step{name: "compact"})
+	commit(put("k03", 17))
+	commit(change{key: "k04", isDelete: true}, put("k10", 0), put("k11", 64))
+	batch()
+	steps = append(steps, step{name: "reopen"})
+	commit(put("k12", 8))
+	commit(change{key: "missing", isDelete: true})
+	steps = append(steps, step{name: "compact"})
+	steps = append(steps, step{name: "compact"})
+	batch()
+	commit(put("k00", 40), change{key: "k00", isDelete: true}, put("k00", 5))
+	// These overwrites grow the log past four times the live bytes, so one of them starts a compaction.
+	for i := range 14 {
+		commit(put("big", 2000-i))
+	}
+	batch()
+	steps = append(steps, step{name: "reopen"})
+	commit(put("k13", 21))
+	batch()
+	commit(change{key: "big", isDelete: true})
+	return steps
+}
+
+func TestMain(m *testing.M) {
+	// The low limits make a compaction write many records and let a commit start one in a small workload.
+	groupBytes, compactSlack = 64, 64
+	os.Exit(m.Run())
+}
+
+// An acknowledgement is of a commit that changed the store: the counts of the disk's operations when it
+// started and when the store acknowledged it, and the model after it.
+type acknowledgement struct {
+	start, ack int
+	after      map[string]string
+}
+
+// runClean runs a workload without faults, compares the store with the model after each step, and
+// returns the commits that changed the store.
+func runClean(t *testing.T, memory *memFS, files fileSystem, steps []step) []acknowledgement {
+	s, err := openOn(files, "d")
+	if err != nil {
+		t.Fatal(err)
+	}
+	model := map[string]string{}
+	var commits []acknowledgement
+	for i, st := range steps {
+		start := memory.operationCount()
+		s, err = runStep(s, files, st)
+		if st.name == "commit" {
+			if applyStep(model, st) {
+				if memory.operationCount() > start {
+					commits = append(commits, acknowledgement{start: start, ack: memory.operationCount(), after: maps.Clone(model)})
+				}
+			} else if err == errCondition {
+				err = nil
+			} else {
+				t.Fatalf("step %d: a commit whose condition fails returned %v", i, err)
+			}
+		}
+		if err != nil {
+			t.Fatalf("step %d (%s): %v", i, st.name, err)
+		}
+		found, err := contents(s)
+		if err != nil || !maps.Equal(found, model) {
+			t.Fatalf("step %d: the store holds %s and the model %s (%v)", i, short(found), short(model), err)
+		}
+	}
+	return commits
+}
+
+// TestWorkloadOnMemFS runs each workload on the test double and requires more renames than the
+// workload requests compactions, so a commit started one.
+func TestWorkloadOnMemFS(t *testing.T) {
+	for seed := uint64(1); seed <= 3; seed++ {
+		memory := newMemFS(nil)
+		steps := workload(seed)
+		commits := runClean(t, memory, memory, steps)
+		requested := 0
+		for _, st := range steps {
+			if st.name == "compact" {
+				requested++
+			}
+		}
+		if len(commits) == 0 || memory.counts["rename"] <= requested {
+			t.Errorf("workload %d: %d commits changed the store, and %d renames followed %d requested compactions", seed, len(commits), memory.counts["rename"], requested)
+		}
+	}
+}

@@ -1,0 +1,44 @@
+package store
+
+import (
+	"math/rand/v2"
+	"testing"
+)
+
+// TestKillThenPowerCut stops the process after every prefix of a workload's operations, which
+// leaves every operation in the page cache, restarts the store on that disk, and cuts the power after
+// every prefix of the restart's own operations.
+func TestKillThenPowerCut(t *testing.T) {
+	steps := workload(1)
+	whole := newMemFS(nil)
+	commits := runClean(t, whole, whole, steps)
+	states, violations := 0, 0
+	for n := 1; n <= len(whole.operations); n++ {
+		memory := newMemFS(nil)
+		memory.cutting, memory.cutAt = true, n
+		if s, err := openOn(memory, "d"); err == nil {
+			for _, st := range steps {
+				if s, err = runStep(s, memory, st); err != nil && err != errCondition {
+					break
+				}
+			}
+		}
+		memory.cutting, memory.dead = false, false
+		memory.restarted()
+		if _, err := openGuarded(memory, "d"); err != nil {
+			t.Errorf("stopped after operation %d (%v): the restart fails: %v", n, whole.operations[n-1], err)
+			continue
+		}
+		for m := n; m <= len(memory.operations); m++ {
+			memory.powerCutBaseAfter(m).states(rand.New(rand.NewPCG(uint64(n), uint64(m))), 64, func(files map[string][]byte, description string) {
+				states++
+				if _, err := recovered(files, allowedAt(commits, n)); err != nil {
+					if violations++; violations <= 4 {
+						t.Errorf("stopped after operation %d (%v), restarted, power cut after %d operations of the restart, state [%s]: %v", n, whole.operations[n-1], m-n, description, err)
+					}
+				}
+			})
+		}
+	}
+	t.Logf("The test stopped the store at %d operations, and a power cut during the restart left %d distinct states with %d violations.", len(whole.operations), states, violations)
+}
