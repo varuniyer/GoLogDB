@@ -207,6 +207,13 @@ func TestMain(m *testing.M) {
 	if directory := os.Getenv("GOLOGDB_WRITER_DIRECTORY"); directory != "" {
 		writer(directory)
 	}
+	if directory := os.Getenv("GOLOGDB_OPEN_DIRECTORY"); directory != "" {
+		if _, err := Open(directory); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
 	// The low limits make a compaction write many records and make one due in a small workload.
 	groupBytes, compactSlack = 64, 64
 	os.Exit(m.Run())

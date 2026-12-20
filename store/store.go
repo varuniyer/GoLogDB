@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 )
 
 // A Store holds one directory's log. writing serializes commits and compactions, and reading guards
@@ -31,11 +32,31 @@ type Store struct {
 	chain     uint32
 	sequence  uint64
 	failed    error
+	// lock is the directory's handle, on which Open holds an advisory lock until Close.
+	lock *os.File
 }
 
 // Open opens the store whose log an existing directory holds, and starts an empty log in a directory
-// without one. It returns an error for a log that is damaged before its end.
-func Open(directory string) (*Store, error) { return openOn(disk{}, directory) }
+// without one. It returns an error for a log that is damaged before its end, and for a directory
+// that another open store holds, in this process or another.
+func Open(directory string) (*Store, error) {
+	lock, err := os.Open(directory)
+	if err != nil {
+		return nil, err
+	}
+	// The kernel releases the lock when the handle closes, which a process's end does too.
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		lock.Close()
+		return nil, fmt.Errorf("another store holds %s: %w", directory, err)
+	}
+	s, err := openOn(disk{}, directory)
+	if err != nil {
+		lock.Close()
+		return nil, err
+	}
+	s.lock = lock
+	return s, nil
+}
 
 func openOn(files fileSystem, directory string) (*Store, error) {
 	s := &Store{directory: directory, files: files, keys: newIndex()}
@@ -184,6 +205,9 @@ func (s *Store) Close() error {
 	defer s.reading.Unlock()
 	if s.failed == nil {
 		s.failed = errors.New("the store is closed")
+	}
+	if s.lock != nil {
+		defer s.lock.Close()
 	}
 	return s.log.Close()
 }

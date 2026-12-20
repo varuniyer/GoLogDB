@@ -3,6 +3,7 @@ package store
 import (
 	"encoding/binary"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 )
@@ -149,5 +150,33 @@ func TestOpenKeepsTheSegmentWithTheHighestNumber(t *testing.T) {
 	requireGet(t, s, "k", "new", 1)
 	if files := memory.volatile(); len(files) != 1 || files["00000010.log"] == nil {
 		t.Errorf("the directory holds %d files after the open", len(files))
+	}
+}
+
+// TestOpenRefusesADirectoryThatAnotherStoreHolds opens one directory twice, and from a second
+// process, which TestMain turns into an open of the directory.
+func TestOpenRefusesADirectoryThatAnotherStoreHolds(t *testing.T) {
+	directory := t.TempDir()
+	first, err := Open(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second, err := Open(directory); err == nil {
+		second.Close()
+		t.Error("a second store opened the directory while the first held it")
+	}
+	otherProcess := func() error {
+		opening := exec.Command(os.Args[0], "-test.run=^$")
+		opening.Env = append(os.Environ(), "GOLOGDB_OPEN_DIRECTORY="+directory)
+		return opening.Run()
+	}
+	if otherProcess() == nil {
+		t.Error("a second process opened the directory while the first store held it")
+	}
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := otherProcess(); err != nil {
+		t.Errorf("a second process's open after the first store closed returned %v", err)
 	}
 }
