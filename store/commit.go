@@ -19,13 +19,18 @@ type Transaction struct {
 // Get returns what Reader.Get returns once the transaction's changes so far are committed.
 func (t *Transaction) Get(key []byte) (value []byte, version uint64, found bool, err error) {
 	if at, changed := t.latest[string(key)]; changed {
-		return t.changes[at].value, t.sequence, !t.changes[at].isDelete, nil
+		return t.changes[at].value, t.changes[at].version, !t.changes[at].isDelete, nil
 	}
 	return Reader{t.store}.Get(key)
 }
 
-// Sequence returns the commit's sequence number, which is the version of each key that it puts.
+// Sequence returns the commit's last sequence number, which is the version of each key that it
+// puts next.
 func (t *Transaction) Sequence() uint64 { return t.sequence }
+
+// Advance gives the commit the next sequence number too, so a caller that puts one key twice in
+// a commit gives each put a version of its own.
+func (t *Transaction) Advance() { t.sequence++ }
 
 // Put sets a key's value in the commit.
 func (t *Transaction) Put(key, value []byte) {
@@ -39,8 +44,8 @@ func (t *Transaction) Delete(key []byte) {
 	t.changes = append(t.changes, change{key: string(key), isDelete: true})
 }
 
-// Update runs write and commits its changes as one record under the next sequence number. The record
-// and its marker are synced when Update returns nil. An error from write commits nothing.
+// Update runs write and commits its changes as one record that starts at the next sequence number. The
+// record and its marker are synced when Update returns nil. An error from write commits nothing.
 func (s *Store) Update(write func(*Transaction) error) error {
 	s.writing.Lock()
 	defer s.writing.Unlock()

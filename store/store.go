@@ -235,7 +235,7 @@ func (s *Store) value(n *node) ([]byte, error) {
 	return value, nil
 }
 
-// Get returns the value of a key and its version, the sequence number of the commit that put it.
+// Get returns the value of a key and its version, the sequence number of its commit at the put.
 func (r Reader) Get(key []byte) (value []byte, version uint64, found bool, err error) {
 	at, found := r.store.keys.find(string(key))
 	if !found {

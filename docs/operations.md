@@ -6,7 +6,7 @@ Keys and values are arbitrary bytes. A key or a value is at most 4 GiB less one 
 
 ## Versions
 
-Every commit that changes the store takes the next sequence number, starting at 1. A key's version is the sequence number of the commit that last put it. The log stores each version beside its value, and a compaction copies the versions and the store's last sequence number, so versions survive restarts and compactions, and a key that is deleted and put again takes a higher version than before. Every key that one commit puts carries that commit's version.
+Every commit that changes the store takes the next sequence number, starting at 1, and `Advance` gives a commit the number after its last one too. A key's version is the sequence number that its commit held when it last put the key, so a commit that advances between two puts of one key gives each put its own version. The log stores each version beside its value, and a compaction copies the versions and the store's last sequence number, so versions survive restarts and compactions, and a key that is deleted and put again takes a higher version than before.
 
 ## Reads
 

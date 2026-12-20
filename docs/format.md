@@ -19,7 +19,7 @@ A record with an empty payload is a marker. Every other payload is one commit:
 
 | Bytes | Field |
 | --- | --- |
-| 8 | the commit's sequence number |
+| 8 | the commit's last sequence number |
 | | the commit's changes, one after another |
 
 A put is the byte 0 and these fields:
@@ -28,7 +28,7 @@ A put is the byte 0 and these fields:
 | --- | --- |
 | 4 | the key's length |
 | | the key |
-| 8 | the version, which is the sequence number of the commit that put the key |
+| 8 | the version, which is the commit's sequence number at the put |
 | 4 | the value's length |
 | | the value |
 | 4 | the CRC-32C of the key, the version, and the value |

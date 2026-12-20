@@ -114,3 +114,45 @@ func TestSequenceIsTheVersionOfTheCommitsPuts(t *testing.T) {
 		requireGet(t, s, "k", "", expected)
 	}
 }
+
+func TestAdvanceGivesLaterPutsTheNextVersion(t *testing.T) {
+	memory := newMemFS(nil)
+	s, err := openOn(memory, "d")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Update(func(tx *Transaction) error {
+		tx.Put([]byte("a"), []byte("first"))
+		tx.Put([]byte("b"), nil)
+		tx.Advance()
+		tx.Put([]byte("a"), []byte("second"))
+		if applied, err := tx.Batch([]Condition{{Key: []byte("a"), Version: 1}}, func() error { return nil }); applied || err != nil {
+			t.Errorf("a condition on the first put's version holds after the second put: %v, %v", applied, err)
+		}
+		if applied, err := tx.Batch([]Condition{{Key: []byte("a"), Version: 2}, {Key: []byte("b"), Version: 1}}, func() error { return nil }); !applied || err != nil {
+			t.Errorf("the conditions on the keys' versions in the commit fail: %v, %v", applied, err)
+		}
+		tx.Advance()
+		tx.Advance()
+		tx.Put([]byte("c"), nil)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		requireGet(t, s, "a", "second", 2)
+		requireGet(t, s, "b", "", 1)
+		requireGet(t, s, "c", "", 4)
+		if err := s.Update(func(tx *Transaction) error {
+			if tx.Sequence() != 5 {
+				t.Errorf("the commit after the sequence number 4 starts at %d", tx.Sequence())
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if s, err = openOn(newMemFS(memory.volatile()), "d"); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

@@ -2,7 +2,7 @@ package store
 
 import "strings"
 
-// An Entry is a key with its value and its version, the sequence number of the commit that put it.
+// An Entry is a key with its value and its version, the sequence number of its commit at the put.
 type Entry struct {
 	Key, Value []byte
 	Version    uint64
