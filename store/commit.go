@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"math"
+	"os"
 )
 
 // A Transaction collects the changes of one commit and reads them back. latest maps each changed key
@@ -74,5 +76,11 @@ func (s *Store) Update(write func(*Transaction) error) error {
 	s.apply(t.changes, offsets, s.size)
 	s.size, s.chain, s.sequence = s.size+int64(len(encoded))+headerBytes, chain, t.sequence
 	s.reading.Unlock()
+	if s.size > 4*s.keys.liveBytes+compactSlack {
+		// The commit holds whatever the compaction does, so the compaction's error is not the commit's.
+		if err := s.compact(); err != nil {
+			fmt.Fprintln(os.Stderr, "compaction:", err)
+		}
+	}
 	return nil
 }
