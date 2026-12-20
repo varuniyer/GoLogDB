@@ -1,0 +1,159 @@
+package store
+
+import (
+	"bytes"
+	"encoding/binary"
+	"hash/crc32"
+	"maps"
+	"runtime"
+	"sync"
+	"testing"
+)
+
+// referenceReplay reads a log by the format's rules, in code apart from the store's replay. It returns
+// the model after each valid record and marker, the offset after each, and whether the bytes after
+// the last one are nothing or a commit that a power cut interrupted, which the store truncates.
+func referenceReplay(log []byte) (models []map[string]string, ends []int, tail bool) {
+	model := map[string]string{}
+	models, ends = append(models, maps.Clone(model)), append(ends, 0)
+	chain := uint32(0)
+	at := 0
+	for {
+		if len(log)-at < 12 {
+			return models, ends, true
+		}
+		length := binary.BigEndian.Uint32(log[at:])
+		if binary.BigEndian.Uint32(log[at+4:]) != ^length {
+			// A header that fails its complement check is a torn one when only zeros follow it.
+			return models, ends, len(bytes.Trim(log[at+12:], "\x00")) == 0
+		}
+		end := at + 12 + int(length)
+		if end > len(log) {
+			return models, ends, true
+		}
+		payload := log[at+12 : end]
+		checksum := crc32.Update(chain, castagnoli, payload)
+		next := maps.Clone(model)
+		if checksum != binary.BigEndian.Uint32(log[at+8:]) || !referenceApply(next, payload) {
+			return models, ends, end == len(log)
+		}
+		model, chain, at = next, checksum, end
+		models, ends = append(models, model), append(ends, at)
+	}
+}
+
+// referenceApply applies one payload's changes and reports whether the payload is well formed. A
+// marker has no payload. A record has a sequence number and then changes, each of which starts with
+// 0 for a put or 1 for a delete, keeps its lengths inside the payload, and verifies a put's checksum.
+func referenceApply(model map[string]string, payload []byte) bool {
+	if len(payload) == 0 {
+		return true
+	}
+	if len(payload) < 8 {
+		return false
+	}
+	payload = payload[8:]
+	field := func() ([]byte, bool) {
+		if len(payload) < 4 {
+			return nil, false
+		}
+		length := int(binary.BigEndian.Uint32(payload))
+		if length > len(payload)-4 {
+			return nil, false
+		}
+		content := payload[4 : 4+length]
+		payload = payload[4+length:]
+		return content, true
+	}
+	for len(payload) > 0 {
+		tag := payload[0]
+		payload = payload[1:]
+		key, whole := field()
+		if !whole || tag > 1 {
+			return false
+		}
+		if tag == 1 {
+			delete(model, string(key))
+			continue
+		}
+		if len(payload) < 8 {
+			return false
+		}
+		covered := append(bytes.Clone(key), payload[:8]...)
+		payload = payload[8:]
+		value, whole := field()
+		if !whole || len(payload) < 4 || crc32.Checksum(append(covered, value...), castagnoli) != binary.BigEndian.Uint32(payload) {
+			return false
+		}
+		payload = payload[4:]
+		model[string(key)] = string(value)
+	}
+	return true
+}
+
+// validLog returns the log that the store writes for a workload without compactions.
+var validLog = sync.OnceValue(func() []byte {
+	memory := newMemFS(nil)
+	s, err := openOn(memory, "d")
+	if err != nil {
+		panic(err)
+	}
+	defer func(slack int64) { compactSlack = slack }(compactSlack)
+	compactSlack = 1 << 40
+	for _, st := range workload(7) {
+		if st.name == "commit" {
+			if err := commitStep(s, st); err != nil && err != errCondition {
+				panic(err)
+			}
+		}
+	}
+	return memory.volatile()["00000000.log"]
+})
+
+// replayed opens the store on one log and checks it against the reference. It requires an allocation
+// near the log's size, an error exactly when the reference finds damage, and otherwise the contents
+// of the valid records.
+func replayed(t *testing.T, log []byte) (map[string]string, error) {
+	models, _, tail := referenceReplay(log)
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	s, err := openOn(newMemFS(map[string][]byte{"00000000.log": log}), "d")
+	runtime.ReadMemStats(&after)
+	if allocated := after.TotalAlloc - before.TotalAlloc; allocated > 64<<20+16*uint64(len(log)) {
+		t.Fatalf("open allocated %d bytes for a log of %d bytes", allocated, len(log))
+	}
+	if err != nil {
+		if tail {
+			t.Fatalf("open returned %v for a log that is whole after its %d valid records", err, len(models)-1)
+		}
+		return nil, err
+	}
+	if !tail {
+		t.Fatalf("open accepted a log that is damaged after %d valid records", len(models)-1)
+	}
+	found, err := contents(s)
+	if err != nil {
+		t.Fatalf("read after open: %v", err)
+	}
+	if expected := models[len(models)-1]; !maps.Equal(found, expected) {
+		t.Fatalf("the store holds %s and the %d records that verify hold %s", short(found), len(models)-1, short(expected))
+	}
+	return found, nil
+}
+
+// FuzzReplay gives the store arbitrary bytes as its log.
+func FuzzReplay(f *testing.F) {
+	valid := validLog()
+	f.Add(valid)
+	f.Add(valid[:len(valid)/2])
+	f.Add([]byte{})
+	f.Add(make([]byte, 64))
+	f.Add([]byte{0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0, 1, 2, 3, 4, 5})
+	f.Add(append([]byte{0x7f, 0xff, 0xff, 0xff, 0x80, 0, 0, 0}, valid[8:200]...))
+	f.Fuzz(func(t *testing.T, log []byte) { replayed(t, log) })
+}
+
+// TestHugeLength gives the store a header that states a payload of 4 GiB less one byte.
+func TestHugeLength(t *testing.T) {
+	replayed(t, []byte{0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0, 5, 6, 7, 8, 9, 10, 11})
+}
