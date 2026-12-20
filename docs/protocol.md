@@ -1,0 +1,150 @@
+# Protocol
+
+A client speaks to the server over one TCP connection, inside TLS when the server has a certificate (see [Server](server.md)). This page states every byte of protocol version 1.
+
+## Frames
+
+Each side sends frames. A frame is a length of 4 bytes and then a body of that many bytes. Every integer on this page is unsigned and big-endian unless its row says signed. A byte string, written `bytes` below, is a length of 4 bytes and then that many bytes.
+
+The client sends a first frame and then request frames. The server answers every frame with one reply frame, in the order in which the frames arrived. A request carries everything that the server needs to answer it, so a client may send many requests before it reads a reply. A client sends each frame whole.
+
+A reply's body starts with a status byte:
+
+| Status | Name | Meaning | The connection |
+| --- | --- | --- | --- |
+| 0 | OK | The server did what the request asked. The request's section lists the fields that follow. | stays open |
+| 1 | Refused | A transaction's condition failed, or another owner holds a lease. Nothing changed. | stays open |
+| 2 | Malformed | The frame's body is another sequence of bytes than its operation's fields. | ends |
+| 3 | Forbidden | The operation belongs to the other type of credential (see [Credentials](credentials.md)). | stays open |
+| 4 | Authentication failed | The first frame's name and password differ from every credential that the server admits. | ends |
+| 5 | Unsupported version | The first frame names another version. One byte follows, the server's version. | ends |
+| 6 | Too large | The frame's length is over the cap for its place (see [Limits](limits.md)). The server sends this reply before the body arrives. | ends |
+| 7 | Invalid | The request's fields are well formed and name something outside what the operation works on. The rest of the body is a sentence in UTF-8. Nothing changed. | stays open |
+| 8 | Failed | The store failed, and the server's log holds the error. A failed write is in the store or absent from it. | stays open |
+
+After a reply whose row says that the connection ends, the server closes the connection, and the frames behind that one stay unanswered.
+
+## First Frame
+
+| Field | Content |
+| --- | --- |
+| 1 byte | the protocol version, 1 |
+| bytes | the credential's name |
+| bytes | the password |
+
+The reply is the status alone, OK when the server logged the credential in.
+
+## Keys and Versions
+
+A key and a value are arbitrary bytes, and a key may be empty. Every key of a request is a key of the credential's project (see [Credentials](credentials.md)).
+
+Every write that changes the store takes a sequence number of its own, and the numbers rise from 1 in the order of the writes. A key's version is the sequence number of the write that last put it, so two values of one key have two versions. A reply to a write carries the write's sequence number.
+
+A request's body starts with the operation's byte. The sections below list the fields after it.
+
+## Get, Operation 1
+
+| Field | Content |
+| --- | --- |
+| bytes | the key |
+| 1 byte | flags: 1 asks for the version without the value |
+| 8 bytes | a version of the key whose value the client holds, or 0, which is below every key's version |
+
+The OK reply holds 1 byte that is 1 when the project has the key and 0 otherwise. For a key that it has, the key's version follows in 8 bytes, then 1 byte that is 1 when a value follows, then the value as bytes. The value follows unless the flag is set or the key is at the request's version.
+
+## Multi-Get, Operation 2
+
+| Field | Content |
+| --- | --- |
+| 4 bytes | the number of keys |
+| bytes, repeated | each key |
+
+The OK reply holds 1 byte that is 1 when the reply answers only the first keys of the request, then the number of keys that it answers in 4 bytes, then one answer for each of them in the request's order: 1 byte that is 1 for a key that the project has, and for such a key its version in 8 bytes and its value as bytes. The reply answers at least one key, and it stops at its byte cap (see [Limits](limits.md)). The client asks for the remaining keys in another request. One reply reads one state of the store.
+
+## Scan, Operation 3
+
+| Field | Content |
+| --- | --- |
+| bytes | the prefix |
+| 1 byte | flags: 1 leaves the values out, 2 scans from the last key to the first, 4 resumes after the cursor |
+| bytes | the cursor, a key, which is empty unless the flags hold 4 |
+| 4 bytes | the limit, the most entries to return |
+
+A scan covers the keys that start with the prefix, in the order of their bytes or, with flag 2, in the reverse order. With flag 4 it covers only the keys that come after the cursor in the scan's order.
+
+The OK reply holds 1 byte that is 1 when the scan's range holds a key behind the reply's last entry, then the number of entries in 4 bytes, then each entry: the key as bytes, the version in 8 bytes, and, unless flag 1 is set, the value as bytes. A reply ends at the limit or at its byte cap (see [Limits](limits.md)), whichever comes first. To continue, the client sends the scan again with flag 4 and the reply's last key as the cursor. One reply reads one state of the store, and the next reply reads the state at its own request.
+
+## Count, Operation 4
+
+| Field | Content |
+| --- | --- |
+| bytes | the prefix |
+| 1 byte | the grouping: 0 for one count, 1 for groups by a delimiter, 2 for groups by a length |
+| 4 bytes | the grouping's parameter: 0 for grouping 0, the delimiter's byte value for grouping 1, the length for grouping 2 |
+
+With grouping 0 the OK reply holds the number of keys that start with the prefix, in 8 bytes. Otherwise it holds the number of groups in 4 bytes and then each group in key order: the group as bytes and its number of keys in 8 bytes. With grouping 1 a key's group is the key through the first delimiter byte after the prefix, or the whole key when the delimiter is absent after the prefix. With grouping 2 a key's group is its first bytes up to the length, or the whole of a shorter key. A count reads the server's index alone.
+
+## Put, Operation 5
+
+| Field | Content |
+| --- | --- |
+| bytes | the key |
+| bytes | the value |
+
+The OK reply holds the key's new version in 8 bytes.
+
+## Delete, Operation 6
+
+| Field | Content |
+| --- | --- |
+| bytes | the key |
+
+The OK reply holds the write's sequence number in 8 bytes. The reply is the same for a key that the project lacks.
+
+## Transaction, Operation 7
+
+| Field | Content |
+| --- | --- |
+| 4 bytes | the number of conditions |
+| repeated | each condition: the key as bytes, 1 byte that is 1 for absence and 0 for a version, and the version in 8 bytes, which is 0 with absence |
+| 4 bytes | the number of effects |
+| repeated | each effect: 1 byte for its type, the key as bytes, and the type's field |
+
+A condition for a version holds when the project has the key at that version, and a condition for absence holds when the project lacks the key. The effect types are:
+
+| Type | Effect | Field after the key |
+| --- | --- | --- |
+| 0 | puts the key | the value as bytes |
+| 1 | deletes the key | the effect ends at the key |
+| 2 | adds to the counter under the key | the amount in 8 bytes, signed |
+
+A counter is a value that holds a signed 64-bit integer in decimal digits, and a key that the project lacks counts as 0. The server checks the conditions and applies the effects in order as one write, so every effect or none reaches the store, and each key that the transaction puts takes the write's sequence number as its version.
+
+The OK reply holds the write's sequence number in 8 bytes, then the number of additions in 4 bytes, then the sum of each addition in the effects' order, each in 8 bytes, signed. A transaction without effects changes nothing, and the number in its reply is free for the next write. The reply is Refused when a condition fails. It is Invalid when an addition's key holds another value than a counter or the sum leaves the 64-bit range.
+
+## Lease, Operation 8
+
+| Field | Content |
+| --- | --- |
+| bytes | the key |
+| bytes | the owner |
+| 8 bytes | the duration in milliseconds, at most 31,536,000,000, which is 365 days |
+
+The server gives the key's lease to the owner when the project lacks the key, the lease under it expired, or the owner already holds it. The lease then expires one duration after the server's reading of its clock for the write. The OK reply holds that expiry in 8 bytes, as nanoseconds since the Unix epoch. The Refused reply holds the present holder's expiry in the same form.
+
+The server reads its clock once for all the writes that it commits together, so every lease of a commit counts from one instant. A client compares the expiries that the server returned with each other, and it leaves its own clock out of every comparison.
+
+The key's value is the expiry in 8 bytes and then the owner, which a Get returns and a Put or a Delete replaces. The reply is Invalid when the key holds a value of fewer than 8 bytes.
+
+## Administrative Operations
+
+The administrative credential alone may send these four, and they are all that it may send (see [Credentials](credentials.md)).
+
+| Operation | Fields | OK reply |
+| --- | --- | --- |
+| 16, set a credential | the project's name as bytes, the password as bytes | the status alone |
+| 17, delete a credential | the project's name as bytes | 1 byte that is 1 when the credential existed |
+| 18, list the credentials | the body ends at the operation's byte | the number of names in 4 bytes, then each name as bytes, in order |
+| 19, delete a project's keys | the project's name as bytes | the number of deleted keys in 8 bytes |
+
+The reply is Invalid when a name breaks the rule for names, and for operation 19 when the project has a credential.

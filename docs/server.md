@@ -1,0 +1,27 @@
+# Server
+
+`gologdb` serves one store's directory, which exists before the server starts:
+
+```
+gologdb -data /var/lib/gologdb -admin-password-hash admin-password-hash -certificate certificate.pem -key key.pem -listen 192.0.2.1:7001
+```
+
+| Flag | Meaning |
+| --- | --- |
+| `-data` | The directory of the store (see [Log Format and Replay](format.md)). |
+| `-admin-password-hash` | The file that holds the administrative password's hash (see [Credentials](credentials.md)). |
+| `-admin-networks` | The networks from which the administrative credential logs in, as prefixes with commas between them. The default is `127.0.0.0/8,::1/128`. |
+| `-listen` | The address that the server listens on. The default is `127.0.0.1:7001`. |
+| `-certificate` and `-key` | The files that hold the TLS certificate chain and its private key in PEM. |
+
+With `-certificate` and `-key`, every connection is TLS under Go's default settings for a server, which accept TLS 1.2 and TLS 1.3. The server reads the two files once, at its start.
+
+Without the two flags the server speaks the protocol over plain TCP, and it starts only when `-listen` names a loopback IP address, such as `127.0.0.1:7001` or `[::1]:7001`.
+
+The server writes its log to standard error. Its first line names the address that it listens on, which shows the port when `-listen` asks for port 0. On SIGTERM or SIGINT the server finishes the commit in progress, closes the store, and exits.
+
+## Commits
+
+One goroutine commits every write. It takes the first waiting write, collects the writes that arrive within the next 2 ms or until they hold 16 MiB, and commits them together, so they share the two syncs of one commit (see [Limits](limits.md)). The writes of one connection that are whole in the server's read buffer of 64 KiB behind a write enter that write's commit with it, in their order. The server sends a write's reply after the commit's syncs returned.
+
+After each commit the goroutine compacts the log when the compaction is due (see [Log Format and Replay](format.md)), and the writes that arrive meanwhile wait.
