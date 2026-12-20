@@ -3,6 +3,11 @@ package store
 import (
 	"bytes"
 	"fmt"
+	"maps"
+	"math/rand/v2"
+	"reflect"
+	"slices"
+	"strings"
 	"testing"
 )
 
@@ -72,4 +77,65 @@ func TestKeysOnlyScanListsAKeyWithADamagedValue(t *testing.T) {
 		}
 		return nil
 	})
+}
+
+// TestScanMatchesAMap scans prefixes forward and in reverse, with and without a limit, after random
+// commits.
+func TestScanMatchesAMap(t *testing.T) {
+	s, err := openOn(newMemFS(nil), "d")
+	if err != nil {
+		t.Fatal(err)
+	}
+	random := rand.New(rand.NewPCG(3, 3))
+	model := map[string]Entry{}
+	for range 300 {
+		commitRandomly(t, s, random, model)
+		selected := Range{Prefix: []byte([]string{"", "k", "k0", "k1", "k2", "k29", "k3", "j", "l"}[random.IntN(9)]), Reverse: random.IntN(2) == 0}
+		var expected []Entry
+		for _, key := range slices.Sorted(maps.Keys(model)) {
+			if strings.HasPrefix(key, string(selected.Prefix)) {
+				expected = append(expected, model[key])
+			}
+		}
+		if selected.Reverse {
+			slices.Reverse(expected)
+		}
+		limit := random.IntN(12)
+		expectedMore := len(expected) > limit
+		expected = expected[:min(limit, len(expected))]
+		s.View(func(r Reader) error {
+			entries, more, err := r.Scan(selected, false, limit)
+			if err != nil || more != expectedMore || !slices.EqualFunc(entries, expected, func(a, b Entry) bool { return reflect.DeepEqual(a, b) }) {
+				t.Fatalf("Scan(%q, reverse %v, limit %d) = %v, %v, %v and the model holds %v", selected.Prefix, selected.Reverse, limit, entries, more, err, expected)
+			}
+			return nil
+		})
+	}
+}
+
+// TestReverseScanOfAPrefixThatEndsIn0xff bounds the prefix's keys by the prefix without its last
+// bytes of 0xff.
+func TestReverseScanOfAPrefixThatEndsIn0xff(t *testing.T) {
+	s, err := openOn(newMemFS(nil), "d")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"a", "a\xff", "a\xff\xff", "a\xff\xffz", "b", "\xff", "\xff\xff"} {
+		if err := s.Update(func(tx *Transaction) error { tx.Put([]byte(key), nil); return nil }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for prefix, expected := range map[string]string{"a\xff": "a\xff\xffz a\xff\xff a\xff ", "\xff": "\xff\xff \xff ", "a\xff\xff": "a\xff\xffz a\xff\xff ", "": "\xff\xff \xff b a\xff\xffz a\xff\xff a\xff a "} {
+		s.View(func(r Reader) error {
+			entries, _, _ := r.Scan(Range{Prefix: []byte(prefix), Reverse: true}, true, 10)
+			listed := ""
+			for _, entry := range entries {
+				listed += string(entry.Key) + " "
+			}
+			if listed != expected {
+				t.Errorf("the reverse scan of %q lists %q", prefix, listed)
+			}
+			return nil
+		})
+	}
 }

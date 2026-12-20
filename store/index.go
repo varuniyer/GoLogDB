@@ -1,19 +1,24 @@
 package store
 
-import "math/rand/v2"
+import (
+	"math/rand/v2"
+	"strings"
+)
 
 const levels = 20
 
 // putBytes returns the bytes that encodeRecord writes for a put of a key and a value of a length.
 func putBytes(key string, length uint32) int64 { return int64(len(key)) + int64(length) + 21 }
 
-// A node is one key of the index. Its value is length bytes at offset in the log.
+// A node is one key of the index. Its value is length bytes at offset in the log. previous is the
+// node before it in key order, which is the head for the first key.
 type node struct {
-	key     string
-	offset  int64
-	length  uint32
-	version uint64
-	next    []*node
+	key      string
+	offset   int64
+	length   uint32
+	version  uint64
+	next     []*node
+	previous *node
 }
 
 // An index is a skip list of the store's keys in order. liveBytes is the size of the puts that a
@@ -38,6 +43,21 @@ func (x *index) before(key string) [levels]*node {
 	return update
 }
 
+// lastWithPrefix returns the last node whose key sorts before every key that sorts after the keys
+// with the prefix. Those later keys start at the prefix with its last byte below 0xff raised by one.
+func (x *index) lastWithPrefix(prefix string) *node {
+	if bound := strings.TrimRight(prefix, "\xff"); bound != "" {
+		return x.before(bound[:len(bound)-1] + string([]byte{bound[len(bound)-1] + 1}))[0]
+	}
+	at := x.head
+	for level := levels - 1; level >= 0; level-- {
+		for at.next[level] != nil {
+			at = at.next[level]
+		}
+	}
+	return at
+}
+
 func (x *index) find(key string) (*node, bool) {
 	found := x.before(key)[0].next[0]
 	return found, found != nil && found.key == key
@@ -54,10 +74,13 @@ func (x *index) set(key string, offset int64, length uint32, version uint64) {
 	for height < levels && rand.Uint32()&3 == 0 {
 		height++
 	}
-	added := &node{key: key, offset: offset, length: length, version: version, next: make([]*node, height)}
+	added := &node{key: key, offset: offset, length: length, version: version, next: make([]*node, height), previous: update[0]}
 	for level := range height {
 		added.next[level] = update[level].next[level]
 		update[level].next[level] = added
+	}
+	if added.next[0] != nil {
+		added.next[0].previous = added
 	}
 	x.liveBytes += putBytes(key, length)
 }
@@ -70,6 +93,9 @@ func (x *index) remove(key string) {
 	}
 	for level := range found.next {
 		update[level].next[level] = found.next[level]
+	}
+	if found.next[0] != nil {
+		found.next[0].previous = update[0]
 	}
 	x.liveBytes -= putBytes(key, found.length)
 }
