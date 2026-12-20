@@ -35,6 +35,21 @@ jobs:
           echo "$outside"
           test -z "$outside"
       - run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: varuniyer/confined
+          path: confined
+          persist-credentials: false
+      - name: Compare the system calls that the server reaches with the lists in system-calls/.
+        run: |
+          go build -C confined/generator -o "$RUNNER_TEMP" ./go-operations
+          for architecture in arm64 amd64; do
+            GOARCH=$architecture "$RUNNER_TEMP/go-operations" . > "$RUNNER_TEMP/$architecture"
+            if ! diff --unified system-calls/$architecture "$RUNNER_TEMP/$architecture"; then
+              echo "::error::system-calls/$architecture differs from the list this run wrote under $GOTOOLCHAIN. Write the lists again with the commands in docs/system-calls.md under that Go release and commit them."
+              exit 1
+            fi
+          done
   race:
     runs-on: ubuntu-24.04
     steps:

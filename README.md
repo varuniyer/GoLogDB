@@ -83,4 +83,5 @@ You need Go, Python, and a checkout of this repository. The steps run the server
 - [Log Format and Replay](docs/format.md) states the bytes of the log and what the store does with a segment when it opens.
 - [Durability](docs/durability.md) states the store's durability claim and the tests behind it.
 - [Limits](docs/limits.md) states what the store costs in memory, at its start, and at each commit, and the server's limits on connections and frames.
+- [System Call Lists](docs/system-calls.md) covers the lists of the system calls that the server reaches and the commands that write them.
 - [Layout](docs/layout.md) names the files of the repository.
