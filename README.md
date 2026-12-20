@@ -74,6 +74,19 @@ You need Go, Python, and a checkout of this repository. The steps run the server
    mkdir data && cd data && go run ../example
    ```
 
+## Benchmark
+
+go-ycsb ran workloads A to F with 64 threads over 500,000 records of 1 KB, for 60 seconds each, against gologdb over TLS, PostgreSQL 18.3, etcd 3.7.5, and Valkey 9.1.5 with `appendfsync always`. The server was an m9g.medium with one processor, and a separate m9g.xlarge ran the load. The rates are operations per second.
+
+| Store | A | B | C | D | F |
+| --- | --- | --- | --- | --- | --- |
+| gologdb | 13,478 | 30,636 | 96,448 | 37,363 | 19,533 |
+| PostgreSQL | 22,095 | 29,925 | 32,454 | 30,937 | 24,713 |
+| etcd | 6,266 | 9,638 | 32,247 | 9,407 | 6,264 |
+| Valkey | 10,158 | 13,926 | 204,247 | 14,071 | 10,436 |
+
+Workload E, the scan workload, reached 1,940 for gologdb, 9,049 for PostgreSQL, and 34 for etcd. At 64 threads gologdb ranked first of the four on workloads B and D, second on C behind Valkey, and second on A and F behind PostgreSQL. At one thread its workload A rate of 264 was the lowest of the four, and its scans trailed PostgreSQL's at every thread count. The benchmark page holds every thread count and the other measurements (see [Benchmarks](docs/benchmarks.md)).
+
 ## Documentation
 
 - [Server](docs/server.md) lists the server's flags and states how it commits.
@@ -84,4 +97,5 @@ You need Go, Python, and a checkout of this repository. The steps run the server
 - [Durability](docs/durability.md) states the store's durability claim and the tests behind it.
 - [Limits](docs/limits.md) states what the store costs in memory, at its start, and at each commit, and the server's limits on connections and frames.
 - [System Call Lists](docs/system-calls.md) covers the lists of the system calls that the server reaches and the commands that write them.
+- [Benchmarks](docs/benchmarks.md) states the setup of the go-ycsb runs and reports every thread count, the embedded stores, load speed, data size, memory, syncs, and bytes on the wire.
 - [Layout](docs/layout.md) names the files of the repository.
