@@ -46,7 +46,7 @@ func main() {
 		case received = <-signals:
 		}
 		_, _, errno := syscall.Syscall(syscall.SYS_IOCTL, os.Stdin.Fd(), syscall.TCSETS, uintptr(unsafe.Pointer(&settings)))
-		// The terminal shows no line end while its echo is off.
+		// The typed line end stays hidden while the echo is off, so standard error gets one here.
 		fmt.Fprintln(os.Stderr)
 		if received != nil {
 			log.Fatalf("The signal %q ended \"gologdb hash\" before it read a password.", received)
