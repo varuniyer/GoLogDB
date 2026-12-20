@@ -29,9 +29,9 @@ jobs:
       - run: test -z "$(gofmt -l .)"
       - run: go vet ./...
       - run: go test ./...
-      - name: Fail when the store imports a package from outside the standard library.
+      - name: Fail when the server's binary holds a package from outside the standard library.
         run: |
-          outside=$(go list -deps -f '{{with .Module}}{{if not .Main}}{{$.ImportPath}}{{end}}{{end}}' ./store)
+          outside=$(go list -deps -f '{{with .Module}}{{if not .Main}}{{$.ImportPath}}{{end}}{{end}}' .)
           echo "$outside"
           test -z "$outside"
       - run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
