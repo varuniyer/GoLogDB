@@ -1,0 +1,97 @@
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CGO_ENABLED: '0'
+  GOFLAGS: -trimpath -buildvcs=false
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # GOTOOLCHAIN makes every later step run the Go release that go.mod names, whichever Go the runner holds.
+      - &take-newest-modules
+        run: |
+          toolchain=$(sed -n 's/^toolchain //p' go.mod)
+          echo "GOTOOLCHAIN=$toolchain" >> "$GITHUB_ENV"
+          export GOTOOLCHAIN=$toolchain
+          go get -u -t ./...
+          go mod tidy
+      - run: test -z "$(gofmt -l .)"
+      - run: go vet ./...
+      - run: go test ./...
+      - name: Fail when the store imports a package from outside the standard library.
+        run: |
+          outside=$(go list -deps -f '{{with .Module}}{{if not .Main}}{{$.ImportPath}}{{end}}{{end}}' ./store)
+          echo "$outside"
+          test -z "$outside"
+      - run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+  race:
+    runs-on: ubuntu-24.04
+    steps:
+      - *checkout
+      - *take-newest-modules
+      - run: CGO_ENABLED=1 go test -race -timeout 40m ./...
+  fuzz:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [FuzzReplay, FuzzReplayFramed, FuzzMutatedLog]
+    steps:
+      - *checkout
+      - *take-newest-modules
+      - run: go test -run '^$' -fuzz '^${{ matrix.target }}$' -fuzztime 60s ./store
+  power-cut-flakey:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        file-system: [ext4, xfs]
+    env:
+      GOLOGDB_POWERCUT_FILE_SYSTEM: ${{ matrix.file-system }}
+    steps:
+      - *checkout
+      - *take-newest-modules
+      - run: sudo apt-get install --yes --no-install-recommends dmsetup xfsprogs
+      - run: sudo modprobe dm-flakey
+      - run: go test -c -o "$RUNNER_TEMP/store.test" ./store
+      - run: power-cut-tests/run.sh TestPowerCutFlakey "$RUNNER_TEMP/store.test"
+      - name: Cut the power a second time in each round, while the store opens again.
+        run: power-cut-tests/run.sh TestPowerCutFlakey "$RUNNER_TEMP/store.test" -powerrecovery
+      - if: failure()
+        run: sudo dmesg --ctime | tail --lines 100
+  power-cut-lazyfs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      GOLOGDB_LAZYFS_DIRECTORY: /mnt/lazyfs/store
+      GOLOGDB_LAZYFS_FIFO: /run/lazyfs.fifo
+      # The toml library that LazyFS fetches asks for a CMake older than CMake 4 accepts without this.
+      CMAKE_POLICY_VERSION_MINIMUM: '3.5'
+    steps:
+      - *checkout
+      - *take-newest-modules
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: dsrhaslab/lazyfs
+          ref: 3edad01aa936b81fed9bd64e47e725fc5ef6c977
+          path: lazyfs
+          persist-credentials: false
+      - run: sudo apt-get install --yes --no-install-recommends g++ cmake make pkg-config fuse3 libfuse3-dev
+      - run: cd lazyfs/libs/libpcache && ./build.sh
+      - run: cd lazyfs/lazyfs && ./build.sh
+      - run: sudo power-cut-tests/mount-lazyfs.sh "$PWD/lazyfs/lazyfs/build/lazyfs"
+      - run: go test -c -o "$RUNNER_TEMP/store.test" ./store
+      - run: power-cut-tests/run.sh TestPowerCutLazyFS "$RUNNER_TEMP/store.test"
+      - if: failure()
+        run: sudo tail --lines 100 /run/lazyfs.log
