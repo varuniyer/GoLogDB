@@ -23,18 +23,59 @@ class ClientTest(unittest.TestCase):
         typing_end, terminal = pty.openpty()
         os.write(typing_end, (ADMIN_PASSWORD + "\n").encode())
         with open(path("hash"), "w") as hash_file:
-            subprocess.run([os.environ["GOLOGDB_BINARY"], "hash"], stdin=terminal, stdout=hash_file, stderr=subprocess.DEVNULL, check=True)
+            subprocess.run(
+                [os.environ["GOLOGDB_BINARY"], "hash"],
+                stdin=terminal,
+                stdout=hash_file,
+                stderr=subprocess.DEVNULL,
+                check=True,
+            )
         os.close(terminal)
         os.close(typing_end)
         for name in ("certificate", "other"):
-            subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-days", "1",
-                            "-subj", "/CN=gologdb test", "-addext", "subjectAltName=IP:127.0.0.1",
-                            "-keyout", path(name + "-key.pem"), "-out", path(name + ".pem")], check=True, capture_output=True)
+            subprocess.run(
+                [
+                    "openssl",
+                    "req",
+                    "-x509",
+                    "-newkey",
+                    "ec",
+                    "-pkeyopt",
+                    "ec_paramgen_curve:P-256",
+                    "-nodes",
+                    "-days",
+                    "1",
+                    "-subj",
+                    "/CN=gologdb test",
+                    "-addext",
+                    "subjectAltName=IP:127.0.0.1",
+                    "-keyout",
+                    path(name + "-key.pem"),
+                    "-out",
+                    path(name + ".pem"),
+                ],
+                check=True,
+                capture_output=True,
+            )
         cls.ca_file = path("certificate.pem")
         cls.other_ca_file = path("other.pem")
-        cls.server = subprocess.Popen([os.environ["GOLOGDB_BINARY"], "-data", path("data"), "-admin-password-hash", path("hash"),
-                                       "-certificate", cls.ca_file, "-key", path("certificate-key.pem"), "-listen", "127.0.0.1:0"],
-                                      stderr=subprocess.PIPE, text=True)
+        cls.server = subprocess.Popen(
+            [
+                os.environ["GOLOGDB_BINARY"],
+                "-data",
+                path("data"),
+                "-admin-password-hash",
+                path("hash"),
+                "-certificate",
+                cls.ca_file,
+                "-key",
+                path("certificate-key.pem"),
+                "-listen",
+                "127.0.0.1:0",
+            ],
+            stderr=subprocess.PIPE,
+            text=True,
+        )
         # The server's first log line ends with its address and a period.
         cls.port = int(cls.server.stderr.readline().rstrip(".\n").rsplit(":", 1)[1])
         with cls.connect("admin", ADMIN_PASSWORD) as admin:
@@ -86,7 +127,9 @@ class ClientTest(unittest.TestCase):
         self.assertEqual(list(c.scan(reverse=True)), expected[::-1])
         self.assertEqual(list(c.scan(b"k1", limit=3)), expected[10:13])
         self.assertEqual(list(c.scan(b"k1", reverse=True, limit=11)), expected[19:9:-1])
-        self.assertEqual(list(c.scan(keys_only=True)), [gologdb.Entry(key, None, version) for key, version in zip(keys, versions)])
+        self.assertEqual(
+            list(c.scan(keys_only=True)), [gologdb.Entry(key, None, version) for key, version in zip(keys, versions)]
+        )
         self.assertEqual(list(c.scan(b"x")), [])
         self.assertEqual(list(c.scan(limit=0)), [])
 
@@ -103,10 +146,21 @@ class ClientTest(unittest.TestCase):
         first = c.put(b"k", b"v")
         self.assertIsNone(c.transaction([gologdb.AtVersion(b"k", first + 1)], [gologdb.Delete(b"k")]))
         self.assertIsNone(c.transaction([gologdb.Absent(b"k")], [gologdb.Delete(b"k")]))
-        applied = c.transaction([gologdb.AtVersion(b"k", first), gologdb.Absent(b"n")],
-                                [gologdb.Put(b"p", b"q"), gologdb.Delete(b"k"), gologdb.Add(b"n", 5), gologdb.Add(b"n", -7), gologdb.Add(b"m", -(1 << 62))])
+        applied = c.transaction(
+            [gologdb.AtVersion(b"k", first), gologdb.Absent(b"n")],
+            [
+                gologdb.Put(b"p", b"q"),
+                gologdb.Delete(b"k"),
+                gologdb.Add(b"n", 5),
+                gologdb.Add(b"n", -7),
+                gologdb.Add(b"m", -(1 << 62)),
+            ],
+        )
         self.assertEqual(applied, (first + 1, [5, -2, -(1 << 62)]))
-        self.assertEqual([(entry.key, entry.value) for entry in c.scan()], [(b"m", b"-4611686018427387904"), (b"n", b"-2"), (b"p", b"q")])
+        self.assertEqual(
+            [(entry.key, entry.value) for entry in c.scan()],
+            [(b"m", b"-4611686018427387904"), (b"n", b"-2"), (b"p", b"q")],
+        )
         with self.assertRaises(gologdb.ServerError) as raised:
             c.transaction([], [gologdb.Put(b"z", b""), gologdb.Add(b"p", 1)])
         self.assertEqual(raised.exception.status, 7)

@@ -11,3 +11,6 @@ license = "MIT"
 
 [tool.setuptools]
 py-modules = ["gologdb"]
+
+[tool.ruff]
+line-length = 120

@@ -40,7 +40,7 @@ class _Fields:
         self.reply, self.at = reply, 1
 
     def take(self, length):
-        taken = self.reply[self.at:self.at + length]
+        taken = self.reply[self.at : self.at + length]
         if len(taken) != length:
             raise ValueError("The reply ends inside a field.")
         self.at += length
@@ -71,7 +71,9 @@ class Client:
         self._socket = socket.create_connection((host, port), timeout=timeout)
         try:
             if ca_file is not None:
-                self._socket = ssl.create_default_context(cafile=ca_file).wrap_socket(self._socket, server_hostname=host)
+                self._socket = ssl.create_default_context(cafile=ca_file).wrap_socket(
+                    self._socket, server_hostname=host
+                )
             self._reader = self._socket.makefile("rb")
             self._call(bytes([PROTOCOL_VERSION]) + _bytes(name.encode()) + _bytes(password.encode()))
         except BaseException:
@@ -130,10 +132,12 @@ class Client:
         """Returns one Entry or None for each key, in the keys' order."""
         entries = []
         while len(entries) < len(keys):
-            remaining = keys[len(entries):]
-            f = self._call(bytes([_MULTI_GET]) + struct.pack(">I", len(remaining)) + b"".join(_bytes(key) for key in remaining))
+            remaining = keys[len(entries) :]
+            f = self._call(
+                bytes([_MULTI_GET]) + struct.pack(">I", len(remaining)) + b"".join(_bytes(key) for key in remaining)
+            )
             f.byte()
-            for key in remaining[:f.uint32()]:
+            for key in remaining[: f.uint32()]:
                 if f.byte() == 1:
                     version = f.uint64()
                     entries.append(Entry(key, f.bytes(), version))
@@ -183,7 +187,12 @@ class Client:
 
     def put_many(self, pairs):
         """Sends every put before it reads a reply, and returns the versions in the pairs' order."""
-        self._socket.sendall(b"".join(struct.pack(">I", 9 + len(key) + len(value)) + bytes([_PUT]) + _bytes(key) + _bytes(value) for key, value in pairs))
+        self._socket.sendall(
+            b"".join(
+                struct.pack(">I", 9 + len(key) + len(value)) + bytes([_PUT]) + _bytes(key) + _bytes(value)
+                for key, value in pairs
+            )
+        )
         return [self._receive().uint64() for _ in pairs]
 
     def delete(self, key):

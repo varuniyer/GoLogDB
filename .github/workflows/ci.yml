@@ -85,6 +85,11 @@ jobs:
             "$RUNNER_TEMP/$version/bin/pip" install ./clients/python
             GOLOGDB_BINARY="$RUNNER_TEMP/gologdb" "$RUNNER_TEMP/$version/bin/python" -m unittest --verbose clients/python/test_gologdb.py
           done
+      - name: Fail when the newest ruff's formatter would change one of the client's files.
+        run: |
+          newest=$(ls "$RUNNER_TOOL_CACHE/Python" | sort --version-sort | tail -n 1)
+          "$RUNNER_TEMP/$newest/bin/pip" install ruff
+          "$RUNNER_TEMP/$newest/bin/ruff" format --check clients/python
   power-cut-flakey:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
