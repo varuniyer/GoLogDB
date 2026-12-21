@@ -61,17 +61,14 @@ func openOn(files fileSystem, directory string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	var segments []uint32
 	for _, entry := range entries {
 		if strings.HasSuffix(entry, ".tmp") {
 			files.Remove(filepath.Join(directory, entry))
-		} else if number, isLog := strings.CutSuffix(entry, ".log"); isLog {
-			segment, err := strconv.ParseUint(number, 10, 32)
-			if err != nil || len(number) != 8 {
-				return nil, fmt.Errorf("the directory holds %s, whose name states no segment number", entry)
-			}
-			segments = append(segments, uint32(segment))
 		}
+	}
+	segments, err := logSegments(entries)
+	if err != nil {
+		return nil, err
 	}
 	// A segment that a compaction wrote holds every live record, so the newest one stands alone. Its
 	// name may not be on the disk yet, so the directory is synced before the others are deleted.
@@ -119,8 +116,26 @@ func openOn(files fileSystem, directory string) (*Store, error) {
 	return s, files.SyncDirectory(directory)
 }
 
-func (s *Store) path(segment uint32) string {
-	return filepath.Join(s.directory, fmt.Sprintf("%08d.log", segment))
+func (s *Store) path(segment uint32) string { return segmentPath(s.directory, segment) }
+
+func segmentPath(directory string, segment uint32) string {
+	return filepath.Join(directory, fmt.Sprintf("%08d.log", segment))
+}
+
+// logSegments returns the numbers that the names of a directory's segments state. A name that ends in
+// .log and is not eight decimal digits is an error.
+func logSegments(entries []string) ([]uint32, error) {
+	var segments []uint32
+	for _, entry := range entries {
+		if number, isLog := strings.CutSuffix(entry, ".log"); isLog {
+			segment, err := strconv.ParseUint(number, 10, 32)
+			if err != nil || len(number) != 8 {
+				return nil, fmt.Errorf("the directory holds %s, whose name states no segment number", entry)
+			}
+			segments = append(segments, uint32(segment))
+		}
+	}
+	return segments, nil
 }
 
 // replay reads the log's records into the index and returns the offset after the last whole record
