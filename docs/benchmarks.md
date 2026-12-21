@@ -6,7 +6,7 @@ The runs happened on 2026-12-20 and 2026-12-21 with go-ycsb v1.0.3 on Fedora 45'
 
 The matched settings of the network stores are these.
 
-- The stores are gologdb, etcd 3.7.5, and Valkey 9.1.5, and Valkey runs with `appendfsync always`.
+- The stores are gologdb, etcd 3.7.5, and Valkey 9.1.5, and Valkey runs with `appendfsync always`. The comparison table reads the documentation of Valkey 9.2.2 (see [Comparison](comparison.md)).
 - Each server listens over TLS with a P-256 certificate from a per-instance certificate authority, and each client verifies the certificate against that authority. Every program uses its own default TLS version and cipher suites.
 - Every acknowledged write reached the disk. gologdb commits through a group-commit window of 2 milliseconds, etcd syncs its write-ahead log by default, and Valkey syncs on every write.
 - The load generator was an m9g.2xlarge with 8 processors. One go-ycsb process drove each server, and the drivers ran at the same time on the one load generator. Its CPU stayed at or below 25 percent in every run of these three stores.

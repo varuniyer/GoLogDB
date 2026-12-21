@@ -10,10 +10,12 @@ This page holds the definitions, the sources, and the deployment facts behind th
 | etcd | v3.7.5 | `rpc.proto`, `kv.proto`, and `auth.proto` at that tag, and the quickstart and hardware pages of the v3.7 documentation at commit `d9d123f` of etcd-io/website |
 | FoundationDB | 8.0.1 | the documentation's source at that tag, which GitHub marks a prerelease |
 | TiKV | v8.5.8 | `etc/config-template.toml` and `README.md` at that tag, and kvproto at commit `07aa8c6`, the revision that `Cargo.lock` of that tag names |
+| Amazon DynamoDB | API version 2012-08-10 | the API reference and developer guide at docs.aws.amazon.com |
+| Valkey | 9.2.2 | `src/commands/*.json` at the tag `9.2.2` of valkey-io/valkey, which GitHub marks the latest release, `README.md` at that tag, and the documentation of valkey-io/valkey-doc at commit `e7ffe74` |
 
 ## Rows
 
-A row is one fact. A cell is ✅ only when a primary source documents the fact as a feature of the store's API, which means a field, a call, an option, or a transaction idiom that the documentation names for that purpose. A cell is ❌ when the store's whole documented API offers no such feature. A row that this rule leaves open for any of the four stores is left out of the table.
+A row is one fact. A cell is ✅ only when a primary source documents the fact as a feature of the store's API, which means a field, a call, an option, or a transaction idiom that the documentation names for that purpose. A cell is ❌ when the store's whole documented API offers no such feature. Every Valkey cell reads "key" as a key of Valkey's keyspace, so the members of a sorted set and the paths of a path hash are entries of their own kinds. Every cell counts each store's core server, and Valkey documents search as the separate module valkey-search, with commands such as `FT.CREATE` and `FT.SEARCH` in valkey-doc. A row that this rule leaves open for any of the stores in the table is left out of the table.
 
 ### Reads
 
@@ -63,6 +65,9 @@ The README leaves out facts that are values and not properties.
 | etcd | Go | one program, `etcd`, as "a single-member cluster" | [quickstart L7](https://github.com/etcd-io/website/blob/d9d123fa7a4fb356e453f317f498d17bf22634f5/content/en/docs/v3.7/quickstart.md?plain=1#L7) |
 | FoundationDB | C++ | `fdbserver` "run and monitored" by the `fdbmonitor` daemon | [configuration.rst L183](https://github.com/apple/foundationdb/blob/8.0.1/documentation/sphinx/source/configuration.rst#L183) |
 | TiKV | Rust | "run separately with PD, which is the minimal deployment required" | [README L83](https://github.com/tikv/tikv/blob/v8.5.8/README.md?plain=1#L83) |
+| Valkey | C | one program, `valkey-server`, started as `./valkey-server` | [README L176](https://github.com/valkey-io/valkey/blob/9.2.2/README.md?plain=1#L176) |
+
+Amazon DynamoDB is a managed service that AWS runs and exposes as an API, so the table lists only the servers that a deployment runs itself. Valkey is an in-memory data structure store (README L6 at the tag).
 
 The languages are the primary languages that GitHub reports for each repository.
 
@@ -165,3 +170,53 @@ The languages are the primary languages that GitHub reports for each repository.
 | Put with a time to live | ✅ | [TTL page L10](https://github.com/tikv/website/blob/1578bc39bd256d4e894ce341a108be1647b9e14d/content/docs/dev/concepts/explore-tikv-features/ttl.md?plain=1#L10) and [kvrpcpb.proto L613](https://github.com/pingcap/kvproto/blob/07aa8c6a46fab0a4cd577119c249c9c8e718c553/proto/kvrpcpb.proto#L613) | "TTL is a data clearing mechanism", and `RawPutRequest.ttl` |
 | Expiry instant in the reply | ❌ | [kvrpcpb.proto L1459](https://github.com/pingcap/kvproto/blob/07aa8c6a46fab0a4cd577119c249c9c8e718c553/proto/kvrpcpb.proto#L1459) | `RawGetKeyTTLResponse` returns a remaining `ttl` |
 | Replication | ✅ | [README L22](https://github.com/tikv/tikv/blob/v8.5.8/README.md?plain=1#L22) | "the Raft consensus algorithm" |
+
+## Amazon DynamoDB
+
+| Row | Cell | Source | Words or API name |
+| --- | --- | --- | --- |
+| Version with a read | ❌ | [GetItem](https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_GetItem.html#DDB-GetItem-response-Item) | `GetItem` returns the item's attributes, and the application keeps any version in an attribute |
+| Range scan | ✅ | [Query](https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_Query.html#DDB-Query-request-KeyConditionExpression) | `BETWEEN :sortkeyval1 AND :sortkeyval2` on the sort key |
+| Scan without values | ✅ | [Query](https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_Query.html#DDB-Query-request-ProjectionExpression) | `ProjectionExpression` naming the key attributes |
+| Scan limit | ❌ | [Query](https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_Query.html#DDB-Query-request-Limit) | `Limit` is "the maximum number of items to evaluate (not necessarily the number of matching items)" |
+| Reverse scan | ✅ | [Query](https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_Query.html#DDB-Query-request-ScanIndexForward) | `ScanIndexForward` set to false |
+| Scan from a named key | ✅ | [Query](https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_Query.html#DDB-Query-request-ExclusiveStartKey) | `ExclusiveStartKey`, "the primary key of the first item that this operation will evaluate" |
+| More-keys flag | ❌ | [Query](https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_Query.html#DDB-Query-response-LastEvaluatedKey) | "If LastEvaluatedKey is not empty, it does not necessarily mean that there is more data in the result set." |
+| Count of keys | ✅ | [Query](https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_Query.html#DDB-Query-request-Select) | `Select` with `COUNT`, "the number of matching items" |
+| Count grouped by a delimiter | ❌ | [Query](https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_Query.html#DDB-Query-request-Select) | `COUNT` returns one count for the query |
+| Count grouped by a length | ❌ | [Query](https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_Query.html#DDB-Query-request-Select) | `COUNT` returns one count for the query |
+| Multi-key writes apply together | ✅ | [TransactWriteItems](https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_TransactWriteItems.html) | "The actions are completed atomically so that either all of them succeed, or all of them fail." |
+| Condition on a key's version | ❌ | [UpdateItem](https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_UpdateItem.html#DDB-UpdateItem-request-ConditionExpression) | `ConditionExpression` tests attributes, and the API stores each item's attributes alone |
+| Condition on a range | ❌ | [ConditionCheck](https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_ConditionCheck.html#DDB-Type-ConditionCheck-Key) | `ConditionCheck` holds one item's primary key |
+| Delete in the batch | ✅ | [TransactWriteItem](https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_TransactWriteItem.html) | `Delete` |
+| Add in the batch | ✅ | [UpdateItem](https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_UpdateItem.html#DDB-UpdateItem-request-UpdateExpression) | `Update` with the `ADD` action, which adds a number to the attribute |
+| Conflict check of reads | ❌ | [TransactWriteItem](https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_TransactWriteItem.html) | `ConditionCheck` and each `ConditionExpression` test the current attributes of an item that the caller lists, and a read is a separate `TransactGetItems` call |
+| Delete of a range | ❌ | [DeleteItem](https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_DeleteItem.html#DDB-DeleteItem-request-Key) | `DeleteItem` takes "all of the key attributes" of one item |
+| Put with a time to live | ✅ | [TTL page](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/howitworks-ttl.html) | "Each time an item is created or updated, you can compute the expiration time and save it in the TTL attribute." |
+| Expiry instant in the reply | ❌ | [PutItem](https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_PutItem.html#DDB-PutItem-request-ReturnValues) | `ReturnValues` returns the old attributes alone |
+| Replication | ✅ | [Introduction](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/Introduction.html) | "DynamoDB automatically replicates your data across three Availability Zones" |
+
+## Valkey
+
+| Row | Cell | Source | Words or API name |
+| --- | --- | --- | --- |
+| Version with a read | ❌ | [get.json L3](https://github.com/valkey-io/valkey/blob/9.2.2/src/commands/get.json#L3) | `GET` returns the string value alone |
+| Range scan | ❌ | [scan.json L3](https://github.com/valkey-io/valkey/blob/9.2.2/src/commands/scan.json#L3) | `SCAN` takes a cursor, a pattern, a count, and a type, and iterates the key names |
+| Scan without values | ✅ | [scan.json L3](https://github.com/valkey-io/valkey/blob/9.2.2/src/commands/scan.json#L3) | "Iterates over the key names in the database." |
+| Scan limit | ❌ | [scan.md L86](https://github.com/valkey-io/valkey-doc/blob/e7ffe74fc67ff8c02e3985dcdc984cf44022b209/commands/scan.md?plain=1#L86) | `COUNT` "is just a hint for the implementation" |
+| Reverse scan | ❌ | [scan.json L3](https://github.com/valkey-io/valkey/blob/9.2.2/src/commands/scan.json#L3) | `SCAN` has no option for the direction |
+| Scan from a named key | ❌ | [scan.md L16](https://github.com/valkey-io/valkey-doc/blob/e7ffe74fc67ff8c02e3985dcdc984cf44022b209/commands/scan.md?plain=1#L16) | the cursor is a number that a previous reply returns |
+| More-keys flag | ❌ | [scan.md L78](https://github.com/valkey-io/valkey-doc/blob/e7ffe74fc67ff8c02e3985dcdc984cf44022b209/commands/scan.md?plain=1#L78) | the reply holds a cursor and keys, and a call may return zero keys |
+| Count of keys | ❌ | [dbsize.json L3](https://github.com/valkey-io/valkey/blob/9.2.2/src/commands/dbsize.json#L3) | `DBSIZE` returns the number of keys in the whole database |
+| Count grouped by a delimiter | ❌ | [dbsize.json L3](https://github.com/valkey-io/valkey/blob/9.2.2/src/commands/dbsize.json#L3) | `DBSIZE` returns one count |
+| Count grouped by a length | ❌ | [dbsize.json L3](https://github.com/valkey-io/valkey/blob/9.2.2/src/commands/dbsize.json#L3) | `DBSIZE` returns one count |
+| Multi-key writes apply together | ✅ | [mset.json L3](https://github.com/valkey-io/valkey/blob/9.2.2/src/commands/mset.json#L3) | "Atomically creates or modifies the string values of one or more keys." |
+| Condition on a key's version | ❌ | [watch.json L3](https://github.com/valkey-io/valkey/blob/9.2.2/src/commands/watch.json#L3) | `WATCH` names keys alone |
+| Condition on a range | ❌ | [watch.json L3](https://github.com/valkey-io/valkey/blob/9.2.2/src/commands/watch.json#L3) | `WATCH` names keys alone |
+| Delete in the batch | ✅ | [transactions.md L11](https://github.com/valkey-io/valkey-doc/blob/e7ffe74fc67ff8c02e3985dcdc984cf44022b209/topics/transactions.md?plain=1#L11) | "All the commands in a transaction are serialized and executed sequentially", with `DEL` among them |
+| Add in the batch | ✅ | [transactions.md L50](https://github.com/valkey-io/valkey-doc/blob/e7ffe74fc67ff8c02e3985dcdc984cf44022b209/topics/transactions.md?plain=1#L50) | "The following example increments keys `foo` and `bar` atomically." |
+| Conflict check of reads | ✅ | [transactions.md L202](https://github.com/valkey-io/valkey-doc/blob/e7ffe74fc67ff8c02e3985dcdc984cf44022b209/topics/transactions.md?plain=1#L202) | "If at least one watched key is modified before the `EXEC` command, the whole transaction aborts" |
+| Delete of a range | ❌ | [del.json L3](https://github.com/valkey-io/valkey/blob/9.2.2/src/commands/del.json#L3) | `DEL` takes keys |
+| Put with a time to live | ✅ | [set.md L9](https://github.com/valkey-io/valkey-doc/blob/e7ffe74fc67ff8c02e3985dcdc984cf44022b209/commands/set.md?plain=1#L9) | `EX` seconds and `PX` milliseconds |
+| Expiry instant in the reply | ❌ | [set.md L22](https://github.com/valkey-io/valkey-doc/blob/e7ffe74fc67ff8c02e3985dcdc984cf44022b209/commands/set.md?plain=1#L22) | the reply is `OK`, the old value, or null |
+| Replication | ✅ | [replication.md L14](https://github.com/valkey-io/valkey-doc/blob/e7ffe74fc67ff8c02e3985dcdc984cf44022b209/topics/replication.md?plain=1#L14) | "Valkey uses asynchronous replication" |
