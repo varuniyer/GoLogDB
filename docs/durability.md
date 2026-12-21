@@ -15,6 +15,8 @@ The tests replace the file system with one in memory that records every operatio
 - `TestDamagedValue` flips a bit of a stored value under a running store. A get and a scan of that key return an error, the other keys read, a compaction fails and leaves the directory as it was, and a new store refuses to open.
 - `TestDamagedMiddle` flips each bit of every record's header in a valid log, and the first bit of each payload. The store must refuse each log or hold every record.
 - `TestModel` applies random commits, reads, compactions, reopens, and power cuts to the store and to a map and compares the two. `TestVersionsSurviveCompactionsAndRestarts` does the same for each key's version.
+- `TestBackupBetweenCalls` runs one step of a workload, a commit, a compaction, or a reopen, before each call that a backup makes to the source, and requires the backup to hold the state that the source had when the backup took the size of its segment (see [Backup](backup.md)).
+- `TestBackupPowerCut` cuts the power after each operation that a backup writes to its destination. A state that the cut leaves holds the temporary file, or the final file that verifies, and every state after the backup returned holds the final file.
 - `TestLinearizable` runs concurrent clients beside compactions and has [porcupine](https://github.com/anishathalye/porcupine) search for an order of their calls that a map explains.
 
 ## Fuzz targets
