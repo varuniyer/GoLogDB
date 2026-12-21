@@ -17,6 +17,7 @@ The tests replace the file system with one in memory that records every operatio
 - `TestModel` applies random commits, reads, compactions, reopens, and power cuts to the store and to a map and compares the two. `TestVersionsSurviveCompactionsAndRestarts` does the same for each key's version.
 - `TestBackupBetweenCalls` runs one step of a workload, a commit, a compaction, or a reopen, before each call that a backup makes to the source, and requires the backup to hold the state that the source had when the backup took the size of its segment (see [Backup](backup.md)).
 - `TestBackupPowerCut` cuts the power after each operation that a backup writes to its destination. A state that the cut leaves holds the temporary file, or the final file that verifies, and every state after the backup returned holds the final file.
+- `TestBackupFaults` makes each call that a backup makes to its source and to its destination fail in turn, alone and with every later call of its name, and on the destination again with every removal failing. A failed backup leaves its destination empty, or the temporary file and a final file that verifies when a removal failed, and the source store commits and reopens afterwards.
 - `TestLinearizable` runs concurrent clients beside compactions and has [porcupine](https://github.com/anishathalye/porcupine) search for an order of their calls that a map explains.
 
 ## Fuzz targets
