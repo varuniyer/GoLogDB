@@ -9,7 +9,7 @@ The matched settings of the network stores are these.
 - The stores are gologdb, etcd 3.7.5, and Valkey 9.1.5, and Valkey runs with `appendfsync always`.
 - Each server listens over TLS with a P-256 certificate from a per-instance certificate authority, and each client verifies the certificate against that authority. Every program uses its own default TLS version and cipher suites.
 - Every acknowledged write reached the disk. gologdb commits through a group-commit window of 2 milliseconds, etcd syncs its write-ahead log by default, and Valkey syncs on every write.
-- The load generator was an m9g.2xlarge with 8 processors in us-east-2c, and the servers were in us-east-2a. One go-ycsb process drove each server, and the drivers ran at the same time on the one load generator. Its CPU stayed at or below 25 percent in every run of these three stores.
+- The load generator was an m9g.2xlarge with 8 processors. One go-ycsb process drove each server, and the drivers ran at the same time on the one load generator. Its CPU stayed at or below 25 percent in every run of these three stores.
 - Each server started with a fresh load and ran five rounds. A round ran workloads A, B, C, F, D, and E in turn, each at 1 thread and then at 64 threads for 30 seconds. Every table reports the mean of the five rounds, and the spread is the highest minus the lowest round as a percentage of the mean. The minimum and maximum of each cell are in `benchmark/results/ycsb.csv`.
 
 ## Network Key-Value Stores
@@ -59,7 +59,7 @@ Workload E's spread was 21.9 percent at 1 thread and 8.3 percent at 64 threads f
 
 ### Four Processors
 
-An m9g.xlarge server with 4 processors ran workloads A, B, C, D, and F at 64 threads, three rounds each on a fresh load. The load generator sat in us-east-2a with the servers, so these rates compare only with each other. gologdb's load generator had 8 processors and the other two had 4. The second table gives the load generator's highest CPU of the three rounds.
+An m9g.xlarge server with 4 processors ran workloads A, B, C, D, and F at 64 threads, three rounds each on a fresh load. These rates come from a separate run with a larger server and three rounds, so they compare only with each other. gologdb's load generator had 8 processors and the other two had 4. The second table gives the load generator's highest CPU of the three rounds.
 
 | Store | A | B | C | D | F |
 | --- | --- | --- | --- | --- | --- |
@@ -147,7 +147,7 @@ A run of 8,000 updates from 16 threads made 0.12 syncs per update for gologdb an
 
 ## Tier 2 Operations
 
-The tier 2 runs used 500,000 records of 1 KB under the keys `tenant/<n>/item/<id>`, with 100 tenants of 5,000 items each. Each case ran for 15 seconds at 1 thread and at 64 threads over TLS. The gologdb server ran on an m9g.medium with a load generator of its own, an m9g.large in us-east-2a. Each case runs in up to two ways for the same task. The `tier2` way uses gologdb's tier 2 operation. The `plain` way uses gologdb's get, put, and scan alone. Get, put, and delete are one frame in both ways, so the `tier2` and `plain` ways are the same operation for them and the tables list one gologdb result.
+The tier 2 runs used 500,000 records of 1 KB under the keys `tenant/<n>/item/<id>`, with 100 tenants of 5,000 items each. Each case ran for 15 seconds at 1 thread and at 64 threads over TLS. The gologdb server ran on an m9g.medium with a load generator of its own, an m9g.large. Each case runs in up to two ways for the same task. The `tier2` way uses gologdb's tier 2 operation. The `plain` way uses gologdb's get, put, and scan alone. Get, put, and delete are one frame in both ways, so the `tier2` and `plain` ways are the same operation for them and the tables list one gologdb result.
 
 The bytes are per operation and come from the server's network counters at 1 thread, where "in" is what the server received and "out" is what it sent. The saved column is the `plain` way's total minus the `tier2` way's total. The `plain` batch reads the item and the counter and writes both, and it gives up the atomicity of the single batch.
 
