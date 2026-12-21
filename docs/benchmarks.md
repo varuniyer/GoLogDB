@@ -98,7 +98,7 @@ Three runs gave these rates in operations per second. The spread is the differen
 
 ## Rerunning
 
-The go-ycsb binding for gologdb is in `benchmark/ycsb/gologdb`, and `benchmark/go-ycsb.patch` holds the changes to go-ycsb that the runs used. The server and its protocol are documented in [Protocol](protocol.md) and [Credentials](credentials.md).
+The scripts in `benchmark/scripts` time each run for 30 seconds from a load generator with 8 processors. The go-ycsb binding for gologdb is in `benchmark/ycsb/gologdb`, and `benchmark/go-ycsb.patch` holds the changes to go-ycsb that the runs used. The server and its protocol are documented in [Protocol](protocol.md) and [Credentials](credentials.md).
 
 ## Scope
 
