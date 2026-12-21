@@ -35,3 +35,7 @@ Every commit that changes the store takes the next sequence number, starting at 
 ## Compaction
 
 `Compact` writes the live records to a new segment. `CompactIfDue` does so once the segment is larger than four times its live records plus 64 MiB, and returns the compaction's error. A caller runs `CompactIfDue` after its commits, which stay committed whatever it returns.
+
+## Backup
+
+`Backup` writes the backup of a store and `Verify` checks one (see [Backup](backup.md)).

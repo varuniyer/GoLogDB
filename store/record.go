@@ -124,14 +124,22 @@ type logRecord struct {
 	offsets    []int64
 }
 
+// A damageError is a bad record that bytes follow, which only damage leaves.
+type damageError struct {
+	segment      uint32
+	offset, size int64
+}
+
+func (d *damageError) Error() string {
+	return fmt.Sprintf("segment %d is damaged at offset %d of %d", d.segment, d.offset, d.size)
+}
+
 // readRecords reads the records of a segment from r, which holds size bytes, passes each whole
 // record to visit, and returns the offset after the last one.
 func readRecords(r io.Reader, segment uint32, size int64, visit func(logRecord) error) (good int64, err error) {
 	buffered := bufio.NewReaderSize(io.LimitReader(r, size), 1<<20)
 	chain := segment
-	damaged := func() error {
-		return fmt.Errorf("segment %d is damaged at offset %d of %d", segment, good, size)
-	}
+	damaged := func() error { return &damageError{segment, good, size} }
 	for size-good >= headerBytes {
 		var record logRecord
 		if _, err = io.ReadFull(buffered, record.header[:]); err != nil {

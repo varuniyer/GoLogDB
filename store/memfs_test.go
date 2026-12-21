@@ -184,6 +184,9 @@ func (m *memFS) OpenFile(name string, flag int, mode os.FileMode) (file, error) 
 	if injected := m.begin("open", at); injected != nil {
 		return nil, injected.err
 	}
+	if at != nil && flag&(os.O_CREATE|os.O_EXCL) == os.O_CREATE|os.O_EXCL {
+		return nil, os.ErrExist
+	}
 	if at == nil {
 		if flag&os.O_CREATE == 0 {
 			return nil, os.ErrNotExist

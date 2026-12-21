@@ -21,7 +21,7 @@ func (s Summary) String() string {
 }
 
 // Verify checks the one segment that a directory holds. The segment must end exactly at a marker, with
-// every record's checksum and every put's value checksum holding. Verify takes no lock on the directory.
+// every record's checksum and every put's value checksum holding.
 func Verify(directory string) (Summary, error) { return verifyOn(disk{}, directory) }
 
 func verifyOn(files fileSystem, directory string) (Summary, error) {

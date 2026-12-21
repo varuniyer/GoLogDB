@@ -150,6 +150,7 @@ Workload E, the scan workload, reached 1,920 for gologdb and 48 for etcd, and go
 - [Operations](docs/operations.md) lists the reads and writes of the package and states what a version is.
 - [Log Format and Replay](docs/format.md) states the bytes of the log and what the store does with a segment when it opens.
 - [Durability](docs/durability.md) states the store's durability claim and the tests behind it.
+- [Backup](docs/backup.md) states what a backup of the store is and which functions write and verify one.
 - [Limits](docs/limits.md) states what the store costs in memory, at its start, and at each commit, and the server's limits on connections and frames.
 - [System Call Lists](docs/system-calls.md) covers the lists of the system calls that the server reaches and the commands that write them.
 - [Comparison](docs/comparison.md) cites the source of each cell of the comparison table and defines its rows.
