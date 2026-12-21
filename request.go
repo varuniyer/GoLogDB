@@ -57,6 +57,7 @@ const (
 	conditionVersion = 0
 	conditionAbsent  = 1
 	conditionRange   = 2
+	conditionValue   = 3
 )
 
 const (
@@ -90,8 +91,8 @@ func asByte(set bool) byte {
 // maxLeaseMilliseconds is 365 days, which keeps a lease's expiry inside a time.Duration.
 const maxLeaseMilliseconds = 365 * 24 * 60 * 60 * 1000
 
-// A condition requires its key at a version, or with absent set requires the key's absence. With onRange it
-// requires that every key from key up to end is as it was at the sequence number since.
+// A condition requires its key at a version, with absent set requires the key's absence, or with onValue requires the key
+// to hold value. With onRange it requires that every key from key up to end is as it was at the sequence number since.
 type condition struct {
 	key     []byte
 	absent  bool
@@ -99,6 +100,8 @@ type condition struct {
 	onRange bool
 	end     []byte
 	since   uint64
+	onValue bool
+	value   []byte
 }
 
 // An effect is one of a transaction's changes, as its operation says.
@@ -215,13 +218,16 @@ func decodeRequest(body []byte) (r request, defined bool) {
 		for count := f.uint32(); count > 0 && f.whole; count-- {
 			required := condition{key: f.bytes()}
 			conditionByte := f.byte()
-			required.absent, required.onRange = conditionByte == conditionAbsent, conditionByte == conditionRange
+			required.absent, required.onRange, required.onValue = conditionByte == conditionAbsent, conditionByte == conditionRange, conditionByte == conditionValue
 			if required.onRange {
 				required.since, required.end = f.uint64(), f.bytes()
 			} else {
 				required.version = f.uint64()
 			}
-			defined = defined && conditionByte <= conditionRange && (conditionByte != conditionAbsent || required.version == 0)
+			if required.onValue {
+				required.value = f.bytes()
+			}
+			defined = defined && conditionByte <= conditionValue && (conditionByte != conditionAbsent && !required.onValue || required.version == 0)
 			r.conditions = append(r.conditions, required)
 		}
 		for count := f.uint32(); count > 0 && f.whole; count-- {

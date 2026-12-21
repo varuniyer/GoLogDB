@@ -15,13 +15,15 @@ import (
 	"github.com/anishathalye/porcupine"
 )
 
-// A kvInput is one request of the history: a get, a put, a delete, or a put under the condition
-// that the key is at a version.
+// A kvInput is one request of the history: a get, a put, a delete, or a put under the condition that the key is at a
+// version, or with onValue that it holds the value expectedValue.
 type kvInput struct {
-	operation byte
-	key       string
-	value     string
-	expected  uint64
+	operation     byte
+	key           string
+	value         string
+	expected      uint64
+	onValue       bool
+	expectedValue string
 }
 
 // A kvOutput is what the server answered. applied is false for a refused condition.
@@ -63,7 +65,7 @@ var kvModel = porcupine.Model{
 		case opDelete:
 			return o.version > held.latest, kvState{false, "", o.version}
 		}
-		if !held.found || held.latest != c.expected {
+		if !held.found || c.onValue && held.value != c.expectedValue || !c.onValue && held.latest != c.expected {
 			return !o.applied, held
 		}
 		return o.applied && o.version > held.latest, kvState{true, c.value, o.version}
@@ -85,7 +87,7 @@ func TestConcurrentClientsSeeALinearizableHistory(t *testing.T) {
 				c := login(t, address, sides[1], "one", "one password")
 				random := rand.New(rand.NewPCG(uint64(client), 7))
 				running.Go(func() {
-					seen := map[string]uint64{}
+					seen, seenValue := map[string]uint64{}, map[string]string{}
 					for i := range requestsOfEach {
 						called := kvInput{operation: []byte{opGet, opPut, opDelete, opTransaction, opTransaction, opPut}[random.IntN(6)], key: fmt.Sprint("k", random.IntN(4))}
 						var body []byte
@@ -99,7 +101,12 @@ func TestConcurrentClientsSeeALinearizableHistory(t *testing.T) {
 							body = deleteRequest(called.key)
 						case opTransaction:
 							called.value, called.expected = fmt.Sprint(client, "-", i), seen[called.key]
-							body = transactionRequest([]condition{{key: []byte(called.key), version: called.expected}},
+							required := condition{key: []byte(called.key), version: called.expected}
+							if called.onValue = random.IntN(2) == 0; called.onValue {
+								called.expectedValue = seenValue[called.key]
+								required = condition{key: []byte(called.key), onValue: true, value: []byte(called.expectedValue)}
+							}
+							body = transactionRequest([]condition{required},
 								[]effect{{operation: effectPut, key: []byte(called.key), value: []byte(called.value)}})
 						}
 						sent := time.Since(start).Nanoseconds()
@@ -122,6 +129,12 @@ func TestConcurrentClientsSeeALinearizableHistory(t *testing.T) {
 						if answered.version != 0 {
 							seen[called.key] = answered.version
 						}
+						switch {
+						case called.operation == opGet && answered.found:
+							seenValue[called.key] = answered.value
+						case called.operation == opPut || called.operation == opTransaction && answered.applied:
+							seenValue[called.key] = called.value
+						}
 						recording.Lock()
 						history = append(history, porcupine.Operation{ClientId: client, Input: called, Call: sent, Output: answered, Return: returned})
 						recording.Unlock()
@@ -129,14 +142,17 @@ func TestConcurrentClientsSeeALinearizableHistory(t *testing.T) {
 				})
 			}
 			running.Wait()
-			applied := 0
+			applied, appliedOnValue := 0, 0
 			for _, entry := range history {
 				if entry.Input.(kvInput).operation == opTransaction && entry.Output.(kvOutput).applied {
 					applied++
+					if entry.Input.(kvInput).onValue {
+						appliedOnValue++
+					}
 				}
 			}
-			if len(history) != clients*requestsOfEach || applied < 20 {
-				t.Fatalf("the history holds %d operations and %d applied conditional puts", len(history), applied)
+			if len(history) != clients*requestsOfEach || applied < 20 || appliedOnValue < 10 {
+				t.Fatalf("the history holds %d operations, %d applied conditional puts, and %d of them on a value", len(history), applied, appliedOnValue)
 			}
 			if !porcupine.CheckOperations(kvModel, history) {
 				t.Fatal("the model refuses the history of the clients")

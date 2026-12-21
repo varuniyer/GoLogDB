@@ -40,7 +40,7 @@ gologdb promote -data /var/lib/gologdb-follower
 
 ## Promotion
 
-Promotion is manual. A promoted follower holds the primary's commits through its own sequence number, and every commit above that number is lost. The command prints that warning.
+Promotion is manual. A promoted follower holds the primary's commits through its own sequence number, and every commit above that number is lost. The command prints that warning. A promoted server gives a lost commit's sequence number to another write, so a client's condition for a version can hold for a different value than the one it read, and a condition for a value holds only for the bytes that the client names.
 
 ## Two Primaries
 

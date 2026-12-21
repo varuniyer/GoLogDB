@@ -121,11 +121,11 @@ The OK reply holds the write's sequence number in 8 bytes. The reply is the same
 | Field | Content |
 | --- | --- |
 | 4 bytes | the number of conditions |
-| repeated | each condition: the key as bytes, 1 byte for its type, then 8 bytes that hold the version of a version condition, 0 for absence, and the sequence number of a range condition, then for the type 2 the end key as bytes |
+| repeated | each condition: the key as bytes, 1 byte for its type, then 8 bytes that hold the version of a version condition, 0 for absence and for a value, and the sequence number of a range condition, then for the type 2 the end key as bytes and for the type 3 the value as bytes |
 | 4 bytes | the number of effects |
 | repeated | each effect: 1 byte for its type, the key as bytes, and the type's field |
 
-A condition's type is 0 for a version, 1 for absence, and 2 for a range. A condition for a version holds when the project has the key at that version, and a condition for absence holds when the project lacks the key. A condition for a range holds as [Operations](operations.md#conditions-on-a-range) states over the range that Range Scan defines. The sequence number comes from a reply that reads the range, such as the Range Scan reply. The effect types are:
+A condition's type is 0 for a version, 1 for absence, 2 for a range, and 3 for a value. A condition for a version holds when the project has the key at that version, a condition for absence holds when the project lacks the key, and a condition for a value holds when the project has the key with exactly that value. [Operations](operations.md#writes) states what an absent key holds and how much a condition reads. A write earlier in the same commit counts, so a pipelined put followed by a transaction that conditions on its value sees the put. A condition for a range holds as [Operations](operations.md#conditions-on-a-range) states over the range that Range Scan defines. The sequence number comes from a reply that reads the range, such as the Range Scan reply. The effect types are:
 
 | Type | Effect | Field after the key |
 | --- | --- | --- |

@@ -120,7 +120,7 @@ func apply(tx *store.Transaction, queued *write, now time.Time) []byte {
 		ranges := 0
 		for i, required := range r.conditions {
 			if !required.onRange {
-				conditions[i] = store.Condition{Key: stored(required.key), Absent: required.absent, Version: required.version}
+				conditions[i] = store.Condition{Key: stored(required.key), Absent: required.absent, Version: required.version, OnValue: required.onValue, Value: required.value}
 				continue
 			}
 			ranges++
