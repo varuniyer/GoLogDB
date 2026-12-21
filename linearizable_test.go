@@ -4,6 +4,8 @@ import (
 	"crypto/tls"
 	"fmt"
 	"math/rand/v2"
+	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -149,5 +151,208 @@ func TestConcurrentClientsSeeALinearizableHistory(t *testing.T) {
 				t.Fatal("the model accepts a history in which a get returns the version after the one that its key holds")
 			}
 		})
+	}
+}
+
+// A rangeInput is one request of a history over the keys k0 to k7: a get, a put, a delete, a range
+// scan, or a range delete. A range with hasEnd false has no end key.
+type rangeInput struct {
+	operation  byte
+	key, value string
+	cursor     string
+	end        string
+	hasEnd     bool
+	flags      byte
+	limit      uint32
+}
+
+// A rangeOutput is what the server answered. keys, values, and versions list a scan's entries, and
+// deleted and last describe a range delete. version is a get's key version, and sequence is the
+// number that a put, a delete, a scan, or a range delete returned.
+type rangeOutput struct {
+	found, more  bool
+	value        string
+	version      uint64
+	keys, values string
+	versions     []uint64
+	sequence     uint64
+	deleted      uint64
+	last         string
+}
+
+// A rangeState holds each key of the universe. A key's latest is the sequence number of its last change.
+type rangeState [8]kvState
+
+// rangeKeys are the universe's keys in order, and keyNumber returns a key's place in it.
+var rangeKeys = [8]string{"k0", "k1", "k2", "k3", "k4", "k5", "k6", "k7"}
+
+func keyNumber(key string) int { return int(key[1] - '0') }
+
+// inRange returns the keys of the state that lie in a range, in the order that the flags ask for and
+// after the cursor of flag 4.
+func (held rangeState) inRange(c rangeInput, cursor string) (numbers []int) {
+	for number, key := range rangeKeys {
+		if held[number].found && key >= c.key && (!c.hasEnd || key < c.end) && (c.flags&flagResume == 0 || c.flags&flagReverse == 0 && key > cursor || c.flags&flagReverse != 0 && key < cursor) {
+			numbers = append(numbers, number)
+		}
+	}
+	if c.flags&flagReverse != 0 {
+		slices.Reverse(numbers)
+	}
+	return numbers
+}
+
+// A rangeModel is the whole store's model with no partition by key, because a range operation reads keys
+// that other operations write.
+var rangeModel = porcupine.Model{
+	Init: func() any { return rangeState{} },
+	Step: func(state, called, answered any) (bool, any) {
+		held, c, o := state.(rangeState), called.(rangeInput), answered.(rangeOutput)
+		newest := uint64(0)
+		for _, key := range held {
+			newest = max(newest, key.latest)
+		}
+		switch c.operation {
+		case opGet:
+			current := held[keyNumber(c.key)]
+			return o.found == current.found && (!o.found || o.value == current.value && o.version == current.latest), held
+		case opPut:
+			number := keyNumber(c.key)
+			ok := o.sequence > held[number].latest
+			held[number] = kvState{true, c.value, o.sequence}
+			return ok, held
+		case opDelete:
+			number := keyNumber(c.key)
+			ok := o.sequence > held[number].latest
+			held[number] = kvState{false, "", o.sequence}
+			return ok, held
+		case opRangeScan:
+			numbers := held.inRange(c, c.cursor)
+			shown := numbers[:min(int(c.limit), len(numbers))]
+			var keys, values []string
+			var versions []uint64
+			for _, number := range shown {
+				keys, values, versions = append(keys, rangeKeys[number]), append(values, held[number].value), append(versions, held[number].latest)
+			}
+			return o.keys == strings.Join(keys, " ") && o.more == (len(numbers) > len(shown)) && o.sequence >= newest &&
+				(c.flags&flagKeysOnly != 0 || o.values == strings.Join(values, " ")) && slices.Equal(o.versions, versions), held
+		}
+		numbers := held.inRange(c, "")
+		deleted := numbers[:min(int(c.limit), len(numbers))]
+		if o.deleted != uint64(len(deleted)) || o.more != (len(numbers) > len(deleted)) || (len(deleted) > 0) != (o.last != "") || len(deleted) > 0 && o.last != rangeKeys[deleted[len(deleted)-1]] {
+			return false, held
+		}
+		for _, number := range deleted {
+			held[number] = kvState{false, "", o.sequence}
+		}
+		return len(deleted) == 0 || o.sequence > newest, held
+	},
+}
+
+// rangeRequest returns a random request of a client and the body that sends it.
+func rangeRequest(random *rand.Rand, client, i int) (rangeInput, []byte) {
+	called := rangeInput{operation: []byte{opGet, opGet, opPut, opPut, opPut, opDelete, opRangeScan, opRangeScan, opRangeScan, opRangeDelete}[random.IntN(10)], key: rangeKeys[random.IntN(8)]}
+	ends := []string{"k1", "k3", "k5", "k8", "k0"}
+	called.end, called.hasEnd = ends[random.IntN(len(ends))], random.IntN(3) > 0
+	called.limit = []uint32{1, 2, 3, 100}[random.IntN(4)]
+	end := ""
+	if called.hasEnd {
+		end = called.end
+	}
+	switch called.operation {
+	case opGet:
+		return called, getRequest(called.key)
+	case opPut:
+		called.value = fmt.Sprint(client, "-", i)
+		return called, putRequest(called.key, called.value)
+	case opDelete:
+		return called, deleteRequest(called.key)
+	case opRangeScan:
+		called.flags = []byte{0, flagReverse, flagKeysOnly, flagResume, flagResume | flagReverse}[random.IntN(5)]
+		if called.flags&flagResume != 0 {
+			called.cursor = rangeKeys[random.IntN(8)]
+		}
+		return called, rangeScanRequest(called.key, end, called.flags, called.cursor, called.limit)
+	}
+	return called, rangeDeleteRequest(called.key, end, called.limit)
+}
+
+// readRangeAnswer returns the model's view of a reply that the server sent for a request.
+func readRangeAnswer(called rangeInput, f *fields) (answered rangeOutput) {
+	switch called.operation {
+	case opGet:
+		if answered.found = f.byte() == 1; answered.found {
+			answered.version = f.uint64()
+			f.byte()
+			answered.value = string(f.bytes())
+		}
+	case opPut, opDelete:
+		answered.sequence = f.uint64()
+	case opRangeScan:
+		answered.sequence, answered.more = f.uint64(), f.byte() == 1
+		var keys, values []string
+		for count := f.uint32(); count > 0; count-- {
+			keys = append(keys, string(f.bytes()))
+			answered.versions = append(answered.versions, f.uint64())
+			if called.flags&flagKeysOnly == 0 {
+				values = append(values, string(f.bytes()))
+			}
+		}
+		answered.keys, answered.values = strings.Join(keys, " "), strings.Join(values, " ")
+	default:
+		answered.sequence, answered.deleted, answered.more, answered.last = f.uint64(), f.uint64(), f.byte() == 1, string(f.bytes())
+	}
+	return answered
+}
+
+func TestConcurrentRangeOperationsSeeALinearizableHistory(t *testing.T) {
+	const clients, requestsOfEach = 12, 250
+	_, address := startServer(t, nil, keepLimits)
+	newProject(t, address, nil, "one")
+	var history []porcupine.Operation
+	var recording sync.Mutex
+	var running sync.WaitGroup
+	start := time.Now()
+	for client := range clients {
+		c := login(t, address, nil, "one", "one password")
+		random := rand.New(rand.NewPCG(uint64(client), 11))
+		running.Go(func() {
+			for i := range requestsOfEach {
+				called, body := rangeRequest(random, client, i)
+				sent := time.Since(start).Nanoseconds()
+				reply, err := c.call(body)
+				returned := time.Since(start).Nanoseconds()
+				if err != nil || len(reply) == 0 || reply[0] != statusOK {
+					t.Errorf("the request %q answers %q, %v", body, reply, err)
+					return
+				}
+				answered := readRangeAnswer(called, &fields{rest: reply[1:], whole: true})
+				recording.Lock()
+				history = append(history, porcupine.Operation{ClientId: client, Input: called, Call: sent, Output: answered, Return: returned})
+				recording.Unlock()
+			}
+		})
+	}
+	running.Wait()
+	counts := map[byte]int{}
+	for _, entry := range history {
+		counts[entry.Input.(rangeInput).operation]++
+	}
+	if len(history) != clients*requestsOfEach || counts[opRangeScan] < 20 || counts[opRangeDelete] < 10 {
+		t.Fatalf("the history holds %d operations, %d range scans, and %d range deletes", len(history), counts[opRangeScan], counts[opRangeDelete])
+	}
+	if result := porcupine.CheckOperationsTimeout(rangeModel, history, 2*time.Minute); result != porcupine.Ok {
+		t.Fatalf("the model's verdict on the history of the clients is %v", result)
+	}
+	// A history with one scan's answer changed must fail, which shows that the model can refuse.
+	for i, entry := range history {
+		if answered := entry.Output.(rangeOutput); entry.Input.(rangeInput).operation == opRangeScan && answered.keys != "" {
+			answered.more = !answered.more
+			history[i].Output = answered
+			break
+		}
+	}
+	if porcupine.CheckOperationsTimeout(rangeModel, history, 2*time.Minute) == porcupine.Ok {
+		t.Fatal("the model accepts a history in which a scan's more flag is wrong")
 	}
 }

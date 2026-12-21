@@ -3,6 +3,7 @@ package store
 import (
 	"fmt"
 	"math/rand/v2"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -142,4 +143,159 @@ func TestLinearizableOnDisk(t *testing.T) {
 		t.Fatal(err)
 	}
 	linearizable(t, s, 8, 150)
+}
+
+// A rangeInput is a request over the keys key0 to key7: a get, a put, a delete, a scan of a range,
+// or a range delete. A range without hasEnd has no end key.
+type rangeInput struct {
+	op, key, value, end string
+	hasEnd, reverse     bool
+	limit               int
+}
+
+// A rangeOutput holds a get's value and found, a scan's entries and more, and a range delete's
+// number deleted, last key, and more.
+type rangeOutput struct {
+	value, entries, last string
+	found, more          bool
+	deleted              int
+}
+
+// A rangeState holds each key of the universe.
+type rangeState [8]kvState
+
+// rangeLinearizable requires an order of the clients' calls that a map of eight keys explains, where
+// the calls include scans of ranges and range deletes, with every key's state in the model.
+func rangeLinearizable(t *testing.T, s *Store, clients, each int) {
+	var mu sync.Mutex
+	var history []porcupine.Operation
+	var group sync.WaitGroup
+	started := time.Now()
+	for client := range clients {
+		group.Add(1)
+		go func() {
+			defer group.Done()
+			random := rand.New(rand.NewPCG(uint64(client), 9))
+			for range each {
+				request := rangeInput{key: fmt.Sprint("key", random.IntN(8)), value: fmt.Sprint(random.IntN(5)), end: fmt.Sprint("key", random.IntN(9)), hasEnd: random.IntN(3) > 0,
+					reverse: random.IntN(2) == 0, limit: []int{1, 2, 3, 100}[random.IntN(4)]}
+				request.op = []string{"get", "get", "put", "put", "put", "delete", "scan", "scan", "scan", "delete range"}[random.IntN(10)]
+				var reply rangeOutput
+				var err error
+				called := time.Since(started).Nanoseconds()
+				switch request.op {
+				case "get":
+					err = s.View(func(r Reader) error {
+						value, _, found, err := r.Get([]byte(request.key))
+						reply.value, reply.found = string(value), found
+						return err
+					})
+				case "put":
+					err = commitStep(s, step{changes: []change{{key: request.key, value: []byte(request.value)}}})
+				case "delete":
+					err = commitStep(s, step{changes: []change{{key: request.key, isDelete: true}}})
+				case "scan":
+					err = s.View(func(r Reader) error {
+						entries, more, err := r.Scan(Range{Start: []byte(request.key), End: []byte(request.end), HasEnd: request.hasEnd, Reverse: request.reverse}, false, request.limit)
+						for _, entry := range entries {
+							reply.entries += fmt.Sprintf("%s=%s ", entry.Key, entry.Value)
+						}
+						reply.more = more
+						return err
+					})
+				default:
+					err = s.Update(func(tx *Transaction) error {
+						var last []byte
+						reply.deleted, last, reply.more = tx.DeleteRange(Range{Start: []byte(request.key), End: []byte(request.end), HasEnd: request.hasEnd}, request.limit)
+						reply.last = string(last)
+						return nil
+					})
+				}
+				returned := time.Since(started).Nanoseconds()
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				mu.Lock()
+				history = append(history, porcupine.Operation{ClientId: client, Input: request, Call: called, Output: reply, Return: returned})
+				mu.Unlock()
+			}
+		}()
+	}
+	group.Wait()
+	model := porcupine.Model{
+		Init: func() any { return rangeState{} },
+		Step: func(state, call, result any) (bool, any) {
+			held, request, reply := state.(rangeState), call.(rangeInput), result.(rangeOutput)
+			number := int(request.key[3] - '0')
+			switch request.op {
+			case "get":
+				return reply.found == held[number].found && (!held[number].found || reply.value == held[number].value), held
+			case "put":
+				held[number] = kvState{request.value, true}
+				return true, held
+			case "delete":
+				held[number] = kvState{}
+				return true, held
+			}
+			// A range delete runs in key order whatever the request's reverse field holds.
+			request.reverse = request.reverse && request.op == "scan"
+			var members []int
+			for number := range held {
+				if key := fmt.Sprint("key", number); held[number].found && key >= request.key && (!request.hasEnd || key < request.end) {
+					members = append(members, number)
+				}
+			}
+			if request.reverse {
+				slices.Reverse(members)
+			}
+			chosen := members[:min(request.limit, len(members))]
+			if request.op == "scan" {
+				entries := ""
+				for _, member := range chosen {
+					entries += fmt.Sprintf("key%d=%s ", member, held[member].value)
+				}
+				return reply.entries == entries && reply.more == (len(members) > len(chosen)), held
+			}
+			if reply.deleted != len(chosen) || reply.more != (len(members) > len(chosen)) {
+				return false, held
+			}
+			for _, member := range chosen {
+				held[member] = kvState{}
+			}
+			return reply.last == "" && len(chosen) == 0 || len(chosen) > 0 && reply.last == fmt.Sprint("key", chosen[len(chosen)-1]), held
+		},
+	}
+	result := porcupine.CheckOperationsTimeout(model, history, 2*time.Minute)
+	if result != porcupine.Ok {
+		t.Errorf("porcupine's verdict on %d operations is %v", len(history), result)
+	}
+	t.Logf("%d clients ran %d operations, and porcupine's verdict is %v.", clients, len(history), result)
+	// A history with one scan's more flag changed must fail, which shows that the model can refuse.
+	for i, entry := range history {
+		if answered := entry.Output.(rangeOutput); entry.Input.(rangeInput).op == "scan" && answered.entries != "" {
+			answered.more = !answered.more
+			history[i].Output = answered
+			break
+		}
+	}
+	if porcupine.CheckOperationsTimeout(model, history, 2*time.Minute) == porcupine.Ok {
+		t.Error("the model accepts a history in which a scan's more flag is wrong")
+	}
+}
+
+func TestRangeLinearizable(t *testing.T) {
+	s, err := openGuarded(newMemFS(nil), "d")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rangeLinearizable(t, s, 8, 250)
+}
+
+func TestRangeLinearizableOnDisk(t *testing.T) {
+	s, err := openGuarded(disk{}, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	rangeLinearizable(t, s, 8, 100)
 }

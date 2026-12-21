@@ -22,6 +22,7 @@ The tests replace the file system with one in memory that records every operatio
 - `TestBackupFaults` makes each call that a backup makes to its source and to its destination fail in turn, alone and with every later call of its name, and on the destination again with every removal failing. A failed backup leaves its destination empty, or the temporary file and a final file that verifies when a removal failed, and the source store commits and reopens afterwards.
 - `TestBackupCommandBesideAWritingServer` runs `gologdb backup` seven times while eight clients write to a server past a compaction. Each backup must print the line that `gologdb verify` prints, match its file's SHA-256, and open under a second server that holds every put that the backup's sequence number covers. `TestBackupAndVerifyCommandsRefuse` gives both commands a directory that holds a file, a missing directory, a damaged backup, a truncated backup, and wrong command lines.
 - `TestLinearizable` runs concurrent clients beside compactions and has [porcupine](https://github.com/anishathalye/porcupine) search for an order of their calls that a map explains.
+- `TestRangeLinearizable` and `TestConcurrentRangeOperationsSeeALinearizableHistory` run concurrent clients over eight keys with range scans and range deletes in the store and in the server, and porcupine searches for an order that a map of the eight keys explains.
 
 ## Fuzz targets
 
