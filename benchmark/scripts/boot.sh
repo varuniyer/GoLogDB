@@ -25,7 +25,7 @@ if [ $ROLE = server ]; then
 	mount $part $BIG
 	note "The data file system is $(findmnt -no SOURCE,FSTYPE,SIZE,OPTIONS $BIG | tr -s ' ')"
 fi
-pkgs="git-core tar gzip procps-ng python3 iproute curl util-linux"
+pkgs="git-core tar gzip procps-ng python3 iproute curl util-linux util-linux-script"
 [ $ROLE = server ] && pkgs="$pkgs valkey postgresql-server strace nftables openssl e2fsprogs"
 dnf -y -q install $pkgs
 note "The packages are installed."
