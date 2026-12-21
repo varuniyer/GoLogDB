@@ -78,5 +78,10 @@ touch $B/pub/ready
 systemd-run --unit=bench-ctl -p LimitNOFILE=65536 --setenv=BIG=$BIG --setenv=HOME=/root $B/bin/ctl $B
 note "The instance is ready at $ip."
 [ $ROLE = loadgen ] && exit 0
+if [ $PLAN = embedded ]; then
+	setsid $B/server.sh embedded-run $TAG $STORE > $B/out/embedded.log 2>&1 < /dev/null &
+	note "The embedded run is started."
+	exit 0
+fi
 until curl -sf --max-time 10 "http://$LOADGEN:8000/do?a=driver&a=$NAME&a=$TAG&a=$ip&a=$PLAN&a=$STORE"; do sleep 10; done
 note "The driver is started."

@@ -5,6 +5,7 @@ OUT=$B/out
 STORE_DIR=$B/store
 mkdir -p $OUT $STORE_DIR
 ulimit -n 65536
+BADGER_PROPS=(-p badger.dir=$D/badger -p badger.sync_writes=true)
 PG=(setpriv --reuid=postgres --regid=postgres --init-groups)
 
 pids() { [ -s $STORE_DIR/store.pid ] && pgrep -s "$(cat $STORE_DIR/store.pid)" | tr '\n' ' '; }
@@ -66,7 +67,7 @@ badger-run)
 	st=badger
 	for variant in nofinish finish; do
 		rm -rf $D; mkdir -p $D
-		PROPS=(-p badger.dir=$D/badger -p badger.sync_writes=true)
+		PROPS=("${BADGER_PROPS[@]}")
 		RC=$RECORDS
 		[ $variant = nofinish ] && BASE=("${BASE_NOFINISH[@]}")
 		loadphase $st-$variant
@@ -77,7 +78,25 @@ badger-run)
 		fi
 		rm -rf $D
 	done
-	say "I $TAG badger done"
+	say "I $TAG The badger run is done."
 	cp $OUT/results.txt $B/pub/badger.done ;;
+embedded-run)
+	TAG=$2
+	DB=$3
+	rm -rf $D; mkdir -p $D
+	case $DB in
+	boltdb) PROPS=(-p bolt.path=$D/bolt.db) ;;
+	badger) PROPS=("${BADGER_PROPS[@]}") ;;
+	gologdbstore) PROPS=(-p gologdbstore.dir=$D/store) ;;
+	esac
+	RC=$RECORDS
+	loadphase $DB
+	say "D $TAG:$DB holds the loaded records, which take $(du -sb $D | cut -f1) bytes."
+	for round in 1 2; do
+		for wl in a b c f d e; do runwl $DB $wl 64 r$round; done
+	done
+	for wl in a b c f d e; do runwl $DB $wl 1 r1; done
+	say "I $TAG The $DB embedded run is done."
+	cp $OUT/results.txt $B/pub/embedded.done ;;
 *) echo "This action is unknown."; exit 1 ;;
 esac
