@@ -56,6 +56,8 @@ A write or a sync that fails leaves the file's end unknown, so the store returns
 - A payload fails its checksum or holds a change that the format excludes. When the payload ends at the file's end, that is an interrupted commit. Otherwise it is damage.
 - A read fails. `Open` returns the error.
 
+`Open` also builds the deleted-key table from the records' deletes (see [Conditions on a Range](operations.md#conditions-on-a-range)).
+
 `Open` returns an error for damage and names the segment and the offset. For an interrupted commit it truncates the file to the end of the last whole record, syncs the file, appends a marker when the last record lacks one, syncs the file again, and syncs the directory. A whole record without its marker is a commit that a power cut interrupted between its two syncs. `Open` keeps it.
 
 ## Compaction

@@ -1,6 +1,6 @@
 # gologdb
 
-gologdb is a key-value store for one user, written in Go. It keeps its keys and values in an append-only log, and its code imports Go's standard library alone. A server puts the store on a network for several projects, each with a credential that reaches only its own keys, and a Python client speaks to it. Beyond get, put, and delete, it offers range scan, range delete, scan without values, count of keys, count grouped by a delimiter and by a length, multi-key writes that apply together, add in the batch, and put with a time to live. CI checks that an acknowledged commit survives a power cut, on a model of the disk and on ext4 and XFS. Its index holds every key in memory.
+gologdb is a key-value store for one user, written in Go. It keeps its keys and values in an append-only log, and its code imports Go's standard library alone. A server puts the store on a network for several projects, each with a credential that reaches only its own keys, and a Python client speaks to it. Beyond get, put, and delete, it offers range scan, range delete, scan without values, count of keys, count grouped by a delimiter and by a length, multi-key writes that apply together, add in the batch, a condition on a key's version or on a range, and put with a time to live. CI checks that an acknowledged commit survives a power cut, on a model of the disk and on ext4 and XFS. Its index holds every key in memory.
 
 ## Quickstart
 
@@ -109,6 +109,7 @@ The table compares gologdb with etcd v3.7.5, FoundationDB 8.0.1, and TiKV v8.5.8
 | --- | --- | --- | --- | --- |
 | Multi-key writes apply together | ✅ | ✅ | ✅ | ✅ |
 | Condition on a key's version | ✅ | ✅ | ❌ | ❌ |
+| Condition on a range | ✅ | ✅ | ✅ | ❌ |
 | Delete in the batch | ✅ | ✅ | ✅ | ✅ |
 | Add in the batch | ✅ | ❌ | ✅ | ❌ |
 | Conflict check of reads | ❌ | ❌ | ✅ | ✅ |

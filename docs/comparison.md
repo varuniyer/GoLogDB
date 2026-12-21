@@ -38,6 +38,7 @@ A row is one fact. A cell is ✅ only when a primary source documents the fact a
 
 - Multi-key writes apply together means that one request writes several keys, and either all of its writes apply or none.
 - Condition on a key's version means that a write names a key's version and fails when the key has another.
+- Condition on a range means that a write names a range of keys and a version or revision, and fails when a key in the range changed after it.
 - Delete in the batch means that a delete is one of the writes that apply together.
 - Add in the batch means that an addition to a counter is one of the writes that apply together.
 - Conflict check of reads means that a commit fails when another write changed a key that the transaction read.
@@ -81,9 +82,10 @@ The languages are the primary languages that GitHub reports for each repository.
 | Count grouped by a length | ✅ | [Protocol](protocol.md), Count, grouping 2 |
 | Multi-key writes apply together | ✅ | [Protocol](protocol.md), Transaction, Operation 7, "as one write" |
 | Condition on a key's version | ✅ | [Protocol](protocol.md), Transaction, Operation 7, a condition for a version |
+| Condition on a range | ✅ | [Protocol](protocol.md), Transaction, Operation 7, a condition for a range, and [Sequence](protocol.md#sequence-operation-11) for the number that it names |
 | Delete in the batch | ✅ | [Protocol](protocol.md), Transaction, Operation 7, effect type 1 |
 | Add in the batch | ✅ | [Protocol](protocol.md), Transaction, Operation 7, effect type 2 |
-| Conflict check of reads | ❌ | [Operations](operations.md), Writes, where `Batch` conditions name a key and a version |
+| Conflict check of reads | ❌ | [Operations](operations.md), Writes, where `Batch` conditions name a key and a version, or a range and a sequence number |
 | Delete of a range | ✅ | [Protocol](protocol.md), Range Delete, Operation 10, the start and end keys, and one request deletes at most the cap of [Limits](limits.md) |
 | Put with a time to live | ✅ | [Protocol](protocol.md), Lease, Operation 8, the duration |
 | Expiry instant in the reply | ✅ | [Protocol](protocol.md), Lease, Operation 8, the OK reply |
@@ -105,9 +107,10 @@ The languages are the primary languages that GitHub reports for each repository.
 | Count grouped by a length | ❌ | [rpc.proto L485](https://github.com/etcd-io/etcd/blob/v3.7.5/api/etcdserverpb/rpc.proto#L485) | `count_only` returns one count for the range |
 | Multi-key writes apply together | ✅ | [api.md L267](https://github.com/etcd-io/website/blob/d9d123fa7a4fb356e453f317f498d17bf22634f5/content/en/docs/v3.7/learning/api.md?plain=1#L267) | "A transaction can atomically process multiple requests in a single request." |
 | Condition on a key's version | ✅ | [rpc.proto L602](https://github.com/etcd-io/etcd/blob/v3.7.5/api/etcdserverpb/rpc.proto#L602) | `Compare` on `VERSION` |
+| Condition on a range | ✅ | [rpc.proto L642](https://github.com/etcd-io/etcd/blob/v3.7.5/api/etcdserverpb/rpc.proto#L642) | "range_end compares the given target to all keys in the range [key, range_end)", with the target `MOD` |
 | Delete in the batch | ✅ | [rpc.proto L579](https://github.com/etcd-io/etcd/blob/v3.7.5/api/etcdserverpb/rpc.proto#L579) | `request_delete_range` |
 | Add in the batch | ❌ | [rpc.proto L579](https://github.com/etcd-io/etcd/blob/v3.7.5/api/etcdserverpb/rpc.proto#L579) | `RequestOp` holds range, put, delete range, and txn requests |
-| Conflict check of reads | ❌ | [rpc.proto L602](https://github.com/etcd-io/etcd/blob/v3.7.5/api/etcdserverpb/rpc.proto#L602) | `Compare` names each key that the request tests |
+| Conflict check of reads | ❌ | [rpc.proto L602](https://github.com/etcd-io/etcd/blob/v3.7.5/api/etcdserverpb/rpc.proto#L602) and [rpc.proto L642](https://github.com/etcd-io/etcd/blob/v3.7.5/api/etcdserverpb/rpc.proto#L642) | `Compare` names the key, or with `range_end` the range, that the request tests, and each name is a key or a range that the caller lists |
 | Delete of a range | ✅ | [rpc.proto L552](https://github.com/etcd-io/etcd/blob/v3.7.5/api/etcdserverpb/rpc.proto#L552) | `DeleteRangeRequest` with `range_end` |
 | Put with a time to live | ❌ | [rpc.proto L527](https://github.com/etcd-io/etcd/blob/v3.7.5/api/etcdserverpb/rpc.proto#L527) | `PutRequest.lease` names a lease ID that an earlier call grants |
 | Expiry instant in the reply | ❌ | [rpc.proto L869](https://github.com/etcd-io/etcd/blob/v3.7.5/api/etcdserverpb/rpc.proto#L869) | `LeaseGrantRequest` returns a TTL in seconds |
@@ -129,6 +132,7 @@ The languages are the primary languages that GitHub reports for each repository.
 | Count grouped by a length | ❌ | [api-python.rst L835](https://github.com/apple/foundationdb/blob/8.0.1/documentation/sphinx/source/api-python.rst#L835) | `get_range` returns pairs |
 | Multi-key writes apply together | ✅ | [developer-guide.rst L362](https://github.com/apple/foundationdb/blob/8.0.1/documentation/sphinx/source/developer-guide.rst#L362) | "Either all of the writes in the transaction happen, or none of them happen." |
 | Condition on a key's version | ❌ | [api-python.rst L820](https://github.com/apple/foundationdb/blob/8.0.1/documentation/sphinx/source/api-python.rst#L820) | `Transaction.get` returns the value alone |
+| Condition on a range | ✅ | [api-common.rst.inc L213](https://github.com/apple/foundationdb/blob/8.0.1/documentation/sphinx/source/api-common.rst.inc#L213) and [api-python.rst L1114](https://github.com/apple/foundationdb/blob/8.0.1/documentation/sphinx/source/api-python.rst#L1114) | "Adds a range of keys to the transaction's read conflict ranges as if you had read the range", and `Transaction.set_read_version` |
 | Delete in the batch | ✅ | [api-python.rst L922](https://github.com/apple/foundationdb/blob/8.0.1/documentation/sphinx/source/api-python.rst#L922) | `Transaction.clear` |
 | Add in the batch | ✅ | [api-python.rst L968](https://github.com/apple/foundationdb/blob/8.0.1/documentation/sphinx/source/api-python.rst#L968) | `Transaction.add` |
 | Conflict check of reads | ✅ | [developer-guide.rst L373](https://github.com/apple/foundationdb/blob/8.0.1/documentation/sphinx/source/developer-guide.rst#L373) | "no value read by a transaction has been modified by another transaction since the read occurred" |
@@ -153,6 +157,7 @@ The languages are the primary languages that GitHub reports for each repository.
 | Count grouped by a length | ❌ | [kvrpcpb.proto L1544](https://github.com/pingcap/kvproto/blob/07aa8c6a46fab0a4cd577119c249c9c8e718c553/proto/kvrpcpb.proto#L1544) | `RawChecksumResponse` returns one count for the ranges |
 | Multi-key writes apply together | ✅ | [transactions page L84](https://github.com/tikv/website/blob/1578bc39bd256d4e894ce341a108be1647b9e14d/content/docs/dev/concepts/explore-tikv-features/distributed-transaction.md?plain=1#L84) and [kvrpcpb.proto L105](https://github.com/pingcap/kvproto/blob/07aa8c6a46fab0a4cd577119c249c9c8e718c553/proto/kvrpcpb.proto#L105) | "TiKV supports distributed transactions", and `PrewriteRequest` with `repeated Mutation mutations` |
 | Condition on a key's version | ❌ | [kvrpcpb.proto L1353](https://github.com/pingcap/kvproto/blob/07aa8c6a46fab0a4cd577119c249c9c8e718c553/proto/kvrpcpb.proto#L1353) | `Mutation` holds `op`, `key`, `value`, and `assertion` |
+| Condition on a range | ❌ | [kvrpcpb.proto L1353](https://github.com/pingcap/kvproto/blob/07aa8c6a46fab0a4cd577119c249c9c8e718c553/proto/kvrpcpb.proto#L1353) | `Mutation` holds one `key`, and `PrewriteRequest` holds a list of mutations and one `start_version` |
 | Delete in the batch | ✅ | [kvrpcpb.proto L1322](https://github.com/pingcap/kvproto/blob/07aa8c6a46fab0a4cd577119c249c9c8e718c553/proto/kvrpcpb.proto#L1322) | `Op` with `Del` |
 | Add in the batch | ❌ | [kvrpcpb.proto L1322](https://github.com/pingcap/kvproto/blob/07aa8c6a46fab0a4cd577119c249c9c8e718c553/proto/kvrpcpb.proto#L1322) | `Op` holds put, delete, lock, rollback, insert, and check-not-exists |
 | Conflict check of reads | ✅ | [transactions page L86](https://github.com/tikv/website/blob/1578bc39bd256d4e894ce341a108be1647b9e14d/content/docs/dev/concepts/explore-tikv-features/distributed-transaction.md?plain=1#L86) | "conflicting changes are detected as part of a transaction commit" |
