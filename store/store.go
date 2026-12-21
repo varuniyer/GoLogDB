@@ -203,16 +203,20 @@ func (s *Store) View(read func(Reader) error) error {
 }
 
 // value reads a node's value from the log and verifies it against the checksum that follows it.
-func (s *Store) value(n *node) ([]byte, error) {
-	stored := make([]byte, n.length+4)
-	if _, err := s.log.ReadAt(stored, n.offset); err != nil {
-		return nil, err
+func (s *Store) value(n *node) ([]byte, error) { return s.appendValue(nil, n) }
+
+// appendValue appends a node's value to dst after it reads the value from the log and verifies it
+// against the checksum that follows it.
+func (s *Store) appendValue(dst []byte, n *node) ([]byte, error) {
+	start, size := len(dst), int(n.length)+4
+	dst = slices.Grow(dst, size)[:start+size]
+	if _, err := s.log.ReadAt(dst[start:], n.offset); err != nil {
+		return dst[:start], err
 	}
-	value := stored[:n.length]
-	if valueChecksum(n.key, n.version, value) != binary.BigEndian.Uint32(stored[n.length:]) {
-		return nil, fmt.Errorf("the value of %q in segment %d at offset %d is damaged", n.key, s.segment, n.offset)
+	if valueChecksum(n.key, n.version, dst[start:start+int(n.length)]) != binary.BigEndian.Uint32(dst[start+int(n.length):]) {
+		return dst[:start], fmt.Errorf("the value of %q in segment %d at offset %d is damaged", n.key, s.segment, n.offset)
 	}
-	return value, nil
+	return dst[:start+int(n.length)], nil
 }
 
 // Get returns the value of a key and its version, the sequence number of its commit at the put.

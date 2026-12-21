@@ -310,28 +310,39 @@ func (s *server) read(r *request, from *credential) (reply []byte) {
 				}
 				return nil
 			}
-			value, version, found, err := reader.GetIfVersionDiffers(from.stored(r.key), r.version)
-			if !found || err != nil {
-				reply = append(reply, 0)
+			// The reply is the status, the found flag, the version, the value flag, and the value, whose
+			// length and version come after the read.
+			start := len(reply)
+			reply = append(reply, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0)
+			extended, version, found, err := reader.AppendValueIfVersionDiffers(reply, from.stored(r.key), r.version)
+			switch {
+			case !found || err != nil:
+				reply = append(reply[:start], 0)
 				return err
-			}
-			if reply = binary.BigEndian.AppendUint64(append(reply, 1), version); version == r.version {
-				reply = append(reply, 0)
-			} else {
-				reply = appendBytes(append(reply, 1), value)
+			case version == r.version:
+				reply = append(reply[:start+9], 0)
+				binary.BigEndian.PutUint64(reply[start+1:], version)
+			default:
+				reply = extended
+				binary.BigEndian.PutUint64(reply[start+1:], version)
+				binary.BigEndian.PutUint32(reply[start+10:], uint32(len(reply)-start-14))
 			}
 		case opMultiGet:
 			var answers []byte
 			answered := 0
 			for ; answered < len(r.keys) && (answered == 0 || len(answers) < maxReplyBytes); answered++ {
-				value, version, found, err := reader.Get(from.stored(r.keys[answered]))
+				start := len(answers)
+				answers = append(answers, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+				extended, version, found, err := reader.AppendValue(answers, from.stored(r.keys[answered]))
 				if err != nil {
 					return err
 				}
 				if found {
-					answers = appendBytes(binary.BigEndian.AppendUint64(append(answers, 1), version), value)
+					answers = extended
+					binary.BigEndian.PutUint64(answers[start+1:], version)
+					binary.BigEndian.PutUint32(answers[start+9:], uint32(len(answers)-start-13))
 				} else {
-					answers = append(answers, 0)
+					answers = append(answers[:start], 0)
 				}
 			}
 			reply = append(reply, asByte(answered < len(r.keys)))
@@ -365,11 +376,14 @@ func (s *server) read(r *request, from *credential) (reply []byte) {
 					}
 					listed = binary.BigEndian.AppendUint64(appendBytes(listed, entry.Key[len(from.prefix):]), entry.Version)
 					if r.flags&flagKeysOnly == 0 {
-						value, _, _, err := reader.Get(entry.Key)
+						valueAt := len(listed)
+						listed = append(listed, 0, 0, 0, 0)
+						extended, _, _, err := reader.AppendValue(listed, entry.Key)
 						if err != nil {
 							return err
 						}
-						listed = appendBytes(listed, value)
+						listed = extended
+						binary.BigEndian.PutUint32(listed[valueAt:], uint32(len(listed)-valueAt-4))
 					}
 					count++
 					selected.Resume, selected.After = true, entry.Key

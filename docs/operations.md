@@ -13,9 +13,10 @@ Every commit that changes the store takes the next sequence number, starting at 
 `View` runs a function on a `Reader`, which reads the state after the last commit. That state stays fixed while the function runs.
 
 - `Get` returns a key's value and version.
+- `AppendValue` reads a key's value onto the end of a caller's slice and returns the extended slice with the version, so a caller that builds a reply reads the value into it without a second copy.
+- `AppendValueIfVersionDiffers` appends the value only when the key's version differs from the one the caller passes, and a caller that holds no value passes 0.
 - `MultiGet` returns the entries of the keys that the store holds and lists the keys that it lacks.
 - `Exists` reports whether the store holds a key.
-- `GetIfVersionDiffers` returns a key's version, and its value only when that version differs from the one the caller passes. A caller that holds no value passes 0.
 - `CommittedSequence` returns the sequence number of the store's last commit, which is 0 before the first.
 - `Scan` returns the entries of a range. The range holds the keys that start with `Prefix` and lie from `Start` to `End`, and only a set `HasEnd` applies `End`. `Scan` returns them in key order or in reverse, up to a limit, and reports whether more follow. With `Resume`, it returns the keys that follow `After` in that order, so the last key of one scan continues the range in the next. With `keysOnly` it leaves the values out.
 - `Count` returns the number of keys that start with a prefix.

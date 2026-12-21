@@ -88,9 +88,9 @@ func TestMultiGetMatchesAMap(t *testing.T) {
 	}
 }
 
-// TestGetIfVersionDiffersMatchesAMap asks for random keys under the version that an earlier read
-// returned, under another version, and for missing keys.
-func TestGetIfVersionDiffersMatchesAMap(t *testing.T) {
+// TestAppendValueIfVersionDiffersMatchesAMap asks for random keys under the version that an
+// earlier read returned, under another version, and for missing keys.
+func TestAppendValueIfVersionDiffersMatchesAMap(t *testing.T) {
 	s, err := openOn(newMemFS(nil), "d")
 	if err != nil {
 		t.Fatal(err)
@@ -101,13 +101,13 @@ func TestGetIfVersionDiffersMatchesAMap(t *testing.T) {
 		commitRandomly(t, s, random, model)
 		key := fmt.Sprintf("k%02d", random.IntN(35))
 		s.View(func(r Reader) error {
-			value, version, found, err := r.GetIfVersionDiffers([]byte(key), seen[key])
+			value, version, found, err := r.AppendValueIfVersionDiffers(nil, []byte(key), seen[key])
 			expected, held := model[key]
 			if expected.Version == seen[key] {
 				expected.Value = nil
 			}
 			if err != nil || found != held || version != expected.Version || !bytes.Equal(value, expected.Value) || (value == nil) != (expected.Value == nil) {
-				t.Fatalf("GetIfVersionDiffers(%s, %d) = %q, %d, %v, %v and the model holds %q at version %d", key, seen[key], value, version, found, err, expected.Value, expected.Version)
+				t.Fatalf("AppendValueIfVersionDiffers(%s, %d) = %q, %d, %v, %v and the model holds %q at version %d", key, seen[key], value, version, found, err, expected.Value, expected.Version)
 			}
 			seen[key] = version
 			return nil
