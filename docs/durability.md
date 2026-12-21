@@ -46,3 +46,5 @@ After each of the last two tests, the workflow runs it again with a writer whose
 The tests cut the power of a model of the disk, and of ext4 and XFS on the workflow's runner under dm-flakey and LazyFS.
 
 The claim covers the bytes that the disk returns. The store verifies a record's checksum when it opens and a value's checksum when it reads the value.
+
+A second test, `TestFollowerPowerCutFlakey` or `TestFollowerPowerCutLazyFS`, runs the writer on a disk that the cut spares and a follower of its store on the real file system. The follower pulls the writer's store through the same functions as a server and prints its sequence number after each pull that changed it. After the cut, the follower must open at a state of the writer's store with a sequence number at least as large as the last one it printed, and a pull from the stopped writer must make it verify to the same summary as the writer's store. The control runs the follower on a store whose sync does nothing and requires the test to fail.

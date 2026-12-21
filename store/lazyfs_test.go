@@ -11,6 +11,20 @@ import (
 // holds. It runs only when GOLOGDB_LAZYFS_DIRECTORY names a directory inside a LazyFS mount and
 // GOLOGDB_LAZYFS_FIFO names that mount's command pipe.
 func TestPowerCutLazyFS(t *testing.T) {
+	lazyFS(t, func(directory string, cut, restore func() error) {
+		powerRounds(t, directory, *powerRoundCount, cut, restore)
+	})
+}
+
+// TestFollowerPowerCutLazyFS runs a follower on that mount, and a writer on a disk that LazyFS spares.
+func TestFollowerPowerCutLazyFS(t *testing.T) {
+	lazyFS(t, func(directory string, cut, restore func() error) {
+		followerPowerRounds(t, directory, *powerRoundCount, cut, restore)
+	})
+}
+
+// lazyFS checks the mount and runs rounds on a directory of it.
+func lazyFS(t *testing.T, rounds func(directory string, cut, restore func() error)) {
 	directory, pipe := os.Getenv("GOLOGDB_LAZYFS_DIRECTORY"), os.Getenv("GOLOGDB_LAZYFS_FIFO")
 	if directory == "" || pipe == "" {
 		t.Skip("this test needs GOLOGDB_LAZYFS_DIRECTORY inside a LazyFS mount and GOLOGDB_LAZYFS_FIFO, that mount's command pipe")
@@ -44,5 +58,5 @@ func TestPowerCutLazyFS(t *testing.T) {
 		t.Fatalf("after LazyFS cleared its cache the probe file holds %q", kept)
 	}
 	os.Remove(probe)
-	powerRounds(t, directory, *powerRoundCount, clearCache, func() error { return nil })
+	rounds(directory, clearCache, func() error { return nil })
 }

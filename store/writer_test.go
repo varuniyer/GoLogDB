@@ -55,6 +55,9 @@ func writer(directory, backups string) {
 	}
 	fmt.Fprintln(os.Stdout, "open")
 	last, _ := strconv.Atoi(found["seq"])
+	if followerDirectory := os.Getenv("GOLOGDB_FOLLOWER_DIRECTORY"); followerDirectory != "" {
+		go follow(s, followerDirectory)
+	}
 	// The goroutine backs the store up every 20 to 120 ms and prints each backup that has returned. A backup's
 	// sequence number must lie between the last acknowledged commit before it and one past the last after it.
 	var acknowledged atomic.Int64
@@ -113,14 +116,42 @@ func writer(directory, backups string) {
 	}
 }
 
-// A writerRun is one writer process and what it has printed.
+// follow pulls the writer's store into a follower in a directory that a power cut reaches, and prints the
+// sequence number of the follower after each pull that changed it, which is a commit that the follower synced.
+func follow(writer *Store, directory string) {
+	var files fileSystem = disk{}
+	if os.Getenv("GOLOGDB_FOLLOWER_SYNC_DOES_NOTHING") != "" {
+		// A follower whose sync does nothing is the control, which the follower's power-cut test must fail.
+		files = unsynced{files}
+	}
+	follower, err := openOn(files, directory)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "The follower's open failed:", err)
+		os.Exit(3)
+	}
+	printed := follower.sequence
+	for {
+		if err := pull(writer, follower, 1<<(10+rand.IntN(12))); err != nil {
+			fmt.Fprintln(os.Stderr, "The follower's pull failed:", err)
+			os.Exit(3)
+		}
+		if follower.sequence != printed {
+			printed = follower.sequence
+			fmt.Fprintf(os.Stdout, "follower %d\n", printed)
+		}
+		time.Sleep(time.Duration(rand.IntN(5)) * time.Millisecond)
+	}
+}
+
+// A writerRun is one writer process and what it has printed. followerSequence is the sequence number of the last
+// commit that its follower printed.
 type writerRun struct {
-	command                     *exec.Cmd
-	acknowledged                atomic.Int64
-	started, opened, compacting atomic.Bool
-	starts, compactions         chan struct{}
-	drained                     chan struct{}
-	backups                     []printedBackup
+	command                        *exec.Cmd
+	acknowledged, followerSequence atomic.Int64
+	started, opened, compacting    atomic.Bool
+	starts, compactions            chan struct{}
+	drained                        chan struct{}
+	backups                        []printedBackup
 }
 
 // A printedBackup is a backup that the writer printed after it returned: its directory and its summary line.
@@ -129,10 +160,14 @@ type printedBackup struct{ directory, summary string }
 // backupsOf returns the directory that holds the backups of the store in a directory.
 func backupsOf(directory string) string { return directory + "-backups" }
 
-func startWriter(t *testing.T, directory string) *writerRun {
+// startWriter starts the writer on a directory, with a follower in followerDirectory when one is given.
+func startWriter(t *testing.T, directory string, followerDirectory ...string) *writerRun {
 	w := &writerRun{starts: make(chan struct{}, 1), compactions: make(chan struct{}, 1), drained: make(chan struct{})}
 	w.command = exec.Command(os.Args[0], "-test.run=^$")
 	w.command.Env = append(os.Environ(), "GOLOGDB_WRITER_DIRECTORY="+directory, "GOLOGDB_BACKUP_DIRECTORY="+backupsOf(directory))
+	for _, location := range followerDirectory {
+		w.command.Env = append(w.command.Env, "GOLOGDB_FOLLOWER_DIRECTORY="+location)
+	}
 	w.command.Stderr = os.Stderr
 	output, err := w.command.StdoutPipe()
 	if err != nil {
@@ -165,6 +200,11 @@ func startWriter(t *testing.T, directory string) *writerRun {
 				compactionTime.Store(int64(time.Since(began)))
 				w.compacting.Store(false)
 			default:
+				if number, printed := strings.CutPrefix(line, "follower "); printed {
+					n, _ := strconv.ParseInt(number, 10, 64)
+					w.followerSequence.Store(n)
+					continue
+				}
 				if to, summary, printed := strings.Cut(strings.TrimPrefix(line, "backup "), "\t"); printed && strings.HasPrefix(line, "backup ") {
 					w.backups = append(w.backups, printedBackup{to, summary})
 					continue

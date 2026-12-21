@@ -22,6 +22,20 @@ func runCommand(name string, arguments ...string) (string, error) {
 // drops every write that only the page cache holds. It needs root, losetup, dmsetup, and mkfs, and
 // it runs only when GOLOGDB_POWERCUT_FILE_SYSTEM names ext4 or xfs.
 func TestPowerCutFlakey(t *testing.T) {
+	flakey(t, func(directory string, cut, restore func() error) {
+		powerRounds(t, directory, *powerRoundCount, cut, restore)
+	})
+}
+
+// TestFollowerPowerCutFlakey runs a follower on that file system, and a writer on a disk that the cut spares.
+func TestFollowerPowerCutFlakey(t *testing.T) {
+	flakey(t, func(directory string, cut, restore func() error) {
+		followerPowerRounds(t, directory, *powerRoundCount, cut, restore)
+	})
+}
+
+// flakey mounts the file system and runs rounds on a directory of it.
+func flakey(t *testing.T, rounds func(directory string, cut, restore func() error)) {
 	fileSystemType := os.Getenv("GOLOGDB_POWERCUT_FILE_SYSTEM")
 	if fileSystemType == "" || os.Geteuid() != 0 {
 		t.Skip("this test needs root and GOLOGDB_POWERCUT_FILE_SYSTEM set to ext4 or xfs")
@@ -73,7 +87,7 @@ func TestPowerCutFlakey(t *testing.T) {
 		t.Fatal(err)
 	}
 	must("sync", "--file-system", mount)
-	powerRounds(t, directory, *powerRoundCount,
+	rounds(directory,
 		// This table is down for an hour with drop_writes, under which the device reports each write
 		// as done and discards it.
 		func() error { return reload(fmt.Sprintf("0 %s flakey %s 0 0 3600 1 drop_writes", sectors, loop)) },

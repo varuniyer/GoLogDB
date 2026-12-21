@@ -109,6 +109,8 @@ jobs:
       - run: power-cut-tests/run.sh TestPowerCutFlakey "$RUNNER_TEMP/store.test"
       - name: Cut the power a second time in each round, while the store opens again.
         run: power-cut-tests/run.sh TestPowerCutFlakey "$RUNNER_TEMP/store.test" -powerrecovery
+      - name: Cut the power under a follower.
+        run: power-cut-tests/run.sh TestFollowerPowerCutFlakey "$RUNNER_TEMP/store.test"
       - if: failure()
         run: sudo dmesg --ctime | tail --lines 100
   power-cut-lazyfs:
@@ -134,5 +136,6 @@ jobs:
       - run: sudo power-cut-tests/mount-lazyfs.sh "$PWD/lazyfs/lazyfs/build/lazyfs"
       - run: go test -c -o "$RUNNER_TEMP/store.test" ./store
       - run: power-cut-tests/run.sh TestPowerCutLazyFS "$RUNNER_TEMP/store.test"
+      - run: power-cut-tests/run.sh TestFollowerPowerCutLazyFS "$RUNNER_TEMP/store.test"
       - if: failure()
         run: sudo tail --lines 100 /run/lazyfs.log
