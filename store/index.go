@@ -43,19 +43,13 @@ func (x *index) before(key string) [levels]*node {
 	return update
 }
 
-// lastWithPrefix returns the last node whose key sorts before every key that sorts after the keys
-// with the prefix. Those later keys start at the prefix with its last byte below 0xff raised by one.
-func (x *index) lastWithPrefix(prefix string) *node {
+// prefixEnd returns the key that ends the keys with a prefix, which is the prefix without its trailing
+// bytes of 0xff and with its last remaining byte raised by one. A prefix of 0xff bytes alone is unbounded above, so it returns false.
+func prefixEnd(prefix string) (end string, bounded bool) {
 	if bound := strings.TrimRight(prefix, "\xff"); bound != "" {
-		return x.before(bound[:len(bound)-1] + string([]byte{bound[len(bound)-1] + 1}))[0]
+		return bound[:len(bound)-1] + string([]byte{bound[len(bound)-1] + 1}), true
 	}
-	at := x.head
-	for level := levels - 1; level >= 0; level-- {
-		for at.next[level] != nil {
-			at = at.next[level]
-		}
-	}
-	return at
+	return "", false
 }
 
 // atOrAfter returns the first node whose key is key or sorts after it.

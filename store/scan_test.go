@@ -95,6 +95,40 @@ func randomPrefix(random *rand.Rand, model map[string]Entry) (drawn prefixed) {
 	return drawn
 }
 
+// resumeKeys are the cursors that the scan tests draw from, held by the store or not.
+var resumeKeys = []string{"", "k", "k1", "k15", "k150", "k29", "k3", "z"}
+
+// checkScanAgainstAMap scans a range of the store, reversed or resumed after a random key and limited
+// at random, and requires the entries of the model's keys that member selects.
+func checkScanAgainstAMap(t *testing.T, s *Store, random *rand.Rand, model map[string]Entry, selected Range, member func(key string) bool) {
+	selected.Reverse = random.IntN(2) == 0
+	var expected []Entry
+	for _, key := range slices.Sorted(maps.Keys(model)) {
+		if member(key) {
+			expected = append(expected, model[key])
+		}
+	}
+	if selected.Reverse {
+		slices.Reverse(expected)
+	}
+	if random.IntN(2) == 0 {
+		selected.Resume, selected.After = true, []byte(resumeKeys[random.IntN(len(resumeKeys))])
+		expected = slices.DeleteFunc(expected, func(entry Entry) bool {
+			return bytes.Compare(entry.Key, selected.After) != map[bool]int{false: 1, true: -1}[selected.Reverse]
+		})
+	}
+	limit := random.IntN(12)
+	expectedMore := len(expected) > limit
+	expected = expected[:min(limit, len(expected))]
+	s.View(func(r Reader) error {
+		entries, more, err := r.Scan(selected, false, limit)
+		if err != nil || more != expectedMore || !slices.EqualFunc(entries, expected, func(a, b Entry) bool { return reflect.DeepEqual(a, b) }) {
+			t.Fatalf("Scan(%+v, limit %d) = %v, %v, %v and the model holds %v", selected, limit, entries, more, err, expected)
+		}
+		return nil
+	})
+}
+
 // TestScanMatchesAMap scans prefixes forward and in reverse, with and without a limit, after random
 // commits. Half of the scans resume after a random key, which the store holds or lacks.
 func TestScanMatchesAMap(t *testing.T) {
@@ -107,26 +141,7 @@ func TestScanMatchesAMap(t *testing.T) {
 	for range 300 {
 		commitRandomly(t, s, random, model)
 		drawn := randomPrefix(random, model)
-		selected, expected := Range{Prefix: drawn.prefix, Reverse: random.IntN(2) == 0}, drawn.entries
-		if selected.Reverse {
-			slices.Reverse(expected)
-		}
-		if random.IntN(2) == 0 {
-			selected.Resume, selected.After = true, []byte([]string{"", "k", "k1", "k15", "k150", "k29", "k3", "z"}[random.IntN(8)])
-			expected = slices.DeleteFunc(expected, func(entry Entry) bool {
-				return bytes.Compare(entry.Key, selected.After) != map[bool]int{false: 1, true: -1}[selected.Reverse]
-			})
-		}
-		limit := random.IntN(12)
-		expectedMore := len(expected) > limit
-		expected = expected[:min(limit, len(expected))]
-		s.View(func(r Reader) error {
-			entries, more, err := r.Scan(selected, false, limit)
-			if err != nil || more != expectedMore || !slices.EqualFunc(entries, expected, func(a, b Entry) bool { return reflect.DeepEqual(a, b) }) {
-				t.Fatalf("Scan(%+v, limit %d) = %v, %v, %v and the model holds %v", selected, limit, entries, more, err, expected)
-			}
-			return nil
-		})
+		checkScanAgainstAMap(t, s, random, model, Range{Prefix: drawn.prefix}, func(key string) bool { return strings.HasPrefix(key, string(drawn.prefix)) })
 	}
 }
 
@@ -151,6 +166,102 @@ func TestReverseScanOfAPrefixThatEndsIn0xff(t *testing.T) {
 			}
 			if listed != expected {
 				t.Errorf("the reverse scan of %q lists %q", prefix, listed)
+			}
+			return nil
+		})
+	}
+}
+
+// TestRangeScanMatchesAMap scans random ranges, with and without an end, after random commits.
+func TestRangeScanMatchesAMap(t *testing.T) {
+	s, err := openOn(newMemFS(nil), "d")
+	if err != nil {
+		t.Fatal(err)
+	}
+	random := rand.New(rand.NewPCG(4, 4))
+	model := map[string]Entry{}
+	bounds := []string{"", "k", "k00", "k01", "k0", "k15", "k150", "k29", "k3", "z", "j"}
+	for range 600 {
+		commitRandomly(t, s, random, model)
+		start, end, hasEnd := bounds[random.IntN(len(bounds))], bounds[random.IntN(len(bounds))], random.IntN(4) > 0
+		checkScanAgainstAMap(t, s, random, model, Range{Start: []byte(start), End: []byte(end), HasEnd: hasEnd}, func(key string) bool { return key >= start && (!hasEnd || key < end) })
+	}
+}
+
+// TestPrefixScanEqualsItsRange scans each prefix of keys with 0xff bytes, and the range from the
+// prefix to its end, forward and in reverse, and requires the same entries.
+func TestPrefixScanEqualsItsRange(t *testing.T) {
+	s, err := openOn(newMemFS(nil), "d")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Each prefix is a stored key, and a nil end is a prefix without an end.
+	prefixes := []struct{ prefix, end []byte }{
+		{[]byte(""), nil}, {[]byte("a"), []byte("b")}, {[]byte("a\xff"), []byte("b")}, {[]byte("a\xff\xff"), []byte("b")},
+		{[]byte("a\xff\xffz"), []byte("a\xff\xff{")}, {[]byte("a\x00"), []byte("a\x01")}, {[]byte("b"), []byte("c")},
+		{[]byte("\xff"), nil}, {[]byte("\xff\xff"), nil}, {[]byte("\xff\xff\x00"), []byte("\xff\xff\x01")},
+	}
+	for _, p := range prefixes {
+		if err := s.Update(func(tx *Transaction) error { tx.Put(p.prefix, p.prefix); return nil }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, p := range prefixes {
+		if end, bounded := prefixEnd(string(p.prefix)); bounded != (p.end != nil) || end != string(p.end) {
+			t.Errorf("the end of the prefix %q is %q, %v", p.prefix, end, bounded)
+		}
+		for _, reverse := range []bool{false, true} {
+			s.View(func(r Reader) error {
+				byPrefix, moreByPrefix, _ := r.Scan(Range{Prefix: p.prefix, Reverse: reverse}, false, 100)
+				byRange, moreByRange, _ := r.Scan(Range{Start: p.prefix, End: p.end, HasEnd: p.end != nil, Reverse: reverse}, false, 100)
+				if moreByPrefix != moreByRange || !reflect.DeepEqual(byPrefix, byRange) {
+					t.Errorf("prefix %q, reverse %v: the prefix scan lists %v and the range lists %v", p.prefix, reverse, byPrefix, byRange)
+				}
+				for _, entry := range byPrefix {
+					if !bytes.HasPrefix(entry.Key, p.prefix) {
+						t.Errorf("prefix %q lists %q", p.prefix, entry.Key)
+					}
+				}
+				return nil
+			})
+		}
+	}
+}
+
+// TestRangeScanOf0xffKeys scans ranges whose bounds and stored keys hold 0xff bytes.
+func TestRangeScanOf0xffKeys(t *testing.T) {
+	s, err := openOn(newMemFS(nil), "d")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"a", "\xff", "\xff\xff", "\xff\xff\xff", "b"} {
+		if err := s.Update(func(tx *Transaction) error { tx.Put([]byte(key), nil); return nil }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []struct {
+		start, end []byte
+		reverse    bool
+		expected   string
+	}{
+		{[]byte("\xff"), nil, false, "\xff \xff\xff \xff\xff\xff "},
+		{[]byte("\xff"), nil, true, "\xff\xff\xff \xff\xff \xff "},
+		{[]byte("\xff"), []byte("\xff\xff"), false, "\xff "},
+		{[]byte("\xff\xff"), []byte("\xff\xff\xff"), true, "\xff\xff "},
+		{[]byte(""), []byte("\xff"), true, "b a "},
+		{[]byte("\xff\xff\xff\xff"), nil, false, ""},
+		{[]byte("b"), []byte("a"), false, ""},
+		{[]byte("b"), []byte("a"), true, ""},
+		{[]byte("a"), []byte{}, false, ""},
+	} {
+		s.View(func(r Reader) error {
+			entries, more, _ := r.Scan(Range{Start: c.start, End: c.end, HasEnd: c.end != nil, Reverse: c.reverse}, true, 10)
+			listed := ""
+			for _, entry := range entries {
+				listed += string(entry.Key) + " "
+			}
+			if listed != c.expected || more {
+				t.Errorf("the scan of [%q, %q) reverse %v lists %q, more %v", c.start, c.end, c.reverse, listed, more)
 			}
 			return nil
 		})
