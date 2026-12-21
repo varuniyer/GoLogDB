@@ -29,6 +29,12 @@ type runningFollower struct {
 // loopback address in plain TCP unless followCA names a certificate file.
 func startFollower(t *testing.T, directory, primaryAddress, followCA string) *runningFollower {
 	t.Helper()
+	return startFollowerOf(t, directory, primaryAddress, followCA, false)
+}
+
+// startFollowerOf serves a follower that sends operation 21 when synchronous is set.
+func startFollowerOf(t *testing.T, directory, primaryAddress, followCA string, synchronous bool) *runningFollower {
+	t.Helper()
 	opened, err := store.Open(directory)
 	if err != nil {
 		t.Fatal(err)
@@ -39,6 +45,12 @@ func startFollower(t *testing.T, directory, primaryAddress, followCA string) *ru
 	running.server.follower = true
 	if running.follower, err = newFollower(running.server, opened, primaryAddress, replicationName, replicationPassword, followCA); err != nil {
 		t.Fatal(err)
+	}
+	if synchronous {
+		running.follower.synchronous, running.follower.directory = true, directory
+		if running.follower.identity, err = loadIdentity(directory); err != nil {
+			t.Fatal(err)
+		}
 	}
 	var ctx context.Context
 	ctx, running.stop = context.WithCancel(context.Background())

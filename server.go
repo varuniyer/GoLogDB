@@ -11,6 +11,7 @@ import (
 	"net/netip"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"gologdb/store"
@@ -18,23 +19,25 @@ import (
 
 // These are the server's limits. A frame's length counts its body.
 const (
-	maxConnections         = 4096
-	authenticationDeadline = 10 * time.Second
-	idleTimeout            = 5 * time.Minute
-	maxHelloBytes          = 4096
-	maxRequestBytes        = 64 << 20
-	maxReplyBytes          = 8 << 20
-	streamChunkBytes       = 8 << 20
-	streamWait             = 5 * time.Second
-	concurrentStreamReads  = 4
-	maxStreamReplyBytes    = 128 << 20
-	scanPage               = 1024
-	maxKeptFrameBytes      = 64 << 10
-	maxKeptReplyBytes      = 256 << 10
-	deletedKeysPerCommit   = 4096
-	maxRangeDeleteKeys     = 100_000
-	maxKeyConditions       = 10_000
-	maxRangeConditions     = 16
+	maxConnections            = 4096
+	authenticationDeadline    = 10 * time.Second
+	idleTimeout               = 5 * time.Minute
+	maxHelloBytes             = 4096
+	maxRequestBytes           = 64 << 20
+	maxReplyBytes             = 8 << 20
+	streamChunkBytes          = 8 << 20
+	streamWait                = 5 * time.Second
+	followerLiveness          = 10 * time.Second
+	defaultSynchronousTimeout = 10 * time.Second
+	concurrentStreamReads     = 4
+	maxStreamReplyBytes       = 128 << 20
+	scanPage                  = 1024
+	maxKeptFrameBytes         = 64 << 10
+	maxKeptReplyBytes         = 256 << 10
+	deletedKeysPerCommit      = 4096
+	maxRangeDeleteKeys        = 100_000
+	maxKeyConditions          = 10_000
+	maxRangeConditions        = 16
 )
 
 // limits holds the limits that a test lowers on its own server.
@@ -47,19 +50,23 @@ type limits struct {
 	streamChunkBytes       int
 	streamWait             time.Duration
 	failCommit             func() bool
+	followerLiveness       time.Duration
+	synchronousTimeout     time.Duration
 }
 
 // A server serves one store. administering serializes the administrative requests, so the
 // store's credentials and the credentials in memory change in one order. streamReads holds a slot for each
 // stream request that reads the log, so at most concurrentStreamReads chunks are in memory at once.
 type server struct {
-	limits        limits
-	store         *store.Store
-	pending       chan *submission
-	credentials   credentials
-	administering chan struct{}
-	follower      bool
-	streamReads   chan struct{}
+	limits          limits
+	store           *store.Store
+	pending         chan *submission
+	credentials     credentials
+	administering   chan struct{}
+	follower        bool
+	streamReads     chan struct{}
+	acknowledgments atomic.Pointer[store.Acknowledgments]
+	connections     atomic.Uint64
 }
 
 // newServer loads each project's credential from the store.
@@ -72,7 +79,7 @@ func newServer(opened *store.Store, admin *passwordCheck, adminNetworks []netip.
 	if err != nil {
 		return nil, err
 	}
-	s := &server{limits: limits{maxConnections, authenticationDeadline, idleTimeout, groupBytes, returnedBytes, streamChunkBytes, streamWait, nil}, store: opened,
+	s := &server{limits: limits{maxConnections, authenticationDeadline, idleTimeout, groupBytes, returnedBytes, streamChunkBytes, streamWait, nil, followerLiveness, defaultSynchronousTimeout}, store: opened,
 		pending: make(chan *submission, maxConnections), administering: make(chan struct{}, 1), streamReads: make(chan struct{}, concurrentStreamReads),
 		credentials: credentials{projects: map[string]*credential{}, admin: newCredential(nil, admin, ""), adminNetworks: adminNetworks, unknown: unknownCheck}}
 	return s, s.reloadCredentials()
@@ -124,6 +131,42 @@ func (s *server) admitReplication(check *passwordCheck, networks []netip.Prefix)
 	}
 	s.credentials.replication, s.credentials.replicationNetworks = newCredential(nil, check, ""), networks
 	return nil
+}
+
+// committed returns the sequence number of the store's last commit.
+func (s *server) committed() (sequence uint64, err error) {
+	err = s.store.View(func(r store.Reader) error { sequence = r.CommittedSequence(); return nil })
+	return sequence, err
+}
+
+// waitForFollowers makes the server answer a write only after required followers hold it.
+func (s *server) waitForFollowers(required int) {
+	s.acknowledgments.Store(store.NewAcknowledgments(required, s.limits.followerLiveness, time.Now))
+}
+
+// submit queues a submission and waits for its commit, and with synchronous followers it answers the status Too Few
+// Followers before the commit when fewer than the required followers are in sync, and the status Unconfirmed after it
+// when the required followers do not confirm the commit within the timeout.
+func (s *server) submit(submitted *submission) {
+	acknowledgments := s.acknowledgments.Load()
+	if acknowledgments != nil && !acknowledgments.Ready() {
+		for _, queued := range submitted.writes {
+			queued.reply = []byte{statusTooFewFollowers}
+		}
+		return
+	}
+	s.pending <- submitted
+	<-submitted.done
+	if acknowledgments == nil || !slices.ContainsFunc(submitted.writes, func(queued *write) bool { return queued.reply[0] == statusOK }) {
+		return
+	}
+	if !acknowledgments.Wait(submitted.through, s.limits.synchronousTimeout) {
+		for _, queued := range submitted.writes {
+			if queued.reply[0] == statusOK {
+				queued.reply = binary.BigEndian.AppendUint64([]byte{statusUnconfirmed}, submitted.through)
+			}
+		}
+	}
 }
 
 // projectPrefix returns the prefix of a project, which starts each of its stored keys. A name
@@ -235,6 +278,9 @@ func (s *server) serveConnection(socket net.Conn) {
 	if writer.Flush() != nil || from == nil {
 		return
 	}
+	// followed is the follower that this connection reports for, which the acknowledgments forget when the connection ends.
+	followed := followerConnection{connection: s.connections.Add(1)}
+	defer followed.leave(s)
 	// held is a frame that was read behind the writes of a submission and waits for their replies.
 	var held *incoming
 	var frame []byte
@@ -256,7 +302,7 @@ func (s *server) serveConnection(socket net.Conn) {
 		administrative := r.operation >= opSetCredential && !isStream(r.operation)
 		switch {
 		case isStream(r.operation) && from == s.credentials.replication:
-			send(s.stream(r))
+			send(s.stream(r, &followed))
 		case isStream(r.operation) || from == s.credentials.replication || administrative != (from == s.credentials.admin):
 			send([]byte{statusForbidden})
 		case s.follower && !isRead(r.operation):
@@ -288,8 +334,7 @@ func (s *server) serveConnection(socket net.Conn) {
 				submitted.size += held.size
 				held = nil
 			}
-			s.pending <- submitted
-			<-submitted.done
+			s.submit(submitted)
 			for _, queued := range submitted.writes {
 				send(queued.reply)
 			}
@@ -463,8 +508,7 @@ func (s *server) administer(r *request, from *credential) []byte {
 	defer func() { <-s.administering }()
 	commit := func(changed request) []byte {
 		submitted := &submission{writes: []*write{{request: changed, from: from}}, size: 1, done: make(chan struct{})}
-		s.pending <- submitted
-		<-submitted.done
+		s.submit(submitted)
 		return submitted.writes[0].reply
 	}
 	name := string(r.key)

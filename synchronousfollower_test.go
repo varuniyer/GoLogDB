@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"context"
 	"os"
 	"path/filepath"
 	"sync"
@@ -11,31 +10,6 @@ import (
 
 	"gologdb/store"
 )
-
-// startSynchronousFollower runs a follower of a fake primary in a new directory, in the mode that its flag selects.
-func startSynchronousFollower(t *testing.T, directory, address string, synchronous bool) *follower {
-	t.Helper()
-	opened, err := store.Open(directory)
-	if err != nil {
-		t.Fatal(err)
-	}
-	s, _ := serveStore(t, opened, nil, keepLimits)
-	f, err := newFollower(s, opened, address, replicationName, replicationPassword, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if synchronous {
-		f.synchronous, f.directory = true, directory
-		if f.identity, err = loadIdentity(directory); err != nil {
-			t.Fatal(err)
-		}
-	}
-	ctx, stop := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() { done <- f.run(ctx) }()
-	t.Cleanup(func() { stop(); <-done; opened.Close() })
-	return f
-}
 
 func waitForRequests(t *testing.T, p *fakePrimary, count int) []request {
 	t.Helper()
@@ -57,7 +31,7 @@ func TestASynchronousFollowerSendsItsIdentityAndRecordsTheReportedState(t *testi
 		return streamAnswer(0, reported...)
 	})
 	directory := t.TempDir()
-	f := startSynchronousFollower(t, directory, primary.address, true)
+	f := startFollowerOf(t, directory, primary.address, "", true).follower
 	got := waitForRequests(t, primary, 2)
 	if got[0].operation != opStreamSynchronous || !bytes.Equal(got[0].identity, f.identity) || got[0].storedSequence != 0 {
 		t.Fatalf("the first request is operation %d with identity %x and sequence %d", got[0].operation, got[0].identity, got[0].storedSequence)
@@ -84,7 +58,7 @@ func TestASynchronousFollowerSendsItsIdentityAndRecordsTheReportedState(t *testi
 func TestAFollowerOutsideTheModeSendsOperation20AndWritesTheFilesNowhere(t *testing.T) {
 	primary := startFakePrimary(t, func(request) []byte { return streamAnswer(0) })
 	directory := t.TempDir()
-	startSynchronousFollower(t, directory, primary.address, false)
+	startFollowerOf(t, directory, primary.address, "", false)
 	for _, r := range waitForRequests(t, primary, 2) {
 		if r.operation != opStream {
 			t.Fatalf("the follower sent operation %d", r.operation)
@@ -100,7 +74,7 @@ func TestAFollowerOutsideTheModeSendsOperation20AndWritesTheFilesNowhere(t *test
 func TestASynchronousFollowerRefusesAReplyThatLacksTheThreeFields(t *testing.T) {
 	primary := startFakePrimary(t, func(request) []byte { return streamAnswer(0) })
 	directory := t.TempDir()
-	startSynchronousFollower(t, directory, primary.address, true)
+	startFollowerOf(t, directory, primary.address, "", true)
 	waitForRequests(t, primary, 1)
 	time.Sleep(200 * time.Millisecond)
 	if _, found, _ := readSynchronousState(directory); found {
@@ -115,7 +89,7 @@ func TestASynchronousFollowerRefusesAReplyThatLacksTheThreeFields(t *testing.T) 
 func TestASynchronousFollowerRefusesAStateAboveInSync(t *testing.T) {
 	primary := startFakePrimary(t, func(request) []byte { return streamAnswer(0, 3, 0, 0, 0, 1, 0, 0, 0, 1) })
 	directory := t.TempDir()
-	startSynchronousFollower(t, directory, primary.address, true)
+	startFollowerOf(t, directory, primary.address, "", true)
 	waitForRequests(t, primary, 1)
 	time.Sleep(200 * time.Millisecond)
 	if _, found, _ := readSynchronousState(directory); found {

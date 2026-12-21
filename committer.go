@@ -25,11 +25,13 @@ type write struct {
 }
 
 // A submission is the writes that one connection queued, which the committer puts into one commit
-// in their order. The committer closes done once each write holds its reply.
+// in their order. The committer closes done once each write holds its reply, and through holds the
+// sequence number of the commit, which followers must hold before the replies leave.
 type submission struct {
-	writes []*write
-	size   int
-	done   chan struct{}
+	writes  []*write
+	size    int
+	done    chan struct{}
+	through uint64
 }
 
 // commitGroups runs without end. It collects submissions for store.GroupWindow from the first one, or
@@ -71,7 +73,12 @@ func (s *server) commitGroups() {
 		if err != nil {
 			log.Print("A commit failed: ", err)
 		}
+		var through uint64
+		if err == nil {
+			through, err = s.committed()
+		}
 		for _, submitted := range group {
+			submitted.through = through
 			if err != nil {
 				for _, queued := range submitted.writes {
 					queued.reply = []byte{statusFailed}
