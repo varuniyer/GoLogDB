@@ -41,6 +41,8 @@ The checksum after a value lets a read verify one value with one positioned read
 
 A commit appends its record and syncs the file, then appends a marker and syncs the file again. The store acknowledges the commit after the second sync. The marker is what separates two cases at the next open. A bad record that a marker precedes and the file's end follows is a commit that a power cut interrupted, and the store truncates it. A bad record with records after it is damage, because a synced marker follows every acknowledged record.
 
+A prefix of a segment that ends at a marker is a log of its own, which is what a backup holds (see [Backup](backup.md)).
+
 A write or a sync that fails leaves the file's end unknown, so the store returns the error for that commit and for every later commit and compaction until the process opens the store again. A sync that fails is the store's last sync of that file.
 
 ## Replay

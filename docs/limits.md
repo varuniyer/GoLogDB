@@ -8,6 +8,7 @@
 - A compaction copies every live value, and commits wait until it ends. Reads run beside a compaction until it replaces the segment.
 - A read of a value is one positioned read of the file and one checksum.
 - A commit's record is built in memory before it is written.
+- A backup holds a read buffer of 1 MiB, a write buffer of 1 MiB, and one record in memory at a time, and its file is as large as the segment through its last marker (see [Backup](backup.md)).
 - The store runs on systems that have `flock`, which `Open` takes from Go's `syscall` package.
 
 ## Server
