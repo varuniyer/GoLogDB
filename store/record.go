@@ -1,8 +1,12 @@
 package store
 
 import (
+	"bufio"
+	"bytes"
 	"encoding/binary"
+	"fmt"
 	"hash/crc32"
+	"io"
 )
 
 var castagnoli = crc32.MakeTable(crc32.Castagnoli)
@@ -105,4 +109,75 @@ func decodeRecord(payload []byte) (sequence uint64, changes []change, offsets []
 		changes, offsets = append(changes, c), append(offsets, int64(start)+headerBytes)
 	}
 	return binary.BigEndian.Uint64(payload), changes, offsets, true
+}
+
+// A logRecord is one whole record that readRecords verified, with the offsets where it starts and ends. A
+// marker has no changes. A commit's chain is its checksum, which the record after it continues.
+type logRecord struct {
+	header     [headerBytes]byte
+	payload    []byte
+	start, end int64
+	isMarker   bool
+	chain      uint32
+	sequence   uint64
+	changes    []change
+	offsets    []int64
+}
+
+// readRecords reads the records of a segment from r, which holds size bytes, passes each whole
+// record to visit, and returns the offset after the last one.
+func readRecords(r io.Reader, segment uint32, size int64, visit func(logRecord) error) (good int64, err error) {
+	buffered := bufio.NewReaderSize(io.LimitReader(r, size), 1<<20)
+	chain := segment
+	damaged := func() error {
+		return fmt.Errorf("segment %d is damaged at offset %d of %d", segment, good, size)
+	}
+	for size-good >= headerBytes {
+		var record logRecord
+		if _, err = io.ReadFull(buffered, record.header[:]); err != nil {
+			return good, err
+		}
+		length := binary.BigEndian.Uint32(record.header[:])
+		if binary.BigEndian.Uint32(record.header[4:]) != ^length {
+			// A length that reached the disk without its bytes leaves a bad header before zeros alone.
+			rest := make([]byte, 64<<10)
+			for err == nil {
+				var n int
+				if n, err = buffered.Read(rest); len(bytes.Trim(rest[:n], "\x00")) > 0 {
+					return good, damaged()
+				}
+			}
+			if err == io.EOF {
+				err = nil
+			}
+			return good, err
+		}
+		record.start, record.end = good, good+headerBytes+int64(length)
+		if record.end > size {
+			return good, nil
+		}
+		record.payload = make([]byte, length)
+		if _, err = io.ReadFull(buffered, record.payload); err != nil {
+			return good, err
+		}
+		checksum := crc32.Update(chain, castagnoli, record.payload)
+		record.isMarker = length == 0 && checksum == binary.BigEndian.Uint32(record.header[8:])
+		if !record.isMarker {
+			var whole bool
+			record.sequence, record.changes, record.offsets, whole = decodeRecord(record.payload)
+			if checksum != binary.BigEndian.Uint32(record.header[8:]) || !whole {
+				if record.end < size {
+					return good, damaged()
+				}
+				return good, nil
+			}
+			chain = checksum
+		}
+		record.chain = chain
+		if err = visit(record); err != nil {
+			return good, err
+		}
+		good = record.end
+	}
+	return good, nil
 }

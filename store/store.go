@@ -1,12 +1,9 @@
 package store
 
 import (
-	"bufio"
-	"bytes"
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"hash/crc32"
 	"io"
 	"os"
 	"path/filepath"
@@ -134,55 +131,19 @@ func (s *Store) replay() (good int64, marked bool, err error) {
 	if err == nil {
 		_, err = s.log.Seek(0, io.SeekStart)
 	}
-	buffered := bufio.NewReaderSize(s.log, 1<<20)
 	s.chain, marked = s.segment, true
-	damaged := func() error {
-		return fmt.Errorf("segment %d is damaged at offset %d of %d", s.segment, good, size)
+	if err != nil {
+		return 0, marked, err
 	}
-	var header [headerBytes]byte
-	for err == nil && size-good >= headerBytes {
-		if _, err = io.ReadFull(buffered, header[:]); err != nil {
-			break
+	good, err = readRecords(s.log, s.segment, size, func(r logRecord) error {
+		if r.isMarker {
+			marked = true
+			return nil
 		}
-		length := binary.BigEndian.Uint32(header[:])
-		if binary.BigEndian.Uint32(header[4:]) != ^length {
-			// A length that reached the disk without its bytes leaves a bad header before zeros alone.
-			rest := make([]byte, 64<<10)
-			for err == nil {
-				var n int
-				if n, err = buffered.Read(rest); len(bytes.Trim(rest[:n], "\x00")) > 0 {
-					return good, marked, damaged()
-				}
-			}
-			if err == io.EOF {
-				err = nil
-			}
-			break
-		}
-		end := good + headerBytes + int64(length)
-		if end > size {
-			break
-		}
-		payload := make([]byte, length)
-		if _, err = io.ReadFull(buffered, payload); err != nil {
-			break
-		}
-		checksum := crc32.Update(s.chain, castagnoli, payload)
-		if length == 0 && checksum == binary.BigEndian.Uint32(header[8:]) {
-			good, marked = end, true
-			continue
-		}
-		sequence, changes, offsets, whole := decodeRecord(payload)
-		if checksum != binary.BigEndian.Uint32(header[8:]) || !whole {
-			// A bad payload that ends with the file is a commit that a crash cut short.
-			if end < size {
-				err = damaged()
-			}
-			break
-		}
-		s.apply(changes, offsets, good)
-		good, marked, s.chain, s.sequence = end, false, checksum, sequence
-	}
+		s.apply(r.changes, r.offsets, r.start)
+		marked, s.chain, s.sequence = false, r.chain, r.sequence
+		return nil
+	})
 	return good, marked, err
 }
 
