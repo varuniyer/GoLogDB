@@ -216,7 +216,7 @@ func (f *follower) connect(ctx context.Context) error {
 		if _, err := socket.Write(append(binary.BigEndian.AppendUint32(nil, uint32(len(body))), body...)); err != nil {
 			return nil, err
 		}
-		reply, tooLarge, err := readFrame(reader, most)
+		reply, tooLarge, err := readFrame(reader, most, nil)
 		if err == nil && (tooLarge || len(reply) == 0) {
 			err = errors.New("the primary sent a reply that is empty or over its cap")
 		}

@@ -29,6 +29,7 @@ const (
 	concurrentStreamReads  = 4
 	maxStreamReplyBytes    = 128 << 20
 	scanPage               = 1024
+	maxKeptFrameBytes      = 64 << 10
 	maxKeptReplyBytes      = 256 << 10
 	deletedKeysPerCommit   = 4096
 	maxRangeDeleteKeys     = 100_000
@@ -156,9 +157,10 @@ func (s *server) serve(listener net.Listener) error {
 	}
 }
 
-// readFrame reads one frame's body of at most a number of bytes. It allocates as the bytes
-// arrive, so a length alone costs no memory. tooLarge reports a length over the most.
-func readFrame(reader *bufio.Reader, most uint32) (body []byte, tooLarge bool, err error) {
+// readFrame reads one frame's body when its length is within most, as the bytes arrive, and tooLarge
+// reports a longer length. With frame, a read request's frame of at most maxKeptFrameBytes lands in
+// frame's buffer, and its body stays valid until the next call with the same frame.
+func readFrame(reader *bufio.Reader, most uint32, frame *[]byte) (body []byte, tooLarge bool, err error) {
 	var header [4]byte
 	if _, err := io.ReadFull(reader, header[:]); err != nil {
 		return nil, false, err
@@ -166,6 +168,17 @@ func readFrame(reader *bufio.Reader, most uint32) (body []byte, tooLarge bool, e
 	length := binary.BigEndian.Uint32(header[:])
 	if length > most {
 		return nil, true, nil
+	}
+	if frame != nil && length > 0 && length <= maxKeptFrameBytes {
+		// A frame of at least one byte holds its operation, so Peek waits for it.
+		if first, peekErr := reader.Peek(1); peekErr == nil && isRead(first[0]) {
+			if cap(*frame) < int(length) {
+				*frame = make([]byte, max(length, 512))
+			}
+			body = (*frame)[:length]
+			_, err = io.ReadFull(reader, body)
+			return body, false, err
+		}
 	}
 	body, err = io.ReadAll(io.LimitReader(reader, int64(length)))
 	if err == nil && len(body) < int(length) {
@@ -188,7 +201,7 @@ func (s *server) serveConnection(socket net.Conn) {
 	// out before it returns, so a reply that send has taken holds nothing that anyone keeps.
 	var replies []byte
 	socket.SetDeadline(time.Now().Add(s.limits.authenticationDeadline))
-	hello, tooLarge, err := readFrame(reader, maxHelloBytes)
+	hello, tooLarge, err := readFrame(reader, maxHelloBytes, nil)
 	if err != nil {
 		return
 	}
@@ -220,11 +233,12 @@ func (s *server) serveConnection(socket net.Conn) {
 	}
 	// held is a frame that was read behind the writes of a submission and waits for their replies.
 	var held *incoming
+	var frame []byte
 	for {
 		socket.SetDeadline(time.Now().Add(s.limits.idleTimeout))
 		next := held
 		if held = nil; next == nil {
-			next = readRequest(reader)
+			next = readRequest(reader, &frame)
 		}
 		if next.status != statusOK {
 			// The frames after this one cannot be found, so the connection ends with this reply.
@@ -262,7 +276,7 @@ func (s *server) serveConnection(socket net.Conn) {
 				if err != nil || len(header) < 4 || uint64(binary.BigEndian.Uint32(header)) > uint64(reader.Buffered()-4) {
 					break
 				}
-				held = readRequest(reader)
+				held = readRequest(reader, &frame)
 				if held.err != nil || held.status != statusOK || !isWrite(held.request.operation) {
 					break
 				}
@@ -291,8 +305,8 @@ type incoming struct {
 	err     error
 }
 
-func readRequest(reader *bufio.Reader) *incoming {
-	body, tooLarge, err := readFrame(reader, maxRequestBytes)
+func readRequest(reader *bufio.Reader, frame *[]byte) *incoming {
+	body, tooLarge, err := readFrame(reader, maxRequestBytes, frame)
 	if err != nil {
 		return &incoming{err: err}
 	}
