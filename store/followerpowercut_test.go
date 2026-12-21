@@ -13,7 +13,10 @@ import (
 // followerPowerRounds runs a writer on a store that no power cut reaches and a follower of it in parent, which
 // cut and restore reach. After each cut the follower must hold at least the sequence number that it printed, and
 // after a pull from the stopped writer its directory must verify to the writer's summary.
-func followerPowerRounds(t *testing.T, parent string, rounds int, cut, restore func() error) {
+func followerPowerRounds(t *testing.T, parent string, rounds int, synchronous bool, cut, restore func() error) {
+	if synchronous {
+		t.Setenv("GOLOGDB_SYNCHRONOUS", "1")
+	}
 	random := rand.New(rand.NewPCG(uint64(time.Now().UnixNano()), 2))
 	// A directory of its own holds the follower, because an earlier test may have left a store of another history in parent.
 	followerDirectory := filepath.Join(parent, "follower")
@@ -44,6 +47,10 @@ func followerPowerRounds(t *testing.T, parent string, rounds int, cut, restore f
 		}
 		last := w.stop()
 		printed := int(w.followerSequence.Load())
+		if synchronous {
+			// A synchronous writer prints a commit only after the follower reports it.
+			printed = last
+		}
 		if w.compacting.Load() {
 			compacting++
 		}
@@ -102,5 +109,11 @@ func followerPowerRounds(t *testing.T, parent string, rounds int, cut, restore f
 // TestFollowerKillOnDisk kills the writer and leaves the power on, so the page cache survives.
 func TestFollowerKillOnDisk(t *testing.T) {
 	nothing := func() error { return nil }
-	followerPowerRounds(t, t.TempDir(), 6, nothing, nothing)
+	followerPowerRounds(t, t.TempDir(), 6, false, nothing, nothing)
+}
+
+// TestSynchronousKillOnDisk kills the synchronous writer and leaves the power on.
+func TestSynchronousKillOnDisk(t *testing.T) {
+	nothing := func() error { return nil }
+	followerPowerRounds(t, t.TempDir(), 6, true, nothing, nothing)
 }

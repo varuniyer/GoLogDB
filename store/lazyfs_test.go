@@ -19,7 +19,14 @@ func TestPowerCutLazyFS(t *testing.T) {
 // TestFollowerPowerCutLazyFS runs a follower on that mount, and a writer on a disk that LazyFS spares.
 func TestFollowerPowerCutLazyFS(t *testing.T) {
 	lazyFS(t, func(directory string, cut, restore func() error) {
-		followerPowerRounds(t, directory, *powerRoundCount, cut, restore)
+		followerPowerRounds(t, directory, *powerRoundCount, false, cut, restore)
+	})
+}
+
+// TestSynchronousPowerCutLazyFS runs the follower on that mount and a synchronous writer on a disk that LazyFS spares.
+func TestSynchronousPowerCutLazyFS(t *testing.T) {
+	lazyFS(t, func(directory string, cut, restore func() error) {
+		followerPowerRounds(t, directory, *powerRoundCount, true, cut, restore)
 	})
 }
 

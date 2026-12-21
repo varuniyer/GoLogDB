@@ -113,6 +113,8 @@ jobs:
         run: power-cut-tests/run.sh TestPowerCutFlakey "$RUNNER_TEMP/store.test" -powerrecovery
       - name: Cut the power under a follower.
         run: power-cut-tests/run.sh TestFollowerPowerCutFlakey "$RUNNER_TEMP/store.test"
+      - name: Cut the power under a follower of a synchronous writer.
+        run: power-cut-tests/run.sh TestSynchronousPowerCutFlakey "$RUNNER_TEMP/store.test"
       - if: failure()
         run: sudo dmesg --ctime | tail --lines 100
   power-cut-lazyfs:
@@ -139,5 +141,6 @@ jobs:
       - run: go test -c -o "$RUNNER_TEMP/store.test" ./store
       - run: power-cut-tests/run.sh TestPowerCutLazyFS "$RUNNER_TEMP/store.test"
       - run: power-cut-tests/run.sh TestFollowerPowerCutLazyFS "$RUNNER_TEMP/store.test"
+      - run: power-cut-tests/run.sh TestSynchronousPowerCutLazyFS "$RUNNER_TEMP/store.test"
       - if: failure()
         run: sudo tail --lines 100 /run/lazyfs.log
