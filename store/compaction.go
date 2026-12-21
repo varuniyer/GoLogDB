@@ -96,6 +96,7 @@ func (s *Store) compact() error {
 	}
 	old, obsolete := s.log, s.path(s.segment)
 	s.log, s.segment, s.size, s.chain = compacted, next, written, chain
+	s.notify()
 	s.reading.Unlock()
 	old.Close()
 	s.files.Remove(obsolete)

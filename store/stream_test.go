@@ -1,0 +1,148 @@
+package store
+
+import (
+	"bytes"
+	"fmt"
+	"testing"
+)
+
+// logOf returns the bytes of a store's segment on a memory disk.
+func logOf(memory *memFS, s *Store) []byte {
+	return memory.volatile()[fmt.Sprintf("%08d.log", s.segment)]
+}
+
+// TestReadLogStates asks for each state that ReadLog answers.
+func TestReadLogStates(t *testing.T) {
+	memory := newMemFS(nil)
+	s, _ := openOn(memory, "d")
+	for _, st := range workload(1)[:6] {
+		commitStep(s, st)
+	}
+	full, err := s.ReadLog(0, 0, nil, 1<<20)
+	if err != nil || full.State != LogData || int64(len(full.Data)) != s.size || full.Size != s.size || full.Sequence != s.sequence || !bytes.Equal(full.Data, logOf(memory, s)) {
+		t.Fatalf("the read from offset 0 returned state %d, %d bytes of %d, sequence %d, %v", full.State, len(full.Data), s.size, full.Sequence, err)
+	}
+	tail := full.Data[len(full.Data)-headerBytes:]
+	for name, ask := range map[string]struct {
+		segment uint32
+		offset  int64
+		tail    []byte
+		state   byte
+	}{
+		"the end of the log":         {0, s.size, tail, LogData},
+		"a place past the end":       {0, s.size + 1, tail, LogDiverged},
+		"another tail at the end":    {0, s.size, make([]byte, headerBytes), LogDiverged},
+		"a short tail":               {0, s.size, tail[:4], LogDiverged},
+		"a tail at offset 0":         {0, 0, tail, LogDiverged},
+		"no tail past offset 0":      {0, s.size, nil, LogDiverged},
+		"an offset inside a header":  {0, 5, tail, LogDiverged},
+		"a negative offset":          {0, -1, nil, LogDiverged},
+		"another segment":            {1, 0, nil, LogSegmentGone},
+		"another segment with place": {7, s.size, tail, LogSegmentGone},
+	} {
+		if got, err := s.ReadLog(ask.segment, ask.offset, ask.tail, 1<<20); err != nil || got.State != ask.state || (got.State != LogData && len(got.Data) != 0) {
+			t.Errorf("%s: state %d with %d bytes, %v, and the test expects state %d", name, got.State, len(got.Data), err, ask.state)
+		}
+	}
+	if err := s.Compact(); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.ReadLog(0, 0, nil, 1<<20); got.State != LogSegmentGone || got.Segment != 1 || got.Size != s.size {
+		t.Fatalf("after a compaction the old segment answers state %d, segment %d, size %d", got.State, got.Segment, got.Size)
+	}
+}
+
+// TestReadLogCutsAtWholeRecords reads in chunks that are smaller than each record and in chunks that end
+// inside one, and requires each chunk to hold whole records and the chunks to add up to the log.
+func TestReadLogCutsAtWholeRecords(t *testing.T) {
+	memory := newMemFS(nil)
+	s, _ := openOn(memory, "d")
+	commitStep(s, step{changes: []change{{key: "a", value: make([]byte, 300)}, {key: "b", value: []byte("x")}}})
+	commitStep(s, step{changes: []change{{key: "c", value: make([]byte, 5000)}}})
+	for _, most := range []int{1, 11, 12, 13, 30, 60, 100, 400, 6000, 1 << 20} {
+		var collected []byte
+		for {
+			position := LogPosition{Size: int64(len(collected))}
+			if len(collected) > 0 {
+				position.Tail = collected[len(collected)-headerBytes:]
+			}
+			got, err := s.ReadLog(0, position.Size, position.Tail, most)
+			if err != nil || got.State != LogData {
+				t.Fatalf("chunks of %d: state %d, %v", most, got.State, err)
+			}
+			if len(got.Data) == 0 {
+				break
+			}
+			if good, err := readRecords(bytes.NewReader(got.Data), 0, crcAfter(collected), int64(len(got.Data)), func(logRecord) error { return nil }); err != nil || good != int64(len(got.Data)) {
+				t.Fatalf("chunks of %d: a chunk is not whole records: %d of %d bytes, %v", most, good, len(got.Data), err)
+			}
+			collected = append(collected, got.Data...)
+		}
+		if !bytes.Equal(collected, logOf(memory, s)) {
+			t.Fatalf("chunks of %d add up to %d bytes and the log holds %d", most, len(collected), s.size)
+		}
+	}
+}
+
+// crcAfter returns the chain after the records in a prefix of a segment 0 log.
+func crcAfter(prefix []byte) uint32 {
+	chain := uint32(0)
+	readRecords(bytes.NewReader(prefix), 0, 0, int64(len(prefix)), func(r logRecord) error { chain = r.chain; return nil })
+	return chain
+}
+
+// TestReadLogStopsAtTheCommittedSize fails the sync of a commit's marker, which leaves the record and its
+// marker in the file and the commit unacknowledged, and requires ReadLog to return none of their bytes.
+func TestReadLogStopsAtTheCommittedSize(t *testing.T) {
+	memory := newMemFS(nil)
+	s, _ := openOn(memory, "d")
+	commitStep(s, step{changes: []change{{key: "a", value: []byte("one")}}})
+	size, syncs := s.size, memory.counts["sync"]
+	memory.inject = func(c call) *fault {
+		if c.name == "sync" && c.index == syncs+1 {
+			return &fault{err: errIO}
+		}
+		return nil
+	}
+	if err := commitStep(s, step{changes: []change{{key: "b", value: []byte("two")}}}); err == nil {
+		t.Fatal("the commit with a failed sync succeeded")
+	}
+	if int64(len(logOf(memory, s))) <= size {
+		t.Fatal("the failed commit left no bytes in the file past the committed size")
+	}
+	got, err := s.ReadLog(0, 0, nil, 1<<20)
+	if err != nil || int64(len(got.Data)) != size || got.Size != size {
+		t.Fatalf("the read returned %d bytes at size %d, and the committed size is %d, %v", len(got.Data), got.Size, size, err)
+	}
+}
+
+// TestChangedWakesAWaiter requires that a commit and a compaction each close the
+// channel that Changed returned before them.
+func TestChangedWakesAWaiter(t *testing.T) {
+	primary, _ := openOn(newMemFS(nil), "d")
+	closed := func(c <-chan struct{}) bool {
+		select {
+		case <-c:
+			return true
+		default:
+			return false
+		}
+	}
+	for _, event := range []struct {
+		name  string
+		store *Store
+		act   func()
+	}{
+		{"a commit", primary, func() { commitStep(primary, step{changes: []change{{key: "a", value: []byte("1")}}}) }},
+		{"a compaction", primary, func() { primary.Compact() }},
+	} {
+		waiting := event.store.Changed()
+		if closed(waiting) {
+			t.Fatalf("%s: the channel is closed before the event", event.name)
+		}
+		event.act()
+		if !closed(waiting) {
+			t.Errorf("%s did not close the channel", event.name)
+		}
+	}
+}

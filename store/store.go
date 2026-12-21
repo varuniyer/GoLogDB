@@ -29,6 +29,7 @@ type Store struct {
 	chain     uint32
 	sequence  uint64
 	failed    error
+	changed   chan struct{}
 	// lock is the directory's handle, on which Open holds an advisory lock until Close.
 	lock *os.File
 }
@@ -56,7 +57,7 @@ func Open(directory string) (*Store, error) {
 }
 
 func openOn(files fileSystem, directory string) (*Store, error) {
-	s := &Store{directory: directory, files: files, keys: newIndex()}
+	s := &Store{directory: directory, files: files, keys: newIndex(), changed: make(chan struct{})}
 	entries, err := files.ReadDirectory(directory)
 	if err != nil {
 		return nil, err
