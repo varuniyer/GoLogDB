@@ -141,16 +141,15 @@ Among etcd, FoundationDB, NATS, and TiKV at the versions listed, only gologdb ha
 
 ## Benchmark
 
-go-ycsb ran workloads A to F with 64 threads over 500,000 records of 1 KB, for 60 seconds each, against gologdb over TLS, PostgreSQL 18.3, etcd 3.7.5, and Valkey 9.1.5 with `appendfsync always`. The server was an m9g.medium with one processor, and a separate m9g.xlarge ran the load. The rates are operations per second.
+go-ycsb ran workloads A to F with 64 threads over 500,000 records of 1 KB against gologdb, etcd 3.7.5, and Valkey 9.1.5 with `appendfsync always`. Each server ran over TLS on an m9g.medium with one processor and synced every acknowledged write, and a separate m9g.2xlarge ran the load. Each rate is the mean of five 30-second runs in operations per second.
 
 | Store | A | B | C | D | F |
 | --- | --- | --- | --- | --- | --- |
-| gologdb | 13,478 | 30,636 | 96,448 | 37,363 | 19,533 |
-| PostgreSQL | 22,095 | 29,925 | 32,454 | 30,937 | 24,713 |
-| etcd | 6,266 | 9,638 | 32,247 | 9,407 | 6,264 |
-| Valkey | 10,158 | 13,926 | 204,247 | 14,071 | 10,436 |
+| gologdb | 10,848 | 30,676 | 53,254 | 32,906 | 11,922 |
+| etcd | 4,235 | 6,447 | 14,049 | 8,240 | 4,670 |
+| Valkey | 10,231 | 12,891 | 54,855 | 12,970 | 10,066 |
 
-Workload E, the scan workload, reached 1,940 for gologdb, 9,049 for PostgreSQL, and 34 for etcd. At 64 threads gologdb ranked first of the four on workloads B and D, second on C behind Valkey, and second on A and F behind PostgreSQL. At one thread its workload A rate of 264 was the lowest of the four, and its scans trailed PostgreSQL's at every thread count. The benchmark page holds every thread count and the other measurements (see [Benchmarks](docs/benchmarks.md)).
+Workload E, the scan workload, reached 1,920 for gologdb and 48 for etcd, and go-ycsb's Redis binding returns an error for scans. At 64 threads gologdb's rate was the highest of the three on workloads A, B, D, and F, and Valkey's was 54,855 against gologdb's 53,254 on workload C. At one thread gologdb's workload A rate of 222 was the lowest of the three. The benchmark page holds the 1-thread and 64-thread runs, the in-process stores, the four-processor runs, and the bytes that each tier 2 operation saves (see [Benchmarks](docs/benchmarks.md)).
 
 ## Documentation
 
@@ -163,5 +162,5 @@ Workload E, the scan workload, reached 1,940 for gologdb, 9,049 for PostgreSQL, 
 - [Limits](docs/limits.md) states what the store costs in memory, at its start, and at each commit, and the server's limits on connections and frames.
 - [System Call Lists](docs/system-calls.md) covers the lists of the system calls that the server reaches and the commands that write them.
 - [Comparison](docs/comparison.md) cites the source of each cell of the comparison table and defines its rows.
-- [Benchmarks](docs/benchmarks.md) states the setup of the go-ycsb runs and reports every thread count, the embedded stores, load speed, data size, memory, syncs, and bytes on the wire.
+- [Benchmarks](docs/benchmarks.md) states the setup of the go-ycsb runs and reports the 1-thread and 64-thread runs, the in-process stores, the four-processor runs, load speed, syncs, and the bytes and latency of each tier 2 operation.
 - [Layout](docs/layout.md) names the files of the repository.
