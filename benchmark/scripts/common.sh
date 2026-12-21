@@ -42,10 +42,13 @@ cpuof() { echo "$1" | grep -o 'cpu=[0-9/]*' | cut -d= -f2 | tr / ' '; }
 
 RC=$RECORDS
 
+say_missing_summary() { [ -n "$1" ] || say "E $TAG:$3 The run printed no summary, and its last output is: $(tail -c 400 $2 | tr '\n' ' ')"; }
 loadphase() {
 	local store=$1 out=$OUT/$1.load.txt t0=$SECONDS
 	ycsb $out none load $DB -P $W/workloada "${PROPS[@]}" "${BASE[@]}" -p recordcount=$RECORDS --threads 64
-	say "L $TAG:$store secs=$((SECONDS-t0)) $(summ $out)"
+	local s=$(summ $out)
+	say "L $TAG:$store secs=$((SECONDS-t0)) $s"
+	say_missing_summary "$s" $out "$store load"
 	local e=$(errors $out)
 	[ -n "$e" ] && say "X $TAG:$store load $e"
 }
@@ -57,12 +60,13 @@ runwl() {
 	local c1=$(cpu) s1=$(cpuof "$(sstat)") s=$(summ $out)
 	RC=$((RC+$(echo "$s" | grep -o 'INSERT:[0-9]*' | cut -d: -f2 | head -1 | grep . || echo 0)))
 	say "R $TAG:$store $wl t$t $tag $s lg=$(pct $c0 $c1) sv=$(pct $s0 $s1)"
+	say_missing_summary "$s" $out "$store $wl t$t"
 	e=$(errors $out)
 	[ -n "$e" ] && say "X $TAG:$store $wl t$t $tag $e"
 	rm -f $out
 }
 
-ctl() { local q="" a; for a in "$@"; do q="$q&a=$a"; done; curl -sf --max-time 600 "$CTL/do?${q#&}"; }
+ctl() { local q="" a; for a in "$@"; do q="$q&a=$a"; done; curl -s --fail-with-body --max-time 600 "$CTL/do?${q#&}"; }
 
 statline() {
 	echo "du=$(du -sb $D | cut -f1) cpu=$(cpu | tr ' ' /) $(nft list counters table inet bench 2>/dev/null | awk '/counter/{n=$2} /packets/{printf "%s=%s/%s ", n, $2, $4}')"
