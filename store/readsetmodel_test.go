@@ -158,9 +158,6 @@ func runReadSetModel(seed uint64, operations int, lowered bool) (restarts, accep
 				}
 				for range batches {
 					b := batch()
-					if lowered {
-						b.writes = onlyOneDeletion(b.writes)
-					}
 					expected := true
 					lenient := false
 					for _, c := range b.conditions {
@@ -238,20 +235,6 @@ func runReadSetModel(seed uint64, operations int, lowered bool) (restarts, accep
 		}
 	}
 	return restarts, accepted, refusals, nil
-}
-
-// onlyOneDeletion keeps the first delete or range delete of the writes, because the eviction of the first of
-// two deletes of one key at one sequence number removes the table's entry for both.
-func onlyOneDeletion(writes []readWrite) (kept []readWrite) {
-	deleted := false
-	for _, w := range writes {
-		if w.kind != 'p' && deleted {
-			continue
-		}
-		deleted = deleted || w.kind != 'p'
-		kept = append(kept, w)
-	}
-	return kept
 }
 
 // TestReadSetModel runs the model on fixed seeds with the default table and with a table of 6 entries,
