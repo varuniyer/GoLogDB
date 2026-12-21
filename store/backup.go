@@ -82,7 +82,7 @@ func backupSegment(source, destination fileSystem, data, to string) (summary Sum
 	buffered := bufio.NewWriterSize(backupFile, 1<<20)
 	var end int64
 	var commit, sequence uint64
-	_, err = readRecords(segmentFile, segment, size, func(r logRecord) error {
+	_, err = readRecords(segmentFile, segment, segment, size, func(r logRecord) error {
 		if r.isMarker {
 			end, sequence = r.end, commit
 		} else {

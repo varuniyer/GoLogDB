@@ -54,7 +54,7 @@ func verifyFile(opened file, segment uint32) (Summary, error) {
 		return summary, err
 	}
 	hash, marked := sha256.New(), true
-	good, err := readRecords(opened, segment, size, func(r logRecord) error {
+	good, err := readRecords(opened, segment, segment, size, func(r logRecord) error {
 		hash.Write(r.header[:])
 		hash.Write(r.payload)
 		marked = r.isMarker

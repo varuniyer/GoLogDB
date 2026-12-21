@@ -135,10 +135,10 @@ func (d *damageError) Error() string {
 }
 
 // readRecords reads the records of a segment from r, which holds size bytes, passes each whole
-// record to visit, and returns the offset after the last one.
-func readRecords(r io.Reader, segment uint32, size int64, visit func(logRecord) error) (good int64, err error) {
+// record to visit, and returns the offset after the last one. The first record's checksum continues
+// chain, which is the segment's number for the bytes of a whole segment.
+func readRecords(r io.Reader, segment, chain uint32, size int64, visit func(logRecord) error) (good int64, err error) {
 	buffered := bufio.NewReaderSize(io.LimitReader(r, size), 1<<20)
-	chain := segment
 	damaged := func() error { return &damageError{segment, good, size} }
 	for size-good >= headerBytes {
 		var record logRecord

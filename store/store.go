@@ -150,7 +150,7 @@ func (s *Store) replay() (good int64, marked bool, err error) {
 	if err != nil {
 		return 0, marked, err
 	}
-	good, err = readRecords(s.log, s.segment, size, func(r logRecord) error {
+	good, err = readRecords(s.log, s.segment, s.segment, size, func(r logRecord) error {
 		if r.isMarker {
 			marked = true
 			return nil
