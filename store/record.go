@@ -134,6 +134,23 @@ func (d *damageError) Error() string {
 	return fmt.Sprintf("segment %d is damaged at offset %d of %d", d.segment, d.offset, d.size)
 }
 
+// onlyZeros reads what remains of r and reports whether every byte of it is zero.
+func onlyZeros(r io.Reader) (bool, error) {
+	rest := make([]byte, 64<<10)
+	for {
+		n, err := r.Read(rest)
+		if len(bytes.Trim(rest[:n], "\x00")) > 0 {
+			return false, nil
+		}
+		if err == io.EOF {
+			return true, nil
+		}
+		if err != nil {
+			return false, err
+		}
+	}
+}
+
 // readRecords reads the records of a segment from r, which holds size bytes, passes each whole
 // record to visit, and returns the offset after the last one. The first record's checksum continues
 // chain, which is the segment's number for the bytes of a whole segment.
@@ -148,15 +165,9 @@ func readRecords(r io.Reader, segment, chain uint32, size int64, visit func(logR
 		length := binary.BigEndian.Uint32(record.header[:])
 		if binary.BigEndian.Uint32(record.header[4:]) != ^length {
 			// A length that reached the disk without its bytes leaves a bad header before zeros alone.
-			rest := make([]byte, 64<<10)
-			for err == nil {
-				var n int
-				if n, err = buffered.Read(rest); len(bytes.Trim(rest[:n], "\x00")) > 0 {
-					return good, damaged()
-				}
-			}
-			if err == io.EOF {
-				err = nil
+			zeros, err := onlyZeros(buffered)
+			if err == nil && !zeros {
+				err = damaged()
 			}
 			return good, err
 		}
@@ -174,10 +185,11 @@ func readRecords(r io.Reader, segment, chain uint32, size int64, visit func(logR
 			var whole bool
 			record.sequence, record.changes, record.offsets, whole = decodeRecord(record.payload)
 			if checksum != binary.BigEndian.Uint32(record.header[8:]) || !whole {
-				if record.end < size {
-					return good, damaged()
+				zeros, err := onlyZeros(buffered)
+				if err == nil && !zeros {
+					err = damaged()
 				}
-				return good, nil
+				return good, err
 			}
 			chain = checksum
 		}

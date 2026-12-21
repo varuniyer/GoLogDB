@@ -35,7 +35,7 @@ func referenceReplay(log []byte) (models []map[string]string, ends []int, tail b
 		checksum := crc32.Update(chain, castagnoli, payload)
 		next := maps.Clone(model)
 		if checksum != binary.BigEndian.Uint32(log[at+8:]) || !referenceApply(next, payload) {
-			return models, ends, end == len(log)
+			return models, ends, len(bytes.Trim(log[end:], "\x00")) == 0
 		}
 		model, chain, at = next, checksum, end
 		models, ends = append(models, model), append(ends, at)

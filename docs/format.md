@@ -39,7 +39,7 @@ The checksum after a value lets a read verify one value with one positioned read
 
 ## Commits
 
-A commit appends its record and syncs the file, then appends a marker and syncs the file again. The store acknowledges the commit after the second sync. The marker is what separates two cases at the next open. A bad record that a marker precedes and the file's end follows is a commit that a power cut interrupted, and the store truncates it. A bad record with records after it is damage, because a synced marker follows every acknowledged record.
+A commit appends its record and syncs the file, then appends a marker and syncs the file again. The store acknowledges the commit after the second sync. The marker is what separates two cases at the next open. A bad record that a marker precedes and only zero bytes or the file's end follow is a commit that a power cut interrupted, and the store truncates it. A write that a power cut tore leaves zero bytes after its written ones. A bad record with other bytes after it is damage, because a synced marker follows every acknowledged record.
 
 A prefix of a segment that ends at a marker is a log of its own, which is what a backup holds (see [Backup](backup.md)).
 
@@ -53,7 +53,7 @@ A write or a sync that fails leaves the file's end unknown, so the store returns
 
 - The file ends inside a header or inside the payload that a header states. That is a commit that a power cut interrupted.
 - A header's two length fields disagree. When only zero bytes follow that header, a length reached the disk without its bytes, which is also an interrupted commit. Any other byte after it is damage.
-- A payload fails its checksum or holds a change that the format excludes. When the payload ends at the file's end, that is an interrupted commit. Otherwise it is damage.
+- A payload fails its checksum or holds a change that the format excludes. Commits says which of these are interrupted commits and which are damage.
 - A read fails. `Open` returns the error.
 
 `Open` also builds the deleted-key table from the records' deletes (see [Conditions on a Range](operations.md#conditions-on-a-range)).

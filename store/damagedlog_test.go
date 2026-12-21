@@ -97,3 +97,27 @@ func TestDamagedMiddle(t *testing.T) {
 	}
 	t.Logf("The log holds %d records and markers. Of %d damaged logs, the store refused %d and opened %d with an acknowledged record missing.", len(ends)-1, logs, refused, lost)
 }
+
+// TestATornRecordBeforeZeroBytesIsAnInterruptedCommit keeps the first bytes of each record and marker of a
+// valid log, as a write that a power cut tore leaves them, and zeroes every byte after them. The store must open
+// with the records before the torn one, which a follower's single write of a marker and the commit after it can leave.
+func TestATornRecordBeforeZeroBytesIsAnInterruptedCommit(t *testing.T) {
+	valid := validLog()
+	models, ends, _ := referenceReplay(valid)
+	opened := 0
+	for entry := 0; entry < len(ends)-1; entry++ {
+		for kept := 0; kept < ends[entry+1]-ends[entry]; kept++ {
+			torn := make([]byte, len(valid))
+			copy(torn, valid[:ends[entry]+kept])
+			s, err := openGuarded(newMemFS(map[string][]byte{"00000000.log": torn}), "d")
+			if err != nil {
+				t.Fatalf("with %d bytes of entry %d kept and zeros after them the store refuses to open: %v", kept, entry, err)
+			}
+			if found, _ := contents(s); !maps.Equal(found, models[entry]) {
+				t.Fatalf("with %d bytes of entry %d kept the store holds %s, and the entries before it hold %s", kept, entry, short(found), short(models[entry]))
+			}
+			opened++
+		}
+	}
+	t.Logf("The store opened %d logs that end in a torn entry followed by zeros.", opened)
+}
