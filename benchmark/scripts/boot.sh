@@ -25,7 +25,7 @@ if [ $ROLE = server ]; then
 	mount $part $BIG
 	note "The data file system is $(findmnt -no SOURCE,FSTYPE,SIZE,OPTIONS $BIG | tr -s ' ')"
 fi
-pkgs="git-core tar gzip procps-ng python3 iproute curl util-linux util-linux-script"
+pkgs="git-core tar gzip procps-ng python3 iproute curl util-linux util-linux-script gcc sqlite-devel"
 [ $ROLE = server ] && pkgs="$pkgs valkey postgresql-server strace nftables openssl e2fsprogs"
 dnf -y -q install $pkgs
 note "The packages are installed."
@@ -44,7 +44,7 @@ git clone -q https://github.com/pingcap/go-ycsb src-ycsb
 git -C src-ycsb checkout -q f030f9942393a8febbf4365c2d582711723159f5
 git -C src-ycsb apply $REPO/benchmark/go-ycsb.patch
 cp -r src-ycsb/workloads $B/workloads
-(cd src-ycsb && go mod edit -require=gologdb/benchmark@v0.0.0 -replace=gologdb/benchmark=$REPO/benchmark -require=gologdb@v0.0.0 -replace=gologdb=$REPO && go build -o $B/bin/ ./cmd/go-ycsb)
+(cd src-ycsb && go mod edit -require=gologdb/benchmark@v0.0.0 -replace=gologdb/benchmark=$REPO/benchmark -require=gologdb@v0.0.0 -replace=gologdb=$REPO && CGO_ENABLED=1 go build -tags libsqlite3 -o $B/bin/ ./cmd/go-ycsb)
 (cd $REPO/benchmark && go build -o $B/bin/ ./cmd/ctl ./cmd/tier2 ./cmd/gladmin)
 if [ $ROLE = server ]; then
 LOADGEN=$2 NAME=$3 TAG=$4 PLAN=$5 STORE=$6

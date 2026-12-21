@@ -88,6 +88,8 @@ embedded-run)
 	boltdb) PROPS=(-p bolt.path=$D/bolt.db) ;;
 	badger) PROPS=("${BADGER_PROPS[@]}") ;;
 	gologdbstore) PROPS=(-p gologdbstore.dir=$D/store) ;;
+	pebble) PROPS=(-p pebble.dir=$D/pebble) ;;
+	sqlite) PROPS=(-p sqlite.db=$D/sqlite.db) ;;
 	esac
 	RC=$RECORDS
 	loadphase $DB
