@@ -200,7 +200,8 @@ func followerScenario(t *testing.T, seed uint64, memory *memFS, disk fileSystem)
 		if problem := checkFollower(recoveredFollower, states); problem != "" {
 			return recoveredDisk, errors.New(problem)
 		}
-		// The catch-up runs on a copy, so the second power cut of the enumeration covers the open alone.
+		// The catch-up runs on a copy and the result is an empty disk, so a second power cut during the open is left to
+		// TestPowerCutPoints, whose store opens the same way.
 		caughtUp, err := openGuarded(newMemFS(recoveredDisk.volatile()), "f")
 		if err != nil {
 			return recoveredDisk, fmt.Errorf("second open: %w", err)
@@ -211,7 +212,7 @@ func followerScenario(t *testing.T, seed uint64, memory *memFS, disk fileSystem)
 		if want, _ := contents(run.primary); !maps.Equal(mustContents(caughtUp), want) {
 			return recoveredDisk, errors.New("the follower ends unlike the primary")
 		}
-		return recoveredDisk, nil
+		return newMemFS(nil), nil
 	}
 }
 
