@@ -205,7 +205,7 @@ func TestBackupAndVerifyCommandsRefuse(t *testing.T) {
 		"a backup into a missing directory":           {[]string{"backup", "-data", data, "-to", filepath.Join(directory, "missing")}, 1},
 		"a backup of a missing directory":             {[]string{"backup", "-data", filepath.Join(directory, "missing"), "-to", second}, 1},
 		"a verify of a damaged backup":                {[]string{"verify", damaged}, 1},
-		"a verify of a backup that ends in a cut":     {[]string{"verify", truncated}, 1},
+		"a verify of a truncated backup":              {[]string{"verify", truncated}, 1},
 		"a verify of an empty directory":              {[]string{"verify", second}, 1},
 		"a backup without -to":                        {[]string{"backup", "-data", data}, 2},
 		"a backup with an argument":                   {[]string{"backup", "-data", data, "-to", second, "more"}, 2},

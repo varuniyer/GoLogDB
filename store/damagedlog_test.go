@@ -19,7 +19,7 @@ func mutatedLog(script []byte) (log []byte, description string, models []map[str
 	for i := 1; i < len(ends); i++ {
 		records = append(records, valid[ends[i-1]:ends[i]])
 	}
-	var flips, cuts []int
+	var flips, lengths []int
 	for n := 0; n < 4 && len(script) >= 4; n++ {
 		a, b := int(binary.BigEndian.Uint16(script[1:])), int(script[3])
 		switch script[0] % 5 {
@@ -27,7 +27,7 @@ func mutatedLog(script []byte) (log []byte, description string, models []map[str
 			flips = append(flips, a<<3|b&7)
 			description += fmt.Sprintf("flip bit %d of byte %d (modulo the length), ", b&7, a)
 		case 1:
-			cuts = append(cuts, a)
+			lengths = append(lengths, a)
 			description += fmt.Sprintf("truncate to %d bytes (modulo the length), ", a)
 		case 2:
 			i, j := a%len(records), b%(len(records)+1)
@@ -50,8 +50,8 @@ func mutatedLog(script []byte) (log []byte, description string, models []map[str
 			log[(flip>>3)%len(log)] ^= 1 << (flip & 7)
 		}
 	}
-	for _, cut := range cuts {
-		log = log[:cut%(len(log)+1)]
+	for _, length := range lengths {
+		log = log[:length%(len(log)+1)]
 	}
 	return log, description, models
 }

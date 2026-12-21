@@ -68,8 +68,8 @@ func TestBackupStopsAtTheLastMarker(t *testing.T) {
 	last := len(ends) - 1
 	commit := valid[ends[last-2]:ends[last-1]]
 	for name, test := range map[string]struct {
-		log []byte
-		cut int
+		log       []byte
+		backupEnd int
 	}{
 		"a commit without its marker":          {valid[:ends[last-1]], ends[last-2]},
 		"a commit and a partly written marker": {valid[:ends[last]-1], ends[last-2]},
@@ -82,8 +82,8 @@ func TestBackupStopsAtTheLastMarker(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !bytes.Equal(files["00000000.log"], valid[:test.cut]) || summary.Size != int64(test.cut) || len(files) != 1 {
-				t.Fatalf("the copy holds %d bytes, the summary %d, and the last marker ends at %d", len(files["00000000.log"]), summary.Size, test.cut)
+			if !bytes.Equal(files["00000000.log"], valid[:test.backupEnd]) || summary.Size != int64(test.backupEnd) || len(files) != 1 {
+				t.Fatalf("the copy holds %d bytes, the summary %d, and the last marker ends at %d", len(files["00000000.log"]), summary.Size, test.backupEnd)
 			}
 		})
 	}

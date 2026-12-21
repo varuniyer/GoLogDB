@@ -132,7 +132,7 @@ func TestBackupBetweenCalls(t *testing.T) {
 }
 
 // TestBackupPowerCut cuts the power after each operation that a backup writes to its destination. A state that
-// the cut leaves may hold the temporary file, and a file under the segment's name must verify and equal the
+// the power cut leaves may hold the temporary file, and a file under the segment's name must verify and equal the
 // backup that the command returns. Once the backup has returned, every state must hold that file.
 func TestBackupPowerCut(t *testing.T) {
 	prefixes, states, violations := 0, 0, 0
