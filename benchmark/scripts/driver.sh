@@ -1,6 +1,6 @@
 #!/bin/bash
 # driver.sh runs on the load generator and drives one plan against one server instance:
-# driver.sh NAME TAG SERVER_IP PLAN STORE, where PLAN names one or more of item1 STORE, scale, tier2, nofinish, and badger, joined by _.
+# driver.sh NAME TAG SERVER_IP PLAN STORE, where PLAN names one or more of item1, scale, tier2, nofinish, and badger, joined by _.
 set -uo pipefail
 NAME=$1 TAG=$2 SERVER_IP=$3 PLAN=$4 STORE=${5:-}
 . /opt/bench/common.sh
@@ -46,13 +46,11 @@ item1)
 	done
 	say "D $TAG:$STORE ended with $(ctl stop)." ;;
 scale)
-	for store in gologdb-tls pg valkey-always etcd; do
-		begin $store || continue
-		for wl in a b c d f; do
-			for round in 1 2 3; do runwl $store $wl 64 r$round; done
-		done
-		say "D $TAG:$store ended with $(ctl stop)."
-	done ;;
+	begin $STORE || exit 1
+	for wl in a b c d f; do
+		for round in 1 2 3; do runwl $STORE $wl 64 r$round; done
+	done
+	say "D $TAG:$STORE ended with $(ctl stop)." ;;
 nofinish)
 	# Without finishoperations, the signal that ends a run cancels the operations under way.
 	BASE=("${BASE_NOFINISH[@]}")
