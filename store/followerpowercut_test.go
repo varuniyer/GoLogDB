@@ -33,6 +33,7 @@ func followerPowerRounds(t *testing.T, parent string, rounds int, cut, restore f
 	model, modelAt, compacting := map[string]string{}, 0, 0
 	for round := range rounds {
 		w := startWriter(t, writerDirectory, followerDirectory)
+		w.waitAcknowledged(t, round)
 		time.Sleep(time.Duration(200+random.IntN(1500)) * time.Millisecond)
 		if round%2 == 1 {
 			select {
@@ -60,7 +61,7 @@ func followerPowerRounds(t *testing.T, parent string, rounds int, cut, restore f
 		found, err := contents(follower)
 		held := int(follower.sequence)
 		if err != nil || held < printed || held > last+1 {
-			t.Fatalf("round %d: the follower printed %d and holds sequence %d, %v, and the writer printed %d", round, printed, held, err, last)
+			t.Fatalf("round %d: the writer printed %d, the follower printed %d and holds sequence %d, %v", round, last, printed, held, err)
 		}
 		// The writer's commit i sets seq to i and takes sequence number i.
 		holds := 0

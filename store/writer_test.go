@@ -230,6 +230,17 @@ func (w *writerRun) stop() int {
 	return int(w.acknowledged.Load())
 }
 
+// waitAcknowledged fails the test unless the writer prints a commit within 5 seconds, because the stores keep
+// their sequence across rounds and a round without a printed commit has no count to bound them by.
+func (w *writerRun) waitAcknowledged(t *testing.T, round int) {
+	for deadline := time.Now().Add(5 * time.Second); w.acknowledged.Load() == 0; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			w.stop()
+			t.Fatalf("round %d: the writer acknowledged nothing in 5 seconds", round)
+		}
+	}
+}
+
 func (w *writerRun) kill(t *testing.T, last int) {
 	w.command.Process.Kill()
 	<-w.drained
@@ -303,6 +314,7 @@ func powerRounds(t *testing.T, directory string, rounds int, cut, restore func()
 	}
 	for round := range rounds {
 		w := startWriter(t, directory)
+		w.waitAcknowledged(t, round)
 		time.Sleep(time.Duration(200+random.IntN(1500)) * time.Millisecond)
 		if round%2 == 1 {
 			select {
