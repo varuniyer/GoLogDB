@@ -10,6 +10,7 @@ import unittest
 from typing import final, override
 
 import gologdb
+import test_read_set
 
 ADMIN_PASSWORD = "the administrative password"
 
@@ -229,6 +230,31 @@ class ClientTest(unittest.TestCase):
             _ = c.transaction([], [gologdb.Put(b"z", b""), gologdb.Add(b"p", 1)])
         self.assertEqual(raised.exception.status, 7)
         self.assertIsNone(c.get(b"z"))
+
+    def test_read_set(self) -> None:
+        c = self.client
+        with self.connect("one", "the password of one") as other:
+            test_read_set.check_every_kind_of_change_refuses(self, c, other)
+            test_read_set.check_the_retry_loop(self, c, other)
+            _ = c.put_many([(b"a", b""), (b"k1", b""), (b"k2", b"")])
+            self.assertEqual(c.sequence(), other.sequence())
+            with self.assertRaises(gologdb.ReadSetChanged):
+                with c.read_set_transaction() as read_set:
+                    _ = read_set.get(b"a")
+                    _ = other.put(b"a", b"changed")
+                    read_set.put(b"out", b"")
+            with c.read_set_transaction() as read_set:
+                _ = list(read_set.scan_range(b"k", b"l", limit=1))
+                _ = other.put(b"k2", b"outside the range that was read")
+                read_set.put(b"out", b"")
+            with self.assertRaises(gologdb.ServerError) as raised:
+                _ = c.transaction(
+                    [gologdb.RangeCondition(b"", None, c.sequence())] * (gologdb.MAX_RANGE_CONDITIONS + 1), []
+                )
+            self.assertEqual(raised.exception.status, 7)
+            with self.assertRaises(gologdb.ServerError) as raised:
+                _ = c.transaction([gologdb.RangeCondition(b"", None, c.sequence() + 1)], [])
+            self.assertEqual(raised.exception.status, 7)
 
     def test_lease(self) -> None:
         c = self.client
