@@ -19,6 +19,8 @@ type Counts struct {
 	Sent, Received atomic.Int64
 }
 
+func CountConn(c net.Conn, counts *Counts) net.Conn { return countingConn{c, counts} }
+
 type countingConn struct {
 	net.Conn
 	counts *Counts
@@ -70,7 +72,7 @@ func DialCounting(addr string, cfg *tls.Config, name, password string, counts *C
 	}
 	var c net.Conn = raw
 	if counts != nil {
-		c = countingConn{raw, counts}
+		c = CountConn(raw, counts)
 	}
 	if cfg != nil {
 		tc := tls.Client(c, cfg.Clone())
