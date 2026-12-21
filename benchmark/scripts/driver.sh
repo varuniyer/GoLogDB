@@ -1,6 +1,6 @@
 #!/bin/bash
 # driver.sh runs on the load generator and drives one plan against one server instance:
-# driver.sh NAME TAG SERVER_IP PLAN STORE, where PLAN names one or more of item1, scale, tier2, nofinish, and badger, joined by _.
+# driver.sh NAME TAG SERVER_IP PLAN STORE, where PLAN names one or more of item1, scale, tier2, tier2pg, nofinish, and badger, joined by _.
 set -uo pipefail
 NAME=$1 TAG=$2 SERVER_IP=$3 PLAN=$4 STORE=${5:-}
 . /opt/bench/common.sh
@@ -35,6 +35,7 @@ begin() {
 	say "D $TAG:$store holds the loaded records and reports $(sstat)."
 }
 
+T=(-addr $SERVER_IP:7001 -ca $B/ca-$NAME.pem -password-file $B/projpw-$NAME -dsn "postgres://bench@$SERVER_IP/bench?sslmode=verify-full" -ctl $CTL -secs ${T2SECS:-15})
 for plan in ${PLAN//_/ }; do
 case $plan in
 item1)
@@ -64,11 +65,11 @@ badger)
 	until curl -sf "$CTL/file?name=badger.done" -o $OUT/badger.done; do sleep 20; done
 	grep -a '^[IRLDXE] ' $OUT/badger.done | while read -r l; do echo "$l" >> $OUT/results.txt; echo "$l" > $TTY; done ;;
 tier2)
-	T=(-addr $SERVER_IP:7001 -ca $B/ca-$NAME.pem -password-file $B/projpw-$NAME -dsn "postgres://bench@$SERVER_IP/bench?sslmode=verify-full" -ctl $CTL -secs ${T2SECS:-15})
 	ctl start gologdb-tls > /dev/null || exit 1
 	$B/bin/tier2 -mode load -store gologdb "${T[@]}" | while read -r l; do say "$TAG $l"; done
 	$B/bin/tier2 -ways tier2,plain "${T[@]}" 2>&1 | while read -r l; do say "$TAG $l"; done
-	say "D $TAG:gologdb-tls ended with $(ctl stop)."
+	say "D $TAG:gologdb-tls ended with $(ctl stop)." ;;
+tier2pg)
 	ctl start pg > /dev/null || exit 1
 	$B/bin/tier2 -mode load -store pg "${T[@]}" | while read -r l; do say "$TAG $l"; done
 	$B/bin/tier2 -ways pg "${T[@]}" 2>&1 | while read -r l; do say "$TAG $l"; done
