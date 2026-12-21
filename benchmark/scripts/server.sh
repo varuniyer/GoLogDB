@@ -94,10 +94,12 @@ embedded-run)
 	RC=$RECORDS
 	loadphase $DB
 	say "D $TAG:$DB holds the loaded records, which take $(du -sb $D | cut -f1) bytes."
-	for round in 1 2; do
+	for round in 1 2 3 4 5; do
 		for wl in a b c f d e; do runwl $DB $wl 64 r$round; done
 	done
-	for wl in a b c f d e; do runwl $DB $wl 1 r1; done
+	for round in 1 2 3 4 5; do
+		for wl in a b c f d e; do runwl $DB $wl 1 r$round; done
+	done
 	say "I $TAG The $DB embedded run is done."
 	cp $OUT/results.txt $B/pub/embedded.done ;;
 *) echo "This action is unknown."; exit 1 ;;
