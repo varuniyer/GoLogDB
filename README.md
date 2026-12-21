@@ -1,6 +1,6 @@
 # gologdb
 
-gologdb is a key-value store for one user, written in Go. It keeps its keys and values in an append-only log, and its code imports Go's standard library alone. A server puts the store on a network for several projects, each with a credential and keys of its own, and a Python client speaks to it.
+gologdb is a key-value store for one user, written in Go. It keeps its keys and values in an append-only log, and its code imports Go's standard library alone. A server puts the store on a network for several projects, each with a credential that reaches only its own keys, and a Python client speaks to it. Beyond get, put, and delete, it offers multi-get, keys-only prefix scan, count, grouped count, a get that skips an unchanged value, atomic batch, atomic add, and lease. CI checks that an acknowledged commit survives a power cut, on a model of the disk and on ext4 and XFS. Its index holds every key in memory.
 
 ## Quickstart
 
@@ -74,6 +74,28 @@ You need Go, Python, and a checkout of this repository. The steps run the server
    mkdir data && cd data && go run ../example
    ```
 
+## Comparison
+
+The table compares gologdb with etcd v3.7.5, FoundationDB 8.0.1, NATS JetStream key-value (nats-server v2.15.4), and TiKV v8.5.8, and the sources of every cell and the meaning of each row are in [Comparison](docs/comparison.md).
+
+| Row | gologdb | etcd | FoundationDB | NATS | TiKV |
+| --- | --- | --- | --- | --- | --- |
+| Multi-get | yes | partial: Txn of Range requests | no | no | yes |
+| Keys-only prefix scan | yes | yes | no | partial: subject filters, not byte prefixes | yes |
+| Scan limit, reverse, resume | yes | yes | yes | no | yes |
+| Count | yes | yes | no | no | partial: inside checksum call |
+| Grouped count | yes | no | no | no | no |
+| Get that skips an unchanged value | yes | partial: built from Txn | no | no | no |
+| Atomic batch | yes | yes | partial: conflict checks, no versions | partial: one key per call | partial: absence checks only |
+| Atomic add | yes | no | yes | no | no |
+| Lease | yes | partial: separate lease objects | no | partial: per-key TTL, no owner | partial: TTL on puts, no owner |
+| Credentials confined to a key prefix | yes | yes | no | partial: subject permissions per user | no |
+| Server in one program | yes | yes | partial: fdbmonitor runs fdbserver | yes | no |
+| Language | Go | Go | C++ | Go | Rust |
+| Replication | no | yes | yes | yes | yes |
+
+Among etcd, FoundationDB, NATS JetStream key-value, and TiKV at the versions listed, only gologdb's cells read `yes` for a grouped count, a get that skips an unchanged value, and a lease, so its set of operations is one that none of them offers whole.
+
 ## Benchmark
 
 go-ycsb ran workloads A to F with 64 threads over 500,000 records of 1 KB, for 60 seconds each, against gologdb over TLS, PostgreSQL 18.3, etcd 3.7.5, and Valkey 9.1.5 with `appendfsync always`. The server was an m9g.medium with one processor, and a separate m9g.xlarge ran the load. The rates are operations per second.
@@ -97,5 +119,6 @@ Workload E, the scan workload, reached 1,940 for gologdb, 9,049 for PostgreSQL, 
 - [Durability](docs/durability.md) states the store's durability claim and the tests behind it.
 - [Limits](docs/limits.md) states what the store costs in memory, at its start, and at each commit, and the server's limits on connections and frames.
 - [System Call Lists](docs/system-calls.md) covers the lists of the system calls that the server reaches and the commands that write them.
+- [Comparison](docs/comparison.md) cites the source of each cell of the comparison table and defines its rows.
 - [Benchmarks](docs/benchmarks.md) states the setup of the go-ycsb runs and reports every thread count, the embedded stores, load speed, data size, memory, syncs, and bytes on the wire.
 - [Layout](docs/layout.md) names the files of the repository.
