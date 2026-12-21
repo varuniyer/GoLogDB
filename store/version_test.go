@@ -62,3 +62,25 @@ func TestVersionsSurviveCompactionsAndRestarts(t *testing.T) {
 		})
 	}
 }
+
+// TestCommittedSequenceIsTheLastCommit checks the sequence before any commit, after puts, and after a
+// commit that deletes a key, which takes a sequence number too.
+func TestCommittedSequenceIsTheLastCommit(t *testing.T) {
+	s, err := openOn(newMemFS(nil), "d")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for want, step := range []func(*Transaction){nil, func(tx *Transaction) { tx.Put([]byte("a"), nil) }, func(tx *Transaction) { tx.Put([]byte("b"), nil) }, func(tx *Transaction) { tx.Delete([]byte("a")) }} {
+		if step != nil {
+			if err := s.Update(func(tx *Transaction) error { step(tx); return nil }); err != nil {
+				t.Fatal(err)
+			}
+		}
+		s.View(func(r Reader) error {
+			if got := r.CommittedSequence(); got != uint64(want) {
+				t.Errorf("after %d commits the sequence is %d", want, got)
+			}
+			return nil
+		})
+	}
+}

@@ -191,6 +191,9 @@ func (s *Store) Close() error {
 // A Reader reads one state of the store, which no commit changes while View runs.
 type Reader struct{ store *Store }
 
+// CommittedSequence returns the sequence number of the store's last commit, which is 0 for a store without one.
+func (r Reader) CommittedSequence() uint64 { return r.store.sequence }
+
 // View runs read on the store's state after its last commit.
 func (s *Store) View(read func(Reader) error) error {
 	s.reading.RLock()
