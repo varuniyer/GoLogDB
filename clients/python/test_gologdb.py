@@ -241,6 +241,19 @@ class ClientTest(unittest.TestCase):
         self.assertIsNotNone(c.transaction([gologdb.AtValue(b"k", b"")], [gologdb.Delete(b"k")]))
         self.assertIsNone(c.get(b"k"))
 
+    def test_previous_values(self) -> None:
+        c = self.client
+        first = c.put_returning_previous(b"k", b"one")
+        self.assertIsNone(first.entry)
+        second = c.put_returning_previous(b"k", b"two")
+        self.assertEqual(second, gologdb.Previous(first.version + 1, gologdb.Entry(b"k", b"one", first.version)))
+        removed = c.delete_returning_previous(b"k")
+        self.assertEqual(removed, gologdb.Previous(second.version + 1, gologdb.Entry(b"k", b"two", second.version)))
+        self.assertIsNone(c.get(b"k"))
+        self.assertIsNone(c.delete_returning_previous(b"k").entry)
+        _ = c.put(b"empty", b"")
+        self.assertEqual(c.delete_returning_previous(b"empty").entry, gologdb.Entry(b"empty", b"", removed.version + 2))
+
     def test_read_set(self) -> None:
         c = self.client
         with self.connect("one", "the password of one") as other:

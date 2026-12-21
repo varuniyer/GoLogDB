@@ -14,6 +14,7 @@ PROTOCOL_VERSION = 1
 _GET, _MULTI_GET, _SCAN, _COUNT, _PUT, _DELETE, _TRANSACTION, _LEASE, _RANGE_SCAN, _RANGE_DELETE, _SEQUENCE = range(
     1, 12
 )
+_PUT_RETURNING_PREVIOUS, _DELETE_RETURNING_PREVIOUS = 12, 13
 _SET_CREDENTIAL, _DELETE_CREDENTIAL, _LIST_CREDENTIALS, _DELETE_PROJECT_KEYS = range(16, 20)
 _OK, _REFUSED = 0, 1
 _KEYS_ONLY, _REVERSE, _RESUME = 1, 2, 4
@@ -27,6 +28,14 @@ class Entry(NamedTuple):
     key: bytes
     value: bytes | None
     version: int
+
+
+class Previous(NamedTuple):
+    """The reply of a write that returns the previous value: the write's version, or sequence number for a delete, and
+    the entry that the write replaced, or None when the key held no value."""
+
+    version: int
+    entry: Entry | None
 
 
 class AtVersion(NamedTuple):
@@ -381,6 +390,22 @@ class Client:
             )
         )
         return [self._receive().uint64() for _ in pairs]
+
+    def _previous(self, key: bytes, body: bytes) -> Previous:
+        f = self._call(body)
+        version = f.uint64()
+        if f.byte() == 0:
+            return Previous(version, None)
+        previous_version = f.uint64()
+        return Previous(version, Entry(key, f.bytes(), previous_version))
+
+    def put_returning_previous(self, key: bytes, value: bytes) -> Previous:
+        """Sets the key's value and returns the new version with the entry that the put replaced."""
+        return self._previous(key, bytes([_PUT_RETURNING_PREVIOUS]) + _bytes(key) + _bytes(value))
+
+    def delete_returning_previous(self, key: bytes) -> Previous:
+        """Removes the key and returns the sequence number of the removal with the entry that the delete removed."""
+        return self._previous(key, bytes([_DELETE_RETURNING_PREVIOUS]) + _bytes(key))
 
     def delete(self, key: bytes) -> int:
         """Removes the key and returns the sequence number of the removal."""

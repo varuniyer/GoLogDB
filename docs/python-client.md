@@ -1,10 +1,14 @@
 # Python Client
 
-`clients/python/gologdb.py` is one module on Python's standard library. A `Client` is one connection that logs in with one credential, and its methods map to the operations of [Protocol](protocol.md): `get`, `version`, `multi_get`, `scan`, `scan_range`, `count`, `put`, `put_many`, `delete`, `delete_range`, `transaction`, `lease`, `sequence`, and the administrative calls. A reply whose status is another one than OK or Refused raises `ServerError` with the status.
+`clients/python/gologdb.py` is one module on Python's standard library. A `Client` is one connection that logs in with one credential, and its methods map to the operations of [Protocol](protocol.md): `get`, `version`, `multi_get`, `scan`, `scan_range`, `count`, `put`, `put_many`, `delete`, `put_returning_previous`, `delete_returning_previous`, `delete_range`, `transaction`, `lease`, `sequence`, and the administrative calls. A reply whose status is another one than OK or Refused raises `ServerError` with the status.
 
 ## Transaction Conditions
 
 `transaction(conditions, effects)` takes `AtVersion(key, version)`, `Absent(key)`, `AtValue(key, value)`, and `RangeCondition(start, end, sequence)` conditions and the effects `Put`, `Delete`, and `Add`, and returns `None` when a condition fails. `AtValue` holds while the key holds exactly that value, so `transaction([AtValue(key, value)], [Delete(key)])` deletes a key only while it holds the value. A read set records versions, absence, and range conditions, and its requests carry only those.
+
+## Previous Values
+
+`put_returning_previous(key, value)` and `delete_returning_previous(key)` send operations 12 and 13 and return `Previous(version, entry)`. The `version` is the new version of a put or the sequence number of a delete. The `entry` is an `Entry` that holds the key, the replaced value, and that value's version, or `None` when the key held no value. A reply of Invalid, which the limit of one commit's previous values causes, raises `ServerError` with status 7.
 
 ## Read Set
 
