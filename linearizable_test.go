@@ -344,15 +344,15 @@ func TestConcurrentRangeOperationsSeeALinearizableHistory(t *testing.T) {
 	if result := porcupine.CheckOperationsTimeout(rangeModel, history, 2*time.Minute); result != porcupine.Ok {
 		t.Fatalf("the model's verdict on the history of the clients is %v", result)
 	}
-	// A history with one scan's answer changed must fail, which shows that the model can refuse.
+	// A history in which one scan lists a key that the test added must fail, which shows that the model can refuse.
 	for i, entry := range history {
 		if answered := entry.Output.(rangeOutput); entry.Input.(rangeInput).operation == opRangeScan && answered.keys != "" {
-			answered.more = !answered.more
+			answered.keys += " k9"
 			history[i].Output = answered
 			break
 		}
 	}
 	if porcupine.CheckOperationsTimeout(rangeModel, history, 2*time.Minute) == porcupine.Ok {
-		t.Fatal("the model accepts a history in which a scan's more flag is wrong")
+		t.Fatal("the model accepts a history in which a scan lists a key that only the test added")
 	}
 }

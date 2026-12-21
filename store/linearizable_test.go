@@ -271,16 +271,16 @@ func rangeLinearizable(t *testing.T, s *Store, clients, each int) {
 		t.Errorf("porcupine's verdict on %d operations is %v", len(history), result)
 	}
 	t.Logf("%d clients ran %d operations, and porcupine's verdict is %v.", clients, len(history), result)
-	// A history with one scan's more flag changed must fail, which shows that the model can refuse.
+	// A history in which one scan lists a key that the test added must fail, which shows that the model can refuse.
 	for i, entry := range history {
 		if answered := entry.Output.(rangeOutput); entry.Input.(rangeInput).op == "scan" && answered.entries != "" {
-			answered.more = !answered.more
+			answered.entries += "key9=0 "
 			history[i].Output = answered
 			break
 		}
 	}
 	if porcupine.CheckOperationsTimeout(model, history, 2*time.Minute) == porcupine.Ok {
-		t.Error("the model accepts a history in which a scan's more flag is wrong")
+		t.Error("the model accepts a history in which a scan lists a key that only the test added")
 	}
 }
 
