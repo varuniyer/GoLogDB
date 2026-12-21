@@ -29,6 +29,19 @@ func (t *Transaction) Get(key []byte) (value []byte, version uint64, found bool,
 	return Reader{t.store}.Get(key)
 }
 
+// Version returns the version of a key once the transaction's changes so far are committed, and whether the key is
+// found, without reading its value.
+func (t *Transaction) Version(key []byte) (version uint64, found bool) {
+	if at, changed := t.latest[string(key)]; changed {
+		return t.changes[at].version, !t.changes[at].isDelete
+	}
+	at, found := t.store.keys.find(string(key))
+	if !found {
+		return 0, false
+	}
+	return at.version, true
+}
+
 // Sequence returns the commit's last sequence number, which is the version of each key that it
 // puts next.
 func (t *Transaction) Sequence() uint64 { return t.sequence }

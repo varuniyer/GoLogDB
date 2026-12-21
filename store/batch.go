@@ -55,10 +55,7 @@ func (t *Transaction) Batch(conditions []Condition, write func() error) (applied
 			}
 			continue
 		}
-		_, version, found, err := t.Get(condition.Key)
-		if err != nil {
-			return false, err
-		}
+		version, found := t.Version(condition.Key)
 		if found == condition.Absent || found && version != condition.Version {
 			return false, nil
 		}

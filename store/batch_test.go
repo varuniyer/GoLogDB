@@ -130,3 +130,45 @@ func TestBatchMatchesAMap(t *testing.T) {
 	}
 	t.Logf("The store applied %d batches, refused %d on a condition, and returned an error for %d.", applications, refusals, failures)
 }
+
+// TestVersionConditionReadsNoValue checks that a version condition reads no byte of the log, so its cost does not
+// follow the size of the value.
+func TestVersionConditionReadsNoValue(t *testing.T) {
+	memory := newMemFS(nil)
+	s, err := openOn(memory, "d")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := commitStep(s, step{changes: []change{{key: "big", value: make([]byte, 1<<20)}}}); err != nil {
+		t.Fatal(err)
+	}
+	reads := func() int {
+		memory.mu.Lock()
+		defer memory.mu.Unlock()
+		return memory.counts["readat"]
+	}
+	before := reads()
+	for _, c := range []struct {
+		condition Condition
+		applied   bool
+	}{
+		{Condition{Key: []byte("big"), Version: 1}, true},
+		{Condition{Key: []byte("big"), Version: 2}, false},
+		{Condition{Key: []byte("big"), Absent: true}, false},
+		{Condition{Key: []byte("none"), Absent: true}, true},
+		{Condition{Key: []byte("none"), Version: 1}, false},
+	} {
+		if err := s.Update(func(tx *Transaction) error {
+			applied, err := tx.Batch([]Condition{c.condition}, func() error { return nil })
+			if applied != c.applied {
+				t.Errorf("the condition %+v applied is %v, want %v", c.condition, applied, c.applied)
+			}
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if after := reads(); after != before {
+		t.Errorf("the conditions made %d positioned reads of the log", after-before)
+	}
+}
