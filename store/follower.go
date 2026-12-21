@@ -58,6 +58,9 @@ func (s *Store) AppendLog(chunk []byte) error {
 	s.size, s.chain, s.sequence = s.size+int64(len(chunk)), chain, sequence
 	s.notify()
 	s.reading.Unlock()
+	for _, r := range records {
+		s.deleted.record(r.changes, r.sequence)
+	}
 	return nil
 }
 
@@ -70,11 +73,13 @@ type Replacement struct {
 	temporary           string
 	file                file
 	keys                index
+	deleted             *deletedKeys
 	size                int64
 	chain               uint32
 	sequence            uint64
 	tail                []byte
 	sawMarker, atMarker bool
+	started             bool
 }
 
 // BeginReplacement starts a replacement by segment, which is the number of the primary's new segment.
@@ -84,7 +89,7 @@ func (s *Store) BeginReplacement(segment uint32) (*Replacement, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Replacement{store: s, segment: segment, temporary: temporary, file: opened, keys: newIndex(), chain: segment}, nil
+	return &Replacement{store: s, segment: segment, temporary: temporary, file: opened, keys: newIndex(), deleted: newDeletedKeys(), chain: segment}, nil
 }
 
 // Position returns the number of the segment, the bytes received, and the last 12 of them, which are what
@@ -103,6 +108,13 @@ func (r *Replacement) Append(chunk []byte) error {
 	}
 	for _, record := range records {
 		applyChanges(&r.keys, record.changes, record.offsets, r.size+record.start)
+		if !record.isMarker {
+			if !r.started {
+				r.deleted.minimum = record.sequence
+			}
+			r.started = true
+			r.deleted.record(record.changes, record.sequence)
+		}
 		r.sawMarker, r.atMarker = r.sawMarker || record.isMarker, record.isMarker
 	}
 	r.size, r.chain, r.sequence, r.tail = r.size+int64(len(chunk)), chain, sequence, bytes.Clone(chunk[len(chunk)-headerBytes:])
@@ -143,7 +155,7 @@ func (r *Replacement) Finish() error {
 	}
 	s.reading.Lock()
 	old, obsolete := s.log, s.path(s.segment)
-	s.log, s.keys, s.segment, s.size, s.chain, s.sequence = r.file, r.keys, r.segment, r.size, r.chain, r.sequence
+	s.log, s.keys, s.deleted, s.segment, s.size, s.chain, s.sequence = r.file, r.keys, r.deleted, r.segment, r.size, r.chain, r.sequence
 	s.notify()
 	s.reading.Unlock()
 	old.Close()

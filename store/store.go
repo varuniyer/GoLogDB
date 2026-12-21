@@ -21,6 +21,7 @@ type Store struct {
 	writing   sync.Mutex
 	reading   sync.RWMutex
 	keys      index
+	deleted   *deletedKeys
 	directory string
 	files     fileSystem
 	segment   uint32
@@ -57,7 +58,7 @@ func Open(directory string) (*Store, error) {
 }
 
 func openOn(files fileSystem, directory string) (*Store, error) {
-	s := &Store{directory: directory, files: files, keys: newIndex(), changed: make(chan struct{})}
+	s := &Store{directory: directory, files: files, keys: newIndex(), deleted: newDeletedKeys(), changed: make(chan struct{})}
 	entries, err := files.ReadDirectory(directory)
 	if err != nil {
 		return nil, err
@@ -148,6 +149,7 @@ func (s *Store) replay() (good int64, marked bool, err error) {
 		_, err = s.log.Seek(0, io.SeekStart)
 	}
 	s.chain, marked = s.segment, true
+	first := true
 	if err != nil {
 		return 0, marked, err
 	}
@@ -157,6 +159,12 @@ func (s *Store) replay() (good int64, marked bool, err error) {
 			return nil
 		}
 		applyChanges(&s.keys, r.changes, r.offsets, r.start)
+		if first && s.segment > 0 {
+			// A compacted segment holds no delete, so no change before its first record's sequence is known.
+			s.deleted.minimum = r.sequence
+		}
+		first = false
+		s.deleted.record(r.changes, r.sequence)
 		marked, s.chain, s.sequence = false, r.chain, r.sequence
 		return nil
 	})

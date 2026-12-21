@@ -139,7 +139,10 @@ func openGuarded(files fileSystem, directory string) (s *Store, err error) {
 			err = fmt.Errorf("open panicked: %v", panicValue)
 		}
 	}()
-	return openOn(files, directory)
+	if s, err = openOn(files, directory); err == nil {
+		err = checkDeletedKeys(s)
+	}
+	return s, err
 }
 
 func short(model map[string]string) string {

@@ -87,5 +87,6 @@ func (s *Store) Update(write func(*Transaction) error) error {
 	s.size, s.chain, s.sequence = s.size+int64(len(encoded))+headerBytes, chain, t.sequence
 	s.notify()
 	s.reading.Unlock()
+	s.deleted.record(t.changes, t.sequence)
 	return nil
 }
