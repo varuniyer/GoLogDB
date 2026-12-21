@@ -220,11 +220,13 @@ func startWriter(t *testing.T, directory string, followerDirectory ...string) *w
 	return w
 }
 
-// stop stops the writer and returns the last commit it printed. A stopped writer has printed every
-// line it will print.
+// stop stops the writer for good and returns the last commit it printed. The pipe holds every line the
+// writer printed, and the reader has parsed all of them once it reaches the end of the pipe.
 func (w *writerRun) stop() int {
 	w.command.Process.Signal(syscall.SIGSTOP)
-	time.Sleep(100 * time.Millisecond)
+	w.command.Process.Kill()
+	<-w.drained
+	w.command.Wait()
 	return int(w.acknowledged.Load())
 }
 
