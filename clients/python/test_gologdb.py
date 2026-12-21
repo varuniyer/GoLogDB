@@ -231,6 +231,16 @@ class ClientTest(unittest.TestCase):
         self.assertEqual(raised.exception.status, 7)
         self.assertIsNone(c.get(b"z"))
 
+    def test_value_conditions(self) -> None:
+        c = self.client
+        _ = c.put(b"k", b"one")
+        self.assertIsNone(c.transaction([gologdb.AtValue(b"k", b"two")], [gologdb.Delete(b"k")]))
+        self.assertIsNone(c.transaction([gologdb.AtValue(b"k", b"on")], [gologdb.Delete(b"k")]))
+        self.assertIsNone(c.transaction([gologdb.AtValue(b"absent", b"")], []))
+        self.assertIsNotNone(c.transaction([gologdb.AtValue(b"k", b"one")], [gologdb.Put(b"k", b"")]))
+        self.assertIsNotNone(c.transaction([gologdb.AtValue(b"k", b"")], [gologdb.Delete(b"k")]))
+        self.assertIsNone(c.get(b"k"))
+
     def test_read_set(self) -> None:
         c = self.client
         with self.connect("one", "the password of one") as other:

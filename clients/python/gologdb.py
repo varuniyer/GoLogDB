@@ -17,7 +17,7 @@ _GET, _MULTI_GET, _SCAN, _COUNT, _PUT, _DELETE, _TRANSACTION, _LEASE, _RANGE_SCA
 _SET_CREDENTIAL, _DELETE_CREDENTIAL, _LIST_CREDENTIALS, _DELETE_PROJECT_KEYS = range(16, 20)
 _OK, _REFUSED = 0, 1
 _KEYS_ONLY, _REVERSE, _RESUME = 1, 2, 4
-_AT_VERSION, _ABSENT, _RANGE_CONDITION = 0, 1, 2
+_AT_VERSION, _ABSENT, _RANGE_CONDITION, _AT_VALUE = 0, 1, 2, 3
 # The most conditions of each kind that one transaction request may hold.
 MAX_RANGE_CONDITIONS = 16
 MAX_KEY_CONDITIONS = 10_000
@@ -36,6 +36,13 @@ class AtVersion(NamedTuple):
 
 class Absent(NamedTuple):
     key: bytes
+
+
+class AtValue(NamedTuple):
+    """Holds when the key is present with exactly this value, which an absent key never has."""
+
+    key: bytes
+    value: bytes
 
 
 class RangeCondition(NamedTuple):
@@ -399,14 +406,18 @@ class Client:
         return deleted
 
     def transaction(
-        self, conditions: Sequence[AtVersion | Absent | RangeCondition], effects: Sequence[Put | Delete | Add]
+        self,
+        conditions: Sequence[AtVersion | Absent | AtValue | RangeCondition],
+        effects: Sequence[Put | Delete | Add],
     ) -> tuple[int, list[int]] | None:
-        """Applies the Put, Delete, and Add effects when every AtVersion, Absent, and RangeCondition holds.
+        """Applies the Put, Delete, and Add effects when every AtVersion, Absent, AtValue, and RangeCondition holds.
         Returns None when a condition fails, and otherwise the sequence number and the sum of each Add."""
         body = bytes([_TRANSACTION]) + struct.pack(">I", len(conditions))
         for condition in conditions:
             if isinstance(condition, Absent):
                 body += _bytes(condition.key) + bytes([_ABSENT]) + struct.pack(">Q", 0)
+            elif isinstance(condition, AtValue):
+                body += _bytes(condition.key) + bytes([_AT_VALUE]) + struct.pack(">Q", 0) + _bytes(condition.value)
             elif isinstance(condition, RangeCondition):
                 body += _bytes(condition.start) + bytes([_RANGE_CONDITION]) + struct.pack(">Q", condition.sequence)
                 body += _bytes(b"" if condition.end is None else condition.end)

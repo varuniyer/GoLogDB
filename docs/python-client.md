@@ -2,6 +2,10 @@
 
 `clients/python/gologdb.py` is one module on Python's standard library. A `Client` is one connection that logs in with one credential, and its methods map to the operations of [Protocol](protocol.md): `get`, `version`, `multi_get`, `scan`, `scan_range`, `count`, `put`, `put_many`, `delete`, `delete_range`, `transaction`, `lease`, `sequence`, and the administrative calls. A reply whose status is another one than OK or Refused raises `ServerError` with the status.
 
+## Transaction Conditions
+
+`transaction(conditions, effects)` takes `AtVersion(key, version)`, `Absent(key)`, `AtValue(key, value)`, and `RangeCondition(start, end, sequence)` conditions and the effects `Put`, `Delete`, and `Add`, and returns `None` when a condition fails. `AtValue` holds while the key holds exactly that value, so `transaction([AtValue(key, value)], [Delete(key)])` deletes a key only while it holds the value. A read set records versions, absence, and range conditions, and its requests carry only those.
+
 ## Read Set
 
 A read set is a transaction whose conditions the client builds from the reads that the caller makes. `Client.read_set_transaction()` returns the read set as a context manager. Its `get`, `version`, `multi_get`, `scan`, `scan_range`, `count`, `count_by_delimiter`, and `count_by_length` read as the client's methods of the same names do and record what they read. Its `put`, `delete`, and `add` hold back writes. The exit sends one transaction request, which applies the writes only while every recorded read still holds, and raises `ReadSetChanged` when the server refuses it.
