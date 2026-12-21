@@ -80,21 +80,23 @@ The table compares gologdb with etcd v3.7.5, FoundationDB 8.0.1, NATS JetStream 
 
 | Row | gologdb | etcd | FoundationDB | NATS | TiKV |
 | --- | --- | --- | --- | --- | --- |
-| Multi-get | yes | partial: Txn of Range requests | no | no | yes |
-| Keys-only prefix scan | yes | yes | no | partial: subject filters, not byte prefixes | yes |
-| Scan limit, reverse, resume | yes | yes | yes | no | yes |
-| Count | yes | yes | no | no | partial: inside checksum call |
-| Grouped count | yes | no | no | no | no |
-| Get that skips an unchanged value | yes | partial: built from Txn | no | no | no |
-| Atomic batch | yes | yes | partial: conflict checks, no versions | partial: one key per call | partial: absence checks only |
-| Atomic add | yes | no | yes | no | no |
-| Lease | yes | partial: separate lease objects | no | partial: per-key TTL, no owner | partial: TTL on puts, no owner |
-| Credentials confined to a key prefix | yes | yes | no | partial: subject permissions per user | no |
-| Server in one program | yes | yes | partial: fdbmonitor runs fdbserver | yes | no |
+| Multi-get | ✓ | ⚠️ Txn of Range requests | ✗ | ✗ | ✓ |
+| Keys-only prefix scan | ✓ | ✓ | ✗ | ⚠️ subject filters, not byte prefixes | ✓ |
+| Scan limit, reverse, resume | ✓ | ✓ | ✓ | ✗ | ✓ |
+| Count | ✓ | ✓ | ✗ | ✗ | ⚠️ inside checksum call |
+| Grouped count | ✓ | ✗ | ✗ | ✗ | ✗ |
+| Get that skips an unchanged value | ✓ | ⚠️ built from Txn | ✗ | ✗ | ✗ |
+| Atomic batch | ✓ | ✓ | ⚠️ conflict checks, no versions | ⚠️ one key per call | ⚠️ absence checks only |
+| Atomic add | ✓ | ✗ | ✓ | ✗ | ✗ |
+| Lease | ✓ | ⚠️ separate lease objects | ✗ | ⚠️ per-key TTL, no owner | ⚠️ TTL on puts, no owner |
+| Credentials confined to a key prefix | ✓ | ✓ | ✗ | ⚠️ subject permissions per user | ✗ |
+| Server in one program | ✓ | ✓ | ⚠️ fdbmonitor runs fdbserver | ✓ | ✗ |
 | Language | Go | Go | C++ | Go | Rust |
-| Replication | no | yes | yes | yes | yes |
+| Replication | ✗ | ✓ | ✓ | ✓ | ✓ |
 
-Among etcd, FoundationDB, NATS JetStream key-value, and TiKV at the versions listed, only gologdb's cells read `yes` for a grouped count, a get that skips an unchanged value, and a lease, so its set of operations is one that none of them offers whole.
+A ✓ means the store offers the feature, a ⚠️ means it offers the feature with the stated limit, and a ✗ means its operations lack the feature.
+
+Among etcd, FoundationDB, NATS JetStream key-value, and TiKV at the versions listed, only gologdb's cells read ✓ for a grouped count, a get that skips an unchanged value, and a lease, so its set of operations is one that none of them offers whole.
 
 ## Benchmark
 
