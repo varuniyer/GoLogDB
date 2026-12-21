@@ -1,0 +1,241 @@
+package store
+
+import (
+	"errors"
+	"fmt"
+	"maps"
+	"math/rand/v2"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+// TestDeleteRangeMatchesAMap runs commits of random puts, deletes, and range deletes, and applies each
+// to a map. A range delete follows the commit's earlier puts and deletes, and every commit's result is
+// checked against the map, also after a reopen.
+func TestDeleteRangeMatchesAMap(t *testing.T) {
+	memory := newMemFS(nil)
+	s, err := openOn(memory, "d")
+	if err != nil {
+		t.Fatal(err)
+	}
+	random := rand.New(rand.NewPCG(5, 5))
+	model := map[string]string{}
+	bounds := []string{"", "k", "k00", "k01", "k0", "k15", "k29", "k3", "z", "j"}
+	deletedInTotal := 0
+	for commit := range 400 {
+		err := s.Update(func(tx *Transaction) error {
+			for range 1 + random.IntN(8) {
+				key := fmt.Sprintf("k%02d", random.IntN(30))
+				switch random.IntN(5) {
+				case 0:
+					tx.Delete([]byte(key))
+					delete(model, key)
+				case 1, 2:
+					tx.Put([]byte(key), []byte(key))
+					model[key] = key
+				default:
+					start, end, hasEnd, limit := bounds[random.IntN(len(bounds))], bounds[random.IntN(len(bounds))], random.IntN(4) > 0, random.IntN(12)
+					var inRange []string
+					for _, held := range slices.Sorted(maps.Keys(model)) {
+						if held >= start && (!hasEnd || held < end) {
+							inRange = append(inRange, held)
+						}
+					}
+					expectedDeleted := min(limit, len(inRange))
+					deleted, more := tx.DeleteRange(Range{Start: []byte(start), End: []byte(end), HasEnd: hasEnd}, limit)
+					if deleted != expectedDeleted || more != (len(inRange) > limit) {
+						t.Fatalf("commit %d: DeleteRange(%q, %q, %v, limit %d) = %d, %v and the model holds %q", commit, start, end, hasEnd, limit, deleted, more, inRange)
+					}
+					for _, key := range inRange[:expectedDeleted] {
+						delete(model, key)
+					}
+					deletedInTotal += deleted
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if commit%50 == 49 {
+			s.Close()
+			if s, err = openOn(memory, "d"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if found, err := contents(s); err != nil || !maps.Equal(found, model) {
+			t.Fatalf("after commit %d the store holds %s and the model %s (%v)", commit, short(found), short(model), err)
+		}
+	}
+	if deletedInTotal == 0 {
+		t.Fatal("no range delete removed a key")
+	}
+}
+
+// TestDeleteRangeSeesTheCommitsEarlierChanges puts keys into a range before the range delete in one
+// commit, and deletes one key of the range before it. The put keys go, and the deleted key leaves the count.
+func TestDeleteRangeSeesTheCommitsEarlierChanges(t *testing.T) {
+	s, err := openOn(newMemFS(nil), "d")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Update(func(tx *Transaction) error {
+		for _, key := range []string{"a", "b", "c"} {
+			tx.Put([]byte(key), nil)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Update(func(tx *Transaction) error {
+		tx.Put([]byte("b0"), nil)
+		tx.Put([]byte("d"), nil)
+		tx.Delete([]byte("b"))
+		deleted, more := tx.DeleteRange(Range{Start: []byte("a"), End: []byte("d"), HasEnd: true}, 100)
+		if deleted != 3 || more {
+			t.Errorf("the range delete counts %d, more %v, and the range held a, b0, and c", deleted, more)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if found, _ := contents(s); !maps.Equal(found, map[string]string{"d": ""}) {
+		t.Fatalf("the store holds %s", short(found))
+	}
+}
+
+// TestDeleteRangeLimitAndResume deletes 25 keys in calls of at most 10 that each start after the
+// last deleted key, and requires the counts 10, 10, and 5 with more on the first two.
+func TestDeleteRangeLimitAndResume(t *testing.T) {
+	s, err := openOn(newMemFS(nil), "d")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Update(func(tx *Transaction) error {
+		for i := range 30 {
+			tx.Put(fmt.Appendf(nil, "k%02d", i), nil)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	start := []byte("k00")
+	for call, expected := range []struct {
+		deleted int
+		more    bool
+	}{{10, true}, {10, true}, {5, false}} {
+		var deleted int
+		var more bool
+		if err := s.Update(func(tx *Transaction) error {
+			deleted, more = tx.DeleteRange(Range{Start: start, End: []byte("k25"), HasEnd: true}, 10)
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if deleted != expected.deleted || more != expected.more {
+			t.Fatalf("a call from %q deleted %d with more %v, and the test expects %d and %v", start, deleted, more, expected.deleted, expected.more)
+		}
+		start = fmt.Appendf(nil, "k%02d\x00", 10*(call+1)-1)
+	}
+	if found, _ := contents(s); len(found) != 5 {
+		t.Fatalf("the store holds %s", short(found))
+	}
+}
+
+// TestDeleteRangeInABatchThatFails deletes a range inside a batch whose write returns an error, and
+// requires that the keys stay and that a range delete before the batch stays.
+func TestDeleteRangeInABatchThatFails(t *testing.T) {
+	s, err := openOn(newMemFS(nil), "d")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Update(func(tx *Transaction) error {
+		for _, key := range []string{"a", "b", "c"} {
+			tx.Put([]byte(key), nil)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	failure := errors.New("the write fails")
+	if err := s.Update(func(tx *Transaction) error {
+		tx.DeleteRange(Range{Start: []byte("a"), End: []byte("b"), HasEnd: true}, 10)
+		applied, err := tx.Batch(nil, func() error {
+			tx.DeleteRange(Range{Start: []byte("b"), End: []byte("d"), HasEnd: true}, 10)
+			return failure
+		})
+		if applied || err != failure {
+			t.Errorf("the batch returned %v, %v", applied, err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if found, _ := contents(s); !maps.Equal(found, map[string]string{"b": "", "c": ""}) {
+		t.Fatalf("the store holds %s", short(found))
+	}
+}
+
+// TestDeleteRangeRemovesLeasesAndRaisesVersions deletes a held lease, which the next owner then takes,
+// and puts a deleted key again at a version above its earlier one.
+func TestDeleteRangeRemovesLeasesAndRaisesVersions(t *testing.T) {
+	s, err := openOn(newMemFS(nil), "d")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Unix(1_800_000_000, 0)
+	if err := s.Update(func(tx *Transaction) error {
+		if _, taken, err := tx.Lease([]byte("lease"), []byte("first"), time.Hour, now); err != nil || !taken {
+			t.Fatalf("the first lease returned %v, %v", taken, err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var earlier uint64
+	s.View(func(r Reader) error { _, earlier, _, _ = r.Get([]byte("lease")); return nil })
+	if err := s.Update(func(tx *Transaction) error {
+		if deleted, _ := tx.DeleteRange(Range{Prefix: []byte("lease")}, 10); deleted != 1 {
+			t.Errorf("the range delete counts %d keys", deleted)
+		}
+		if _, taken, err := tx.Lease([]byte("lease"), []byte("second"), time.Hour, now); err != nil || !taken {
+			t.Errorf("the lease after the range delete returned %v, %v", taken, err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	s.View(func(r Reader) error {
+		if _, later, found, _ := r.Get([]byte("lease")); !found || later <= earlier {
+			t.Errorf("the lease key holds the version %d after %d", later, earlier)
+		}
+		return nil
+	})
+}
+
+// TestDeleteRangeHoldsToItsPrefix deletes the range of a prefix of 0xff bytes and the keys
+// outside it stay.
+func TestDeleteRangeHoldsToItsPrefix(t *testing.T) {
+	s, err := openOn(newMemFS(nil), "d")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Update(func(tx *Transaction) error {
+		for _, key := range []string{"a", "\xff", "\xff\xff", "\xfe\xff", "b"} {
+			tx.Put([]byte(key), nil)
+		}
+		deleted, more := tx.DeleteRange(Range{Prefix: []byte("\xff")}, 10)
+		if deleted != 2 || more {
+			t.Errorf("the range delete counts %d, more %v", deleted, more)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	found, _ := contents(s)
+	if names := strings.Join(slices.Sorted(maps.Keys(found)), "|"); names != "a|b|\xfe\xff" {
+		t.Fatalf("the store holds %q", names)
+	}
+}

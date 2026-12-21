@@ -58,6 +58,10 @@ func runModel(seed uint64, operations int, directory string, onDisk bool) (resta
 				st.changes = append(st.changes, change{key: key(), value: value()})
 			}
 		}
+		if random.IntN(6) == 0 {
+			start, end := key(), key()
+			st.deletion = &rangeDeletion{start: start[:2], end: end, hasEnd: random.IntN(4) > 0, limit: random.IntN(8)}
+		}
 		if random.IntN(4) == 0 {
 			st.condition = &valueCondition{key: key()}
 			held, found := model[st.condition.key]

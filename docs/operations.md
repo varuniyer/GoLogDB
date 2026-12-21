@@ -30,6 +30,7 @@ Every commit that changes the store takes the next sequence number, starting at 
 - `Put` and `Delete` change a key.
 - `Get` reads a key as the commit so far leaves it.
 - `Add` adds an amount to a counter and returns the sum. A counter is a value that holds a 64-bit integer in decimal, and a missing key counts as 0. `Add` returns an error for a value that holds other text and for a sum that overflows.
+- `DeleteRange` deletes the first keys of a range in key order, up to a limit, and returns the number deleted and whether the range holds more. It sees the commit's earlier changes: it deletes the keys that they put and counts none that they deleted. A caller that continues a range starts after the last deleted key, which is that key and a zero byte. A held lease is a key like another, so `DeleteRange` removes it.
 - `Batch` takes conditions and a function. Each condition names a key and either a version or absence. When every condition holds in the commit so far, `Batch` runs the function, and an error from the function removes the function's changes and keeps the commit's earlier ones. Several batches in one `Update` share one commit and its two syncs.
 - `Lease` gives a key's lease to an owner for a duration from a time that the caller passes. It succeeds when the key is absent, when the lease expired by that time, or when that owner holds the lease, which renews it. Otherwise it returns the holder's expiry. The value under the key is the expiry in nanoseconds since the Unix epoch in 8 bytes, and then the owner.
 

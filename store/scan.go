@@ -18,16 +18,22 @@ type Range struct {
 	After      []byte
 }
 
+// bounds returns the first key of the range and, when the range is bounded above, the key that ends it.
+func (selected Range) bounds() (start, end string, bounded bool) {
+	start = max(string(selected.Start), string(selected.Prefix))
+	end, bounded = prefixEnd(string(selected.Prefix))
+	if selected.HasEnd && (!bounded || string(selected.End) < end) {
+		end, bounded = string(selected.End), true
+	}
+	return start, end, bounded
+}
+
 // Scan returns at most limit entries of a range in its order, and more reports whether the range
 // holds a key after them. With keysOnly it leaves each Value nil and reads the index alone, so it
 // lists a key whose value the disk damaged, and a Get of that key returns the error.
 func (r Reader) Scan(selected Range, keysOnly bool, limit int) (entries []Entry, more bool, err error) {
 	keys := &r.store.keys
-	start := max(string(selected.Start), string(selected.Prefix))
-	end, bounded := prefixEnd(string(selected.Prefix))
-	if selected.HasEnd && (!bounded || string(selected.End) < end) {
-		end, bounded = string(selected.End), true
-	}
+	start, end, bounded := selected.bounds()
 	at, following := keys.atOrAfter(start), func(n *node) *node { return n.next[0] }
 	if selected.Reverse {
 		at, following = keys.head, func(n *node) *node { return n.previous }

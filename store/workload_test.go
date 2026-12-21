@@ -7,6 +7,7 @@ import (
 	"math"
 	"math/rand/v2"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -14,11 +15,19 @@ import (
 
 // A step of a workload is a commit, a compact, or a reopen, as its name says. A commit with
 // a condition changes the store only when the store holds the condition's value under its key, or
-// when absent is set and the store lacks the key.
+// when absent is set and the store lacks the key. A commit with a range deletes the range's first
+// limit keys after its changes, the keys that the changes put included.
 type step struct {
 	name      string
 	changes   []change
 	condition *valueCondition
+	deletion  *rangeDeletion
+}
+
+type rangeDeletion struct {
+	start, end string
+	hasEnd     bool
+	limit      int
 }
 
 type valueCondition struct {
@@ -53,6 +62,9 @@ func commitStep(s *Store, st step) error {
 				tx.Put([]byte(c.key), c.value)
 			}
 		}
+		if d := st.deletion; d != nil {
+			tx.DeleteRange(Range{Start: []byte(d.start), End: []byte(d.end), HasEnd: d.hasEnd}, d.limit)
+		}
 		return nil
 	})
 }
@@ -86,6 +98,12 @@ func applyStep(model map[string]string, st step) bool {
 			delete(model, c.key)
 		} else {
 			model[c.key] = string(c.value)
+		}
+	}
+	if d := st.deletion; d != nil {
+		inRange := slices.DeleteFunc(slices.Sorted(maps.Keys(model)), func(key string) bool { return key < d.start || d.hasEnd && key >= d.end })
+		for _, key := range inRange[:min(d.limit, len(inRange))] {
+			delete(model, key)
 		}
 	}
 	return true
@@ -178,6 +196,9 @@ func workload(seed uint64) []step {
 	}
 	batch()
 	commit(change{key: "k01", isDelete: true})
+	// The range delete takes the key that the same commit puts, and its limit leaves one key.
+	steps = append(steps, step{name: "commit", changes: []change{put("rd/3", 7), put("rd/1", 9), put("rd/2", 4)},
+		deletion: &rangeDeletion{start: "rd/", end: "rd0", hasEnd: true, limit: 2}})
 	commit(put("k02", 300), put("big", 2000))
 	batch()
 	steps = append(steps, step{name: "compact"})
@@ -186,6 +207,7 @@ func workload(seed uint64) []step {
 	batch()
 	steps = append(steps, step{name: "reopen"})
 	commit(put("k12", 8))
+	steps = append(steps, step{name: "commit", deletion: &rangeDeletion{start: "batch/1", end: "batch/3", hasEnd: true, limit: 100}})
 	commit(change{key: "missing", isDelete: true})
 	steps = append(steps, step{name: "compact"})
 	steps = append(steps, step{name: "compact"})
