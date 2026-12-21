@@ -13,6 +13,9 @@ ulimit -n 65536
 until curl -sf --max-time 5 "$CTL/file?name=ready" > /dev/null; do sleep 5; done
 curl -sf "$CTL/file?name=ca.pem" -o $B/ca-$NAME.pem
 curl -sf "$CTL/file?name=projpw" -o $B/projpw-$NAME
+curl -sf "$CTL/file?name=server.pem" -o $B/server-$NAME.pem
+curl -sf "$CTL/file?name=server.key" -o $B/server-$NAME.key
+export PGSSLROOTCERT=$B/ca-$NAME.pem
 say "I $TAG driver starts plan=$PLAN $STORE $(date -u +%H:%M:%S) records=$RECORDS secs=$SECS nproc=$(nproc)"
 say "I $TAG The server reports $(ctl info)."
 
@@ -20,10 +23,10 @@ say "I $TAG The server reports $(ctl info)."
 begin() {
 	local store=$1
 	case $store in
-	gologdb-*) DB=gologdb; PROPS=(-p gologdb.addr=$SERVER_IP:7001 -p gologdb.ca=$B/ca-$NAME.pem -p gologdb.password_file=$B/projpw-$NAME) ;;
-	valkey-*) DB=redis; PROPS=(-p redis.addr=$SERVER_IP:6379) ;;
-	etcd) DB=etcd; PROPS=(-p etcd.endpoints=$SERVER_IP:2379) ;;
-	pg) DB=pg; PROPS=(-p pg.host=$SERVER_IP -p pg.user=bench -p pg.db=bench -p pg.sslmode=disable) ;;
+	gologdb-tls) DB=gologdb; PROPS=(-p gologdb.addr=$SERVER_IP:7001 -p gologdb.ca=$B/ca-$NAME.pem -p gologdb.password_file=$B/projpw-$NAME) ;;
+	valkey-*) DB=redis; PROPS=(-p redis.addr=$SERVER_IP:6379 -p redis.tls_ca=$B/ca-$NAME.pem) ;;
+	etcd) DB=etcd; PROPS=(-p etcd.endpoints=https://$SERVER_IP:2379 -p etcd.cacert_file=$B/ca-$NAME.pem -p etcd.cert_file=$B/server-$NAME.pem -p etcd.key_file=$B/server-$NAME.key) ;;
+	pg) DB=pg; PROPS=(-p pg.host=$SERVER_IP -p pg.user=bench -p pg.db=bench -p pg.sslmode=verify-full) ;;
 	esac
 
 	ctl start $store > $OUT/$store.start.txt || { say "E $TAG:$store start failed: $(tail -3 $OUT/$store.start.txt | tr '\n' ' ')"; ctl stop > /dev/null; return 1; }
@@ -63,7 +66,7 @@ badger)
 	until curl -sf "$CTL/file?name=badger.done" -o $OUT/badger.done; do sleep 20; done
 	grep -a '^[IRLDXE] ' $OUT/badger.done | while read -r l; do echo "$l" >> $OUT/results.txt; echo "$l" > $TTY; done ;;
 tier2)
-	T=(-addr $SERVER_IP:7001 -ca $B/ca-$NAME.pem -password-file $B/projpw-$NAME -dsn "postgres://bench@$SERVER_IP/bench?sslmode=disable" -ctl $CTL -secs ${T2SECS:-15})
+	T=(-addr $SERVER_IP:7001 -ca $B/ca-$NAME.pem -password-file $B/projpw-$NAME -dsn "postgres://bench@$SERVER_IP/bench?sslmode=verify-full" -ctl $CTL -secs ${T2SECS:-15})
 	ctl start gologdb-tls > /dev/null || exit 1
 	$B/bin/tier2 -mode load -store gologdb "${T[@]}" | while read -r l; do say "$TAG $l"; done
 	$B/bin/tier2 -ways tier2,plain "${T[@]}" 2>&1 | while read -r l; do say "$TAG $l"; done

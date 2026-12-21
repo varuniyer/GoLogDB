@@ -26,16 +26,19 @@ start)
 		waitport 7001 || exit 1
 		$B/bin/gladmin -addr 127.0.0.1:7001 -ca $B/pub/ca.pem -admin-password-file $B/adminpw -password-file $B/pub/projpw || exit 1 ;;
 	valkey-always)
-		launch /usr/bin/valkey-server --port 6379 --bind 0.0.0.0 --protected-mode no --dir $D --appendonly yes --appendfsync always --save ''
+		launch /usr/bin/valkey-server --port 0 --tls-port 6379 --tls-cert-file $B/server.pem --tls-key-file $B/server.key --tls-ca-cert-file $B/pub/ca.pem --tls-auth-clients no --bind 0.0.0.0 --protected-mode no --dir $D --appendonly yes --appendfsync always --save ''
 		waitport 6379 || exit 1 ;;
 	etcd)
-		launch $B/bin/etcd --data-dir $D --listen-client-urls http://0.0.0.0:2379 --advertise-client-urls http://$(cat $B/ip):2379 --quota-backend-bytes 8589934592 --log-level warn
+		launch $B/bin/etcd --data-dir $D --cert-file $B/server.pem --key-file $B/server.key --listen-client-urls https://0.0.0.0:2379 --advertise-client-urls https://$(cat $B/ip):2379 --quota-backend-bytes 8589934592 --log-level warn
 		waitport 2379 || exit 1 ;;
 	pg)
 		chown postgres:postgres $D
 		"${PG[@]}" initdb -D $D --auth-local=trust --auth-host=reject > $STORE_DIR/initdb.log 2>&1 || { tail -5 $STORE_DIR/initdb.log; exit 1; }
+		install -o postgres -g postgres -m 0600 $B/server.pem $D/server.crt
+		install -o postgres -g postgres -m 0600 $B/server.key $D/server.key
 		cat $B/pg.conf >> $D/postgresql.conf
-		echo 'host all all samenet trust' >> $D/pg_hba.conf
+		printf 'ssl = on\nssl_cert_file = '"'"'server.crt'"'"'\nssl_key_file = '"'"'server.key'"'"'\n' >> $D/postgresql.conf
+		echo 'hostssl all all samenet trust' >> $D/pg_hba.conf
 		launch "${PG[@]}" postgres -D $D
 		waitport 5432 || exit 1
 		for _ in $(seq 60); do psql -h /tmp -U postgres -qc 'select 1' > /dev/null 2>&1 && break; sleep 0.5; done

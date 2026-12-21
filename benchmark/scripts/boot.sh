@@ -62,6 +62,7 @@ printf 'subjectAltName=IP:%s,IP:127.0.0.1\nextendedKeyUsage=serverAuth\n' $ip > 
 openssl x509 -req -in $B/server.csr -CA $B/pub/ca.pem -CAkey $B/ca.key -CAcreateserial -days 2 -out $B/server.pem -extfile $B/san.cnf
 head -c 24 /dev/urandom | base64 | tr -d '\n' > $B/adminpw
 head -c 24 /dev/urandom | base64 | tr -d '\n' > $B/pub/projpw
+cp $B/server.pem $B/server.key $B/pub/
 # gologdb hash reads the password from a terminal, which script supplies.
 (cat $B/adminpw; echo) | script -qec "$B/bin/gologdb hash > $B/adminhash" /dev/null > /dev/null
 [ -s $B/adminhash ]
