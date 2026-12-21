@@ -10,7 +10,7 @@ from typing import Literal, NamedTuple, Self
 
 PROTOCOL_VERSION = 1
 
-_GET, _MULTI_GET, _SCAN, _COUNT, _PUT, _DELETE, _TRANSACTION, _LEASE = range(1, 9)
+_GET, _MULTI_GET, _SCAN, _COUNT, _PUT, _DELETE, _TRANSACTION, _LEASE, _RANGE_SCAN, _RANGE_DELETE = range(1, 11)
 _SET_CREDENTIAL, _DELETE_CREDENTIAL, _LIST_CREDENTIALS, _DELETE_PROJECT_KEYS = range(16, 20)
 _OK, _REFUSED = 0, 1
 _KEYS_ONLY, _REVERSE, _RESUME = 1, 2, 4
@@ -62,6 +62,17 @@ class ServerError(Exception):
 
 def _bytes(content: bytes) -> bytes:
     return struct.pack(">I", len(content)) + content
+
+
+def _range(start: bytes, end: bytes | None) -> bytes:
+    return _bytes(start) + _bytes(b"" if end is None else end)
+
+
+def prefix_end(prefix: bytes) -> bytes | None:
+    """Returns the end key of the range of the keys that start with prefix, or None for the range of an empty
+    prefix or of a prefix of 0xff bytes alone, which has no upper bound."""
+    bound = prefix.rstrip(b"\xff")
+    return bound[:-1] + bytes([bound[-1] + 1]) if bound else None
 
 
 class _Fields:
@@ -190,16 +201,21 @@ class Client:
                     entries.append(None)
         return entries
 
-    def scan(
-        self, prefix: bytes = b"", reverse: bool = False, keys_only: bool = False, limit: int | None = None
+    def _entries(
+        self, opening: bytes, skipped: int, reverse: bool, keys_only: bool, limit: int | None
     ) -> Iterator[Entry]:
-        """Yields the entries whose keys start with prefix, in key order or its reverse, and at most limit of them
-        when limit is set. A keys-only scan yields each value as None. Each page reads the store at its own request."""
+        """Yields a scan's entries a page at a time. The request's opening holds the operation and its range, and
+        skipped is the length of the reply's fields before the more byte."""
         flags = (_KEYS_ONLY if keys_only else 0) | (_REVERSE if reverse else 0)
         after, more, yielded = b"", True, 0
         while more and yielded != limit:
-            page = 0xFFFFFFFF if limit is None else min(limit - yielded, 0xFFFFFFFF)
-            f = self._call(bytes([_SCAN]) + _bytes(prefix) + bytes([flags]) + _bytes(after) + struct.pack(">I", page))
+            f = self._call(
+                opening
+                + bytes([flags])
+                + _bytes(after)
+                + struct.pack(">I", 0xFFFFFFFF if limit is None else min(limit - yielded, 0xFFFFFFFF))
+            )
+            _ = f.take(skipped)
             more = f.byte() == 1
             for _ in range(f.uint32()):
                 key = f.bytes()
@@ -207,6 +223,25 @@ class Client:
                 yield Entry(key, None if keys_only else f.bytes(), version)
                 after, yielded = key, yielded + 1
             flags |= _RESUME
+
+    def scan(
+        self, prefix: bytes = b"", reverse: bool = False, keys_only: bool = False, limit: int | None = None
+    ) -> Iterator[Entry]:
+        """Yields the entries whose keys start with prefix, in key order or its reverse, and at most limit of them
+        when limit is set. A keys-only scan yields each value as None. Each page reads the store at its own request."""
+        return self._entries(bytes([_SCAN]) + _bytes(prefix), 0, reverse, keys_only, limit)
+
+    def scan_range(
+        self,
+        start: bytes = b"",
+        end: bytes | None = None,
+        reverse: bool = False,
+        keys_only: bool = False,
+        limit: int | None = None,
+    ) -> Iterator[Entry]:
+        """Yields the entries whose keys lie from start up to but not including end, where None leaves the range
+        without an upper bound, and otherwise as scan does."""
+        return self._entries(bytes([_RANGE_SCAN]) + _range(start, end), 8, reverse, keys_only, limit)
 
     def count(self, prefix: bytes = b"") -> int:
         """Returns the number of keys that start with prefix."""
@@ -245,6 +280,25 @@ class Client:
     def delete(self, key: bytes) -> int:
         """Removes the key and returns the sequence number of the removal."""
         return self._call(bytes([_DELETE]) + _bytes(key)).uint64()
+
+    def delete_range(self, start: bytes = b"", end: bytes | None = None, limit: int | None = None) -> int:
+        """Removes the keys from start up to but not including end, and returns their number. It sends requests that
+        each delete at most limit keys, at least 1 and by default the server's cap, each starting after the last key
+        deleted."""
+        if limit is not None and limit < 1:
+            raise ValueError("limit is at least 1.")
+        deleted, more = 0, True
+        while more:
+            f = self._call(
+                bytes([_RANGE_DELETE])
+                + _range(start, end)
+                + struct.pack(">I", 0xFFFFFFFF if limit is None else min(limit, 0xFFFFFFFF))
+            )
+            _ = f.uint64()
+            deleted += f.uint64()
+            more = f.byte() == 1
+            start = f.bytes() + b"\x00"
+        return deleted
 
     def transaction(
         self, conditions: Sequence[AtVersion | Absent], effects: Sequence[Put | Delete | Add]

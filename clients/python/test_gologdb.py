@@ -145,6 +145,58 @@ class ClientTest(unittest.TestCase):
         self.assertEqual(list(c.scan(b"x")), [])
         self.assertEqual(list(c.scan(limit=0)), [])
 
+    def test_range_scan(self) -> None:
+        c = self.client
+        megabyte = b"v" * (1 << 20)
+        keys = [b"k%02d" % number for number in range(20)] + [b"\xff", b"\xff\xff"]
+        versions = c.put_many([(key, megabyte) for key in keys])
+        expected = [gologdb.Entry(key, megabyte, version) for key, version in zip(keys, versions)]
+        self.assertEqual(list(c.scan_range()), expected)
+        self.assertEqual(list(c.scan_range(b"k05", b"k08")), expected[5:8])
+        self.assertEqual(list(c.scan_range(b"k18")), expected[18:])
+        self.assertEqual(list(c.scan_range(b"k18", reverse=True)), expected[:17:-1])
+        self.assertEqual(list(c.scan_range(b"k05", b"k08", reverse=True)), expected[7:4:-1])
+        self.assertEqual(list(c.scan_range(b"k05", b"k15", limit=3)), expected[5:8])
+        self.assertEqual(list(c.scan_range(b"k08", b"k05")), [])
+        self.assertEqual(list(c.scan_range(b"k05", b"k05")), [])
+        self.assertEqual(list(c.scan_range(b"\xff")), expected[20:])
+        self.assertEqual(
+            list(c.scan_range(b"k19", b"\xff\xff", keys_only=True))[:2],
+            [gologdb.Entry(b"k19", None, versions[19]), gologdb.Entry(b"\xff", None, versions[20])],
+        )
+        self.assertEqual(list(c.scan_range(limit=0)), [])
+        for prefix in (b"k1", b"k", b"\xff", b"", b"k1\xff"):
+            self.assertEqual(list(c.scan_range(prefix, gologdb.prefix_end(prefix))), list(c.scan(prefix)))
+        self.assertEqual(
+            [gologdb.prefix_end(prefix) for prefix in (b"a", b"a\xff", b"\xff", b"")], [b"b", b"b", None, None]
+        )
+
+    def test_delete_range(self) -> None:
+        c = self.client
+        keys = [b"k%02d" % number for number in range(25)]
+        _ = c.put_many([(key, b"") for key in keys])
+        self.assertEqual(c.delete_range(b"k20", b"k10"), 0)
+        self.assertEqual(c.delete_range(b"k05", b"k10", limit=2), 5)
+        self.assertEqual([entry.key for entry in c.scan()], keys[:5] + keys[10:])
+        self.assertEqual(c.delete_range(b"k15", limit=4), 10)
+        self.assertEqual([entry.key for entry in c.scan()], keys[:5] + keys[10:15])
+        self.assertEqual(c.delete_range(), 10)
+        self.assertEqual(list(c.scan()), [])
+        self.assertEqual(c.delete_range(), 0)
+        with self.assertRaises(ValueError):
+            _ = c.delete_range(limit=0)
+        _ = c.put_many([(b"", b""), (b"\x00", b""), (b"a", b""), (b"a\x00", b""), (b"a\x00\x00", b""), (b"b", b"")])
+        self.assertEqual(c.delete_range(limit=1), 6)
+        self.assertEqual(list(c.scan()), [])
+
+    def test_range_delete_stays_in_its_project(self) -> None:
+        _ = self.client.put_many([(b"a", b""), (b"\xff", b"")])
+        with self.connect("two", "the password of two") as two:
+            _ = two.put_many([(b"a", b""), (b"\xff", b"")])
+            self.assertEqual(two.delete_range(), 2)
+        self.assertEqual([entry.key for entry in self.client.scan_range(b"")], [b"a", b"\xff"])
+        self.assertEqual(self.client.delete_range(b"\xff"), 1)
+
     def test_counts(self) -> None:
         c = self.client
         _ = c.put_many([(b"a/1", b""), (b"a/2", b""), (b"b/1", b""), (b"c", b"")])
