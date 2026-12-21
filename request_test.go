@@ -41,6 +41,8 @@ func encodeRequest(r request) []byte {
 		return setCredentialRequest(string(r.key), string(r.value))
 	case opStream:
 		return streamRequest(r.segment, r.offset, r.value)
+	case opStreamSynchronous:
+		return synchronousStreamRequest(r.segment, r.offset, r.value, r.identity, r.storedSequence)
 	}
 	return []byte{r.operation}
 }
@@ -77,6 +79,8 @@ var definedRequests = [][]byte{
 	{opDeleteProjectKeys, 0, 0, 0, 1, 'n'},
 	streamRequest(0, 0, nil),
 	streamRequest(7, 1<<40, []byte("twelve bytes")),
+	synchronousStreamRequest(0, 0, nil, bytes.Repeat([]byte{1}, identityBytes), 0),
+	synchronousStreamRequest(7, 1<<40, []byte("twelve bytes"), bytes.Repeat([]byte{0xff}, identityBytes), 1<<63),
 }
 
 // These bodies each break one rule of the protocol.
@@ -85,7 +89,13 @@ var malformedRequests = map[string][]byte{
 	"the operation 0":                                          {0},
 	"the operation 14":                                         {14},
 	"a sequence request with a field":                          {opSequence, 0},
-	"the operation 21":                                         {21},
+	"the operation 22":                                         {22},
+	"a synchronous stream request without fields":              {opStreamSynchronous},
+	"a synchronous stream request without its sequence":        synchronousStreamRequest(0, 0, nil, make([]byte, identityBytes), 0)[:25],
+	"a synchronous stream request with a short identity":       append(synchronousStreamRequest(0, 0, nil, make([]byte, identityBytes), 0)[:25], make([]byte, 7+8)...),
+	"a synchronous stream request with a tail of 11 bytes":     synchronousStreamRequest(0, 12, []byte("eleven byte"), make([]byte, identityBytes), 0),
+	"a synchronous stream request with a byte at its end":      append(synchronousStreamRequest(0, 0, nil, make([]byte, identityBytes), 0), 0),
+	"an operation 20 body with an identity and a sequence":     append([]byte{opStream}, synchronousStreamRequest(0, 0, nil, make([]byte, identityBytes), 0)[1:]...),
 	"a stream request without fields":                          {opStream},
 	"a stream request with a tail of 11 bytes":                 streamRequest(0, 12, []byte("eleven byte")),
 	"a stream request with a tail of 13 bytes":                 streamRequest(0, 12, []byte("thirteen byte")),

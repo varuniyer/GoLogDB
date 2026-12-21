@@ -310,7 +310,7 @@ func TestTheReplicationCredentialSendsTheStreamAlone(t *testing.T) {
 	replication := login(t, address, nil, replicationName, replicationPassword)
 	replication.must(t, statusOK, streamRequest(0, 0, nil))
 	for _, body := range definedRequests {
-		if body[0] != opStream {
+		if !isStream(body[0]) {
 			replication.must(t, statusForbidden, body)
 		}
 	}

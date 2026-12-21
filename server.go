@@ -253,11 +253,11 @@ func (s *server) serveConnection(socket net.Conn) {
 			return
 		}
 		r := &next.request
-		administrative := r.operation >= opSetCredential && r.operation != opStream
+		administrative := r.operation >= opSetCredential && !isStream(r.operation)
 		switch {
-		case r.operation == opStream && from == s.credentials.replication:
+		case isStream(r.operation) && from == s.credentials.replication:
 			send(s.stream(r))
-		case r.operation == opStream || from == s.credentials.replication || administrative != (from == s.credentials.admin):
+		case isStream(r.operation) || from == s.credentials.replication || administrative != (from == s.credentials.admin):
 			send([]byte{statusForbidden})
 		case s.follower && !isRead(r.operation):
 			send([]byte{statusFollower})

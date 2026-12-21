@@ -25,7 +25,11 @@ func (s *server) stream(r *request) []byte {
 	}
 	reply := binary.BigEndian.AppendUint32([]byte{statusOK, read.State}, read.Segment)
 	reply = binary.BigEndian.AppendUint64(binary.BigEndian.AppendUint64(reply, uint64(read.Size)), read.Sequence)
-	return appendBytes(reply, read.Data)
+	reply = appendBytes(reply, read.Data)
+	if r.operation == opStreamSynchronous {
+		reply = append(reply, make([]byte, 1+4+4)...)
+	}
+	return reply
 }
 
 // readLog reads the log for a stream request while it holds one of the slots for chunks in memory.

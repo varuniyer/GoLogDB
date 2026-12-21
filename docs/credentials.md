@@ -20,7 +20,7 @@ gologdb hash > admin-password-hash
 
 ## The Replication Credential
 
-The credential named `replication` may send the stream request alone (see [Replication](replication.md)). Its password hash comes from the file that `-replication-password-hash` names, and the server admits it only from the networks that `-replication-networks` lists. The name fails from another address as the administrative name does.
+The credential named `replication` may send the stream requests alone, operations 20 and 21 (see [Replication](replication.md)). Its password hash comes from the file that `-replication-password-hash` names, and the server admits it only from the networks that `-replication-networks` lists. The name fails from another address as the administrative name does.
 
 ## Changes While the Server Runs
 

@@ -81,7 +81,7 @@ func TestAFollowerServesTheReadsOfItsPrimary(t *testing.T) {
 	admin := login(t, running.address, nil, adminName, adminPassword)
 	for _, body := range definedRequests {
 		switch {
-		case body[0] == opStream:
+		case isStream(body[0]):
 			reader.must(t, statusForbidden, body)
 		case body[0] >= opSetCredential:
 			admin.must(t, statusFollower, body)

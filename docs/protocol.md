@@ -22,6 +22,8 @@ A reply's body starts with a status byte:
 | 7 | Invalid | The request's fields are well formed and name something outside what the operation works on. The rest of the body is a sentence in UTF-8. Nothing changed. | stays open |
 | 8 | Failed | The store failed, and the server's log holds the error. A failed write is in the store or absent from it. | stays open |
 | 9 | Follower | The server follows another server, and the request is a write or an administrative operation. Nothing changed. | stays open |
+| 10 | Too Few Followers | The server waits for followers before it answers a write (see [Replication](replication.md)), and fewer than that many are in sync. Nothing changed, so the client may send the write again. | stays open |
+| 11 | Unconfirmed | The write is committed on the server, and the server's timeout passed before the followers that it waits for confirmed it. The rest of the body is the sequence number of the commit in 8 bytes. The write may be present or absent after a failover. | stays open |
 
 After a reply whose row says that the connection ends, the server closes the connection, and the frames behind that one stay unanswered.
 
@@ -209,3 +211,17 @@ The OK reply holds a state in 1 byte, the primary's segment number in 4 bytes, t
 - State 2 answers a request whose offset lies past the committed size, whose tail is other than 12 bytes at a positive offset, or whose tail differs from the primary's bytes before the offset. It carries no data.
 
 The server holds a request that would carry an empty data field for at most 5 seconds, and it answers at once when a commit or a compaction arrives. The reply is Malformed for a tail of another length than 0 or 12 bytes. A reply holds at most one chunk (see [Limits](limits.md)).
+
+## Synchronous Stream, Operation 21
+
+A follower that the primary counts for its writes sends this operation in place of operation 20 (see [Credentials](credentials.md) and [Replication](replication.md)).
+
+| Field | Content |
+| --- | --- |
+| the fields of operation 20 | the segment, the offset, and the tail |
+| 16 bytes | the follower's identity, random bytes that its first start made |
+| 8 bytes | the sequence number of the follower's own stored log, which the follower has synced |
+
+The OK reply holds the fields of operation 20, and then 1 byte for the follower's state, 4 bytes for the number of followers that a write waits for, and 4 bytes for the number of followers that the primary counts. The states are 0, not counted, 1, catching up, and 2, in sync. A primary that waits for zero followers answers 0 in all three fields.
+
+The reply is Malformed for a tail of another length than 0 or 12 bytes and for a body that holds fewer or more bytes than the fields.
