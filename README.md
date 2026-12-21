@@ -1,6 +1,6 @@
 # gologdb
 
-gologdb is a key-value store for one user, written in Go. It keeps its keys and values in an append-only log, and its code imports Go's standard library alone. A server puts the store on a network for several projects, each with a credential that reaches only its own keys, and a Python client speaks to it. Beyond get, put, and delete, it offers multi-get, keys-only prefix scan, count, grouped count, a get that skips an unchanged value, atomic batch, atomic add, and lease. CI checks that an acknowledged commit survives a power cut, on a model of the disk and on ext4 and XFS. Its index holds every key in memory.
+gologdb is a key-value store for one user, written in Go. It keeps its keys and values in an append-only log, and its code imports Go's standard library alone. A server puts the store on a network for several projects, each with a credential that reaches only its own keys, and a Python client speaks to it. Beyond get, put, and delete, it offers multi-key get, scan without values, count under a prefix, count grouped by a delimiter and by a length, get that skips an unchanged value, multi-key writes that apply together, add in the batch, and put with a time to live. CI checks that an acknowledged commit survives a power cut, on a model of the disk and on ext4 and XFS. Its index holds every key in memory.
 
 ## Quickstart
 
@@ -76,40 +76,68 @@ You need Go, Python, and a checkout of this repository. The steps run the server
 
 ## Comparison
 
-The table compares gologdb with etcd v3.7.5, FoundationDB 8.0.1, NATS JetStream key-value (nats-server v2.15.4), and TiKV v8.5.8, and the sources of every cell and the meaning of each row are in [Comparison](docs/comparison.md).
+The table compares gologdb with etcd v3.7.5, FoundationDB 8.0.1, NATS (nats-server v2.15.4 with nats.go v1.56.0), and TiKV v8.5.8. The page [Comparison](docs/comparison.md) holds the definition of each row, the source of each cell, and each server's language and way of running.
+
+### Reads
 
 | Row | gologdb | etcd | FoundationDB | NATS | TiKV |
 | --- | --- | --- | --- | --- | --- |
-| Multi-get | ✅ | ⚠️¹ | ❌ | ❌ | ✅ |
-| Keys-only prefix scan | ✅ | ✅ | ❌ | ⚠️² | ✅ |
-| Scan limit, reverse, resume | ✅ | ✅ | ✅ | ❌ | ✅ |
-| Count | ✅ | ✅ | ❌ | ❌ | ⚠️³ |
-| Grouped count | ✅ | ❌ | ❌ | ❌ | ❌ |
-| Get that skips an unchanged value | ✅ | ⚠️⁴ | ❌ | ❌ | ❌ |
-| Atomic batch | ✅ | ✅ | ⚠️⁵ | ⚠️⁶ | ⚠️⁷ |
-| Atomic add | ✅ | ❌ | ✅ | ❌ | ❌ |
-| Lease | ✅ | ⚠️⁸ | ❌ | ⚠️⁹ | ⚠️¹⁰ |
-| Credentials confined to a key prefix | ✅ | ✅ | ❌ | ⚠️¹¹ | ❌ |
-| Server in one program | ✅ | ✅ | ⚠️¹² | ✅ | ❌ |
-| Language | Go | Go | C++ | Go | Rust |
+| Multi-key get | ✅ | ✅ | ❌ | ❌ | ✅ |
+| Version with a read | ✅ | ✅ | ❌ | ✅ | ✅ |
+| Get that skips an unchanged value | ✅ | ✅ | ❌ | ❌ | ❌ |
+
+### Scans
+
+| Row | gologdb | etcd | FoundationDB | NATS | TiKV |
+| --- | --- | --- | --- | --- | --- |
+| Prefix scan | ✅ | ✅ | ✅ | ❌ | ✅ |
+| Scan without values | ✅ | ✅ | ❌ | ✅ | ✅ |
+| Scan limit | ✅ | ✅ | ✅ | ❌ | ✅ |
+| Reverse scan | ✅ | ✅ | ✅ | ❌ | ✅ |
+| Scan from a given key | ✅ | ✅ | ✅ | ❌ | ✅ |
+| More-keys flag | ✅ | ✅ | ✅ | ❌ | ❌ |
+
+### Counts
+
+| Row | gologdb | etcd | FoundationDB | NATS | TiKV |
+| --- | --- | --- | --- | --- | --- |
+| Count under a prefix | ✅ | ✅ | ❌ | ❌ | ✅ |
+| Count grouped by a delimiter | ✅ | ❌ | ❌ | ❌ | ❌ |
+| Count grouped by a length | ✅ | ❌ | ❌ | ❌ | ❌ |
+
+### Writes
+
+| Row | gologdb | etcd | FoundationDB | NATS | TiKV |
+| --- | --- | --- | --- | --- | --- |
+| Multi-key writes apply together | ✅ | ✅ | ✅ | ❌ | ✅ |
+| Condition on a key's version | ✅ | ✅ | ❌ | ✅ | ❌ |
+| Condition on a key's absence | ✅ | ✅ | ❌ | ✅ | ✅ |
+| Delete in the batch | ✅ | ✅ | ✅ | ❌ | ✅ |
+| Add in the batch | ✅ | ❌ | ✅ | ❌ | ❌ |
+| Conflict check of reads | ❌ | ❌ | ✅ | ❌ | ✅ |
+| Delete of a prefix | ❌ | ✅ | ✅ | ❌ | ✅ |
+
+### Leases
+
+| Row | gologdb | etcd | FoundationDB | NATS | TiKV |
+| --- | --- | --- | --- | --- | --- |
+| Put with a time to live | ✅ | ❌ | ❌ | ✅ | ✅ |
+| Expiry instant in the reply | ✅ | ❌ | ❌ | ❌ | ❌ |
+
+### Credentials
+
+| Row | gologdb | etcd | FoundationDB | NATS | TiKV |
+| --- | --- | --- | --- | --- | --- |
+| Credentials limited to a prefix | ✅ | ✅ | ❌ | ✅ | ❌ |
+
+### Servers
+
+| Row | gologdb | etcd | FoundationDB | NATS | TiKV |
+| --- | --- | --- | --- | --- | --- |
 | Replication | ❌ | ✅ | ✅ | ✅ | ✅ |
 
-1. etcd v3.7.5 reads several keys in one transaction that holds a Range request for each key.
-2. NATS with nats.go v1.56.0 lists key names through `ListKeysFiltered`, which takes subject filters in place of byte prefixes.
-3. TiKV v8.5.8 returns the number of keys in a range as the `total_kvs` field of its checksum call.
-4. etcd v3.7.5 compares a key's version in a transaction and returns a range when the comparison holds, which builds the read from the transaction.
-5. FoundationDB 8.0.1 checks the keys that a transaction reads for conflicts at commit.
-6. NATS with nats.go v1.56.0 creates a key only when it is absent and updates a key only at an expected revision, each for one key per call.
-7. TiKV v8.5.8 asserts in a transaction that a key is absent and offers that absence assertion for a key.
-8. etcd v3.7.5 grants a lease with a time to live in seconds and attaches keys to it by its identifier.
-9. NATS with nats.go v1.56.0 sets a time to live when it creates a key.
-10. TiKV v8.5.8 sets a time to live on a put and compares a key's previous value in a compare-and-swap.
-11. NATS with nats-server v2.15.4 grants permissions on subjects to each user, and a key becomes the subject `$KV.<bucket>.<key>`.
-12. FoundationDB 8.0.1 runs `fdbserver` under the `fdbmonitor` daemon.
+Among etcd, FoundationDB, NATS, and TiKV at the versions listed, only gologdb has ✅ in the rows for count grouped by a delimiter, count grouped by a length, and expiry instant in the reply.
 
-A ✅ means the store offers the feature, a ⚠️ means it offers the feature with the stated limit, and a ❌ means its operations lack the feature.
-
-Among etcd, FoundationDB, NATS JetStream key-value, and TiKV at the versions listed, only gologdb's cells read ✅ for a grouped count, a get that skips an unchanged value, and a lease, so its set of operations is one that none of them offers whole.
 
 ## Benchmark
 
