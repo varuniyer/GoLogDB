@@ -116,10 +116,12 @@ func TestReadLogStopsAtTheCommittedSize(t *testing.T) {
 	}
 }
 
-// TestChangedWakesAWaiter requires that a commit and a compaction each close the
+// TestChangedWakesAWaiter requires that a commit, a compaction, an appended chunk, and a replacement each close the
 // channel that Changed returned before them.
 func TestChangedWakesAWaiter(t *testing.T) {
-	primary, _ := openOn(newMemFS(nil), "d")
+	pm, fm := newMemFS(nil), newMemFS(nil)
+	primary, _ := openOn(pm, "d")
+	follower, _ := openOn(fm, "f")
 	closed := func(c <-chan struct{}) bool {
 		select {
 		case <-c:
@@ -134,7 +136,9 @@ func TestChangedWakesAWaiter(t *testing.T) {
 		act   func()
 	}{
 		{"a commit", primary, func() { commitStep(primary, step{changes: []change{{key: "a", value: []byte("1")}}}) }},
+		{"an appended chunk", follower, func() { pull(primary, follower, 1<<20) }},
 		{"a compaction", primary, func() { primary.Compact() }},
+		{"a replacement", follower, func() { pull(primary, follower, 1<<20) }},
 	} {
 		waiting := event.store.Changed()
 		if closed(waiting) {

@@ -1,0 +1,152 @@
+package store
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"os"
+)
+
+// checkRecords reads a chunk of whole records whose first record's checksum continues chain. It returns the
+// records and the chain and sequence number after them, where sequence is the number before them.
+func checkRecords(chunk []byte, segment, chain uint32, sequence uint64) (records []logRecord, after uint32, last uint64, err error) {
+	after, last = chain, sequence
+	good, err := readRecords(bytes.NewReader(chunk), segment, chain, int64(len(chunk)), func(r logRecord) error {
+		if !r.isMarker {
+			last = r.sequence
+		}
+		records, after = append(records, r), r.chain
+		return nil
+	})
+	if err == nil && good != int64(len(chunk)) {
+		err = fmt.Errorf("the chunk holds %d bytes, and its records end at %d", len(chunk), good)
+	}
+	return records, after, last, err
+}
+
+// AppendLog appends a chunk of the primary's records to the log, which they must continue. It checks every
+// record's checksum against the log's chain, and it leaves the log as it was for a chunk that fails a check. One
+// write holds the records up to each commit's record, so a power cut leaves a partly written record last.
+func (s *Store) AppendLog(chunk []byte) error {
+	s.writing.Lock()
+	defer s.writing.Unlock()
+	if s.failed != nil {
+		return s.failed
+	}
+	records, chain, sequence, err := checkRecords(chunk, s.segment, s.chain, s.sequence)
+	if err != nil || len(records) == 0 {
+		return err
+	}
+	start := 0
+	for i, r := range records {
+		if !r.isMarker || i == len(records)-1 {
+			if _, err := s.log.Write(chunk[start:r.end]); err != nil {
+				s.failed = err
+				return err
+			}
+			if err := s.log.Sync(); err != nil {
+				s.failed = err
+				return err
+			}
+			start = int(r.end)
+		}
+	}
+	s.reading.Lock()
+	for _, r := range records {
+		applyChanges(&s.keys, r.changes, r.offsets, s.size+r.start)
+	}
+	s.size, s.chain, s.sequence = s.size+int64(len(chunk)), chain, sequence
+	s.notify()
+	s.reading.Unlock()
+	return nil
+}
+
+// A Replacement is a segment that a follower receives in place of its own, because the primary compacted.
+// It holds the records in a temporary file and its own index until Finish swaps them in. One goroutine
+// uses it, and Store calls may run beside it.
+type Replacement struct {
+	store               *Store
+	segment             uint32
+	temporary           string
+	file                file
+	keys                index
+	size                int64
+	chain               uint32
+	sequence            uint64
+	tail                []byte
+	sawMarker, atMarker bool
+}
+
+// BeginReplacement starts a replacement by segment, which is the number of the primary's new segment.
+func (s *Store) BeginReplacement(segment uint32) (*Replacement, error) {
+	temporary := s.path(segment) + ".tmp"
+	opened, err := s.files.OpenFile(temporary, os.O_CREATE|os.O_TRUNC|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	return &Replacement{store: s, segment: segment, temporary: temporary, file: opened, keys: newIndex(), chain: segment}, nil
+}
+
+// Position returns the number of the segment, the bytes received, and the last 12 of them, which are what
+// a ReadLog request names to continue.
+func (r *Replacement) Position() (segment uint32, size int64, tail []byte) {
+	return r.segment, r.size, r.tail
+}
+
+func (r *Replacement) Append(chunk []byte) error {
+	records, chain, sequence, err := checkRecords(chunk, r.segment, r.chain, r.sequence)
+	if err != nil || len(records) == 0 {
+		return err
+	}
+	if _, err := r.file.Write(chunk); err != nil {
+		return err
+	}
+	for _, record := range records {
+		applyChanges(&r.keys, record.changes, record.offsets, r.size+record.start)
+		r.sawMarker, r.atMarker = r.sawMarker || record.isMarker, record.isMarker
+	}
+	r.size, r.chain, r.sequence, r.tail = r.size+int64(len(chunk)), chain, sequence, bytes.Clone(chunk[len(chunk)-headerBytes:])
+	return nil
+}
+
+// Complete reports whether the bytes received end at a marker after the first marker, which is a state
+// that the primary acknowledged.
+func (r *Replacement) Complete() bool { return r.sawMarker && r.atMarker }
+
+func (r *Replacement) Abort() {
+	r.file.Close()
+	r.store.files.Remove(r.temporary)
+}
+
+// Finish syncs the new segment, renames it into place, and makes it the store's log in place of the old
+// segment. A failure before the rename leaves the store as it was, and one after it stops the store.
+func (r *Replacement) Finish() error {
+	if !r.Complete() {
+		return errors.New("the replacement ends before a marker")
+	}
+	s := r.store
+	s.writing.Lock()
+	defer s.writing.Unlock()
+	if s.failed != nil {
+		return s.failed
+	}
+	err := r.file.Sync()
+	if err == nil {
+		if err = s.files.Rename(r.temporary, s.path(r.segment)); err == nil {
+			err = s.files.SyncDirectory(s.directory)
+		}
+	}
+	if err != nil {
+		r.file.Close()
+		s.failed = err
+		return err
+	}
+	s.reading.Lock()
+	old, obsolete := s.log, s.path(s.segment)
+	s.log, s.keys, s.segment, s.size, s.chain, s.sequence = r.file, r.keys, r.segment, r.size, r.chain, r.sequence
+	s.notify()
+	s.reading.Unlock()
+	old.Close()
+	s.files.Remove(obsolete)
+	return s.files.SyncDirectory(s.directory)
+}
