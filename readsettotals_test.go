@@ -1,0 +1,89 @@
+package main
+
+import (
+	"fmt"
+	"math/rand/v2"
+	"strconv"
+	"sync"
+	"testing"
+	"time"
+)
+
+func checkTotals(values map[string]string) error {
+	sum, accounts, counted := 0, 0, -1
+	for key, text := range values {
+		value, err := strconv.Atoi(text)
+		if err != nil || value < 0 {
+			return fmt.Errorf("%s holds %q", key, text)
+		}
+		if key == slotKey(accountSlots) {
+			counted = value
+		} else {
+			sum, accounts = sum+value, accounts+1
+		}
+	}
+	if sum != openedAccounts*initialBalance || accounts != counted {
+		return fmt.Errorf("the balances hold %d in %d accounts, and n holds %d", sum, accounts, counted)
+	}
+	return nil
+}
+
+// TestConcurrentTransfersKeepTheSum requires the invariants at every committed snapshot and at the end.
+func TestConcurrentTransfersKeepTheSum(t *testing.T) {
+	const clients, writesOfEach = 16, 25
+	_, address := startServer(t, nil, keepLimits)
+	setup := newProject(t, address, nil, "one")
+	for slot := range openedAccounts {
+		setup.must(t, statusOK, putRequest(slotKey(slot), fmt.Sprint(initialBalance)))
+	}
+	setup.must(t, statusOK, putRequest(slotKey(accountSlots), fmt.Sprint(openedAccounts)))
+	var mu sync.Mutex
+	applied, refused, snapshots := map[int]int{}, 0, 0
+	var running sync.WaitGroup
+	started := time.Now()
+	for client := range clients {
+		x := &transactor{t: t, c: login(t, address, nil, "one", "one password"), random: rand.New(rand.NewPCG(uint64(client), 3)), started: started}
+		running.Go(func() {
+			for written := 0; written < writesOfEach; {
+				typeOfTransaction := x.random.IntN(typesOfTransaction)
+				done, ok := x.run(typeOfTransaction)
+				if !ok {
+					return
+				}
+				mu.Lock()
+				switch {
+				case !done.applied:
+					refused++
+				case len(done.writes) > 0:
+					written++
+					applied[typeOfTransaction]++
+				case typeOfTransaction == snapshotByPoints:
+					snapshots++
+					values := map[string]string{}
+					for _, o := range done.reads {
+						if o.found {
+							values[slotKey(o.slot)] = o.value
+						}
+					}
+					if err := checkTotals(values); err != nil {
+						t.Errorf("a committed snapshot: %v", err)
+					}
+				}
+				mu.Unlock()
+			}
+		})
+	}
+	running.Wait()
+	values := map[string]string{}
+	listed := setup.scan(t, "", 0, "", everything)
+	for i, key := range listed.keys {
+		values[key] = listed.values[i]
+	}
+	if err := checkTotals(values); err != nil {
+		t.Fatal(err)
+	}
+	if applied[transferByPoints] == 0 || applied[transferByRange] == 0 || applied[openOrClose] == 0 || snapshots == 0 || refused == 0 {
+		t.Fatalf("the clients applied %v transactions with writes and %d snapshots, and %d were refused", applied, snapshots, refused)
+	}
+	t.Logf("The clients applied %v transactions with writes, committed %d snapshots, and met %d refusals.", applied, snapshots, refused)
+}
