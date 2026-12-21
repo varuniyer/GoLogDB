@@ -214,6 +214,23 @@ The server reads each value into its reply and keeps one reply buffer of at most
 
 Memory still swells under load: C at 256 threads peaks at 217 MB against a live heap of about 100 MB.
 
+## Synchronous Writes
+
+`TestMeasureSynchronousWrites` in the server's package runs a primary with and without `-synchronous-followers 1` and a follower of it in the same process, over plain TCP on the loopback interface. The runs happened on 2026-12-21 on the development machine, a virtual machine with 2 processors. Each cell is one run, and the Ratio column divides the two rates of a row. Each run wrote 100-byte values for 3 seconds from 1, 64, or 256 connections. The disk rows kept both stores on the machine's XFS root, where a 4 KiB append and sync took 0.24 milliseconds at the median, and the memory rows kept them on tmpfs, where a sync costs nothing.
+
+| Store location | Connections | Rate without the follower | Rate with it | Ratio |
+| --- | --- | --- | --- | --- |
+| Disk | 1 | 224 | 143 | 0.64 |
+| Disk | 64 | 11,336 | 8,356 | 0.74 |
+| Disk | 256 | 38,704 | 26,651 | 0.69 |
+| Memory | 1 | 355 | 337 | 0.95 |
+| Memory | 64 | 17,174 | 15,426 | 0.90 |
+| Memory | 256 | 48,995 | 42,027 | 0.86 |
+
+The median latency at 1 connection rose from 3.4 to 5.5 milliseconds on disk and from 2.4 to 2.6 milliseconds in memory. The loopback runs measure the server and the client with a network round trip of zero length, and the tmpfs runs measure the store with sync calls that return at once.
+
+The compaction run loaded 64 MiB of 256 KiB values and wrote 1000-byte values from 8 connections while one compaction ran. The 99th-percentile latency of the writes that overlapped the compaction rose from 119 to 198 milliseconds on disk and from 115 to 199 milliseconds in memory (see [Restarts and Compactions](replication.md#restarts-and-compactions)). Between 8 and 16 writes overlapped each compaction.
+
 ## Errors
 
 The go-ycsb runs above let in-flight operations finish (go-ycsb's `finishoperations`) and retry Badger conflicts, and they reported zero errors. Without those two settings, go-ycsb counts errors from two sources. The extended runs recorded 5 failed batch conditions for the `extended` way at 64 threads.
@@ -222,5 +239,7 @@ The go-ycsb runs above let in-flight operations finish (go-ycsb's `finishoperati
 - Badger's workload A, B, and F runs at 64 threads counted 30 to 41 `Transaction Conflict. Please retry` errors, because the binding's update reads and writes a record in one optimistic transaction and gives up on a conflict. The patch retries on `badger.ErrConflict`.
 
 ## Rerunning
+
+`GOLOGDB_MEASURE=1 TMPDIR=DIRECTORY go test -run TestMeasureSynchronousWrites -v .` in the server's package runs the synchronous-write measurements on the directory's file system.
 
 The scripts in `benchmark/scripts` start the instances and run each plan, and `benchmark/results/ycsb.csv` and `benchmark/results/extended.csv` summarize the console results. The go-ycsb bindings are in `benchmark/ycsb`, and `benchmark/go-ycsb.patch` holds the changes to go-ycsb that the runs used. The server and its protocol are documented in [Protocol](protocol.md) and [Credentials](credentials.md).
