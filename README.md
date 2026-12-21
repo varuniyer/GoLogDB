@@ -76,58 +76,58 @@ You need Go, Python, and a checkout of this repository. The steps run the server
 
 ## Comparison
 
-The table compares gologdb with etcd v3.7.5, FoundationDB 8.0.1, NATS (nats-server v2.15.4 with nats.go v1.56.0), and TiKV v8.5.8. The page [Comparison](docs/comparison.md) holds the definition of each row, the source of each cell, and each server's language and way of running.
+The table compares gologdb with etcd v3.7.5, FoundationDB 8.0.1, and TiKV v8.5.8. The page [Comparison](docs/comparison.md) holds the definition of each row, the source of each cell, and each server's language and way of running.
 
 ### Reads
 
-| Row | gologdb | etcd | FoundationDB | NATS | TiKV |
-| --- | --- | --- | --- | --- | --- |
-| Version with a read | ✅ | ✅ | ❌ | ✅ | ✅ |
+| Row | gologdb | etcd | FoundationDB | TiKV |
+| --- | --- | --- | --- | --- |
+| Version with a read | ✅ | ✅ | ❌ | ✅ |
 
 ### Scans
 
-| Row | gologdb | etcd | FoundationDB | NATS | TiKV |
-| --- | --- | --- | --- | --- | --- |
-| Range scan | ❌ | ✅ | ✅ | ❌ | ✅ |
-| Scan without values | ✅ | ✅ | ❌ | ✅ | ✅ |
-| Scan limit | ✅ | ✅ | ✅ | ❌ | ✅ |
-| Reverse scan | ✅ | ✅ | ✅ | ❌ | ✅ |
-| Scan from a named key | ✅ | ✅ | ✅ | ❌ | ✅ |
-| More-keys flag | ✅ | ✅ | ✅ | ❌ | ❌ |
+| Row | gologdb | etcd | FoundationDB | TiKV |
+| --- | --- | --- | --- | --- |
+| Range scan | ❌ | ✅ | ✅ | ✅ |
+| Scan without values | ✅ | ✅ | ❌ | ✅ |
+| Scan limit | ✅ | ✅ | ✅ | ✅ |
+| Reverse scan | ✅ | ✅ | ✅ | ✅ |
+| Scan from a named key | ✅ | ✅ | ✅ | ✅ |
+| More-keys flag | ✅ | ✅ | ✅ | ❌ |
 
 ### Counts
 
-| Row | gologdb | etcd | FoundationDB | NATS | TiKV |
-| --- | --- | --- | --- | --- | --- |
-| Count of keys | ✅ | ✅ | ❌ | ❌ | ✅ |
-| Count grouped by a delimiter | ✅ | ❌ | ❌ | ❌ | ❌ |
-| Count grouped by a length | ✅ | ❌ | ❌ | ❌ | ❌ |
+| Row | gologdb | etcd | FoundationDB | TiKV |
+| --- | --- | --- | --- | --- |
+| Count of keys | ✅ | ✅ | ❌ | ✅ |
+| Count grouped by a delimiter | ✅ | ❌ | ❌ | ❌ |
+| Count grouped by a length | ✅ | ❌ | ❌ | ❌ |
 
 ### Writes
 
-| Row | gologdb | etcd | FoundationDB | NATS | TiKV |
-| --- | --- | --- | --- | --- | --- |
-| Multi-key writes apply together | ✅ | ✅ | ✅ | ❌ | ✅ |
-| Condition on a key's version | ✅ | ✅ | ❌ | ✅ | ❌ |
-| Delete in the batch | ✅ | ✅ | ✅ | ❌ | ✅ |
-| Add in the batch | ✅ | ❌ | ✅ | ❌ | ❌ |
-| Conflict check of reads | ❌ | ❌ | ✅ | ❌ | ✅ |
-| Delete of a range | ❌ | ✅ | ✅ | ❌ | ✅ |
+| Row | gologdb | etcd | FoundationDB | TiKV |
+| --- | --- | --- | --- | --- |
+| Multi-key writes apply together | ✅ | ✅ | ✅ | ✅ |
+| Condition on a key's version | ✅ | ✅ | ❌ | ❌ |
+| Delete in the batch | ✅ | ✅ | ✅ | ✅ |
+| Add in the batch | ✅ | ❌ | ✅ | ❌ |
+| Conflict check of reads | ❌ | ❌ | ✅ | ✅ |
+| Delete of a range | ❌ | ✅ | ✅ | ✅ |
 
 ### Leases
 
-| Row | gologdb | etcd | FoundationDB | NATS | TiKV |
-| --- | --- | --- | --- | --- | --- |
-| Put with a time to live | ✅ | ❌ | ❌ | ✅ | ✅ |
-| Expiry instant in the reply | ✅ | ❌ | ❌ | ❌ | ❌ |
+| Row | gologdb | etcd | FoundationDB | TiKV |
+| --- | --- | --- | --- | --- |
+| Put with a time to live | ✅ | ❌ | ❌ | ✅ |
+| Expiry instant in the reply | ✅ | ❌ | ❌ | ❌ |
 
 ### Servers
 
-| Row | gologdb | etcd | FoundationDB | NATS | TiKV |
-| --- | --- | --- | --- | --- | --- |
-| Replication | ❌ | ✅ | ✅ | ✅ | ✅ |
+| Row | gologdb | etcd | FoundationDB | TiKV |
+| --- | --- | --- | --- | --- |
+| Replication | ❌ | ✅ | ✅ | ✅ |
 
-Among etcd, FoundationDB, NATS, and TiKV at the versions listed, only gologdb has ✅ in the rows for count grouped by a delimiter, count grouped by a length, and expiry instant in the reply.
+Among etcd, FoundationDB, and TiKV at the versions listed, only gologdb has ✅ in the rows for count grouped by a delimiter, count grouped by a length, and expiry instant in the reply.
 
 
 ## Benchmark

@@ -9,12 +9,11 @@ This page holds the definitions, the sources, and the deployment facts behind th
 | gologdb | this repository's `main` | the pages of docs/ named in the gologdb table |
 | etcd | v3.7.5 | `rpc.proto`, `kv.proto`, and `auth.proto` at that tag, and the quickstart and hardware pages of the v3.7 documentation at commit `d9d123f` of etcd-io/website |
 | FoundationDB | 8.0.1 | the documentation's source at that tag, which GitHub marks a prerelease |
-| NATS | nats-server v2.15.4 and nats.go v1.56.0 | `jetstream/kv.go` at nats.go v1.56.0, ADR-8 at commit `f1d30a5` of nats-architecture-and-design, and nats.docs at commit `f115bec` |
 | TiKV | v8.5.8 | `etc/config-template.toml` and `README.md` at that tag, and kvproto at commit `07aa8c6`, the revision that `Cargo.lock` of that tag names |
 
 ## Rows
 
-A row is one fact. A cell is ✅ only when a primary source documents the fact as a feature of the store's API, which means a field, a call, an option, or a transaction idiom that the documentation names for that purpose. A cell is ❌ when the store's whole documented API offers no such feature. A row that this rule leaves open for any of the five stores is left out of the table.
+A row is one fact. A cell is ✅ only when a primary source documents the fact as a feature of the store's API, which means a field, a call, an option, or a transaction idiom that the documentation names for that purpose. A cell is ❌ when the store's whole documented API offers no such feature. A row that this rule leaves open for any of the four stores is left out of the table.
 
 ### Reads
 
@@ -62,7 +61,6 @@ The README leaves out facts that are values and not properties.
 | gologdb | Go | one program, `gologdb` | [Server](server.md) |
 | etcd | Go | one program, `etcd`, as "a single-member cluster" | [quickstart L7](https://github.com/etcd-io/website/blob/d9d123fa7a4fb356e453f317f498d17bf22634f5/content/en/docs/v3.7/quickstart.md?plain=1#L7) |
 | FoundationDB | C++ | `fdbserver` "run and monitored" by the `fdbmonitor` daemon | [configuration.rst L183](https://github.com/apple/foundationdb/blob/8.0.1/documentation/sphinx/source/configuration.rst#L183) |
-| NATS | Go | one program, `nats-server -js`, with JetStream "built into the NATS server" | [getting started L3](https://github.com/nats-io/nats.docs/blob/f115becf6563e3bbe16bb94cbf87bfceb84199c1/using-nats/jetstream/getting_started/README.md?plain=1#L3) |
 | TiKV | Rust | "run separately with PD, which is the minimal deployment required" | [README L83](https://github.com/tikv/tikv/blob/v8.5.8/README.md?plain=1#L83) |
 
 The languages are the primary languages that GitHub reports for each repository.
@@ -138,30 +136,6 @@ The languages are the primary languages that GitHub reports for each repository.
 | Put with a time to live | ❌ | [api-python.rst L915](https://github.com/apple/foundationdb/blob/8.0.1/documentation/sphinx/source/api-python.rst#L915) | `Transaction.set` takes a key and a value |
 | Expiry instant in the reply | ❌ | [api-python.rst L915](https://github.com/apple/foundationdb/blob/8.0.1/documentation/sphinx/source/api-python.rst#L915) | `Transaction.set` takes a key and a value |
 | Replication | ✅ | [configuration.rst L416](https://github.com/apple/foundationdb/blob/8.0.1/documentation/sphinx/source/configuration.rst#L416) | "FoundationDB replicates data to three machines" |
-
-## NATS
-
-| Row | Cell | Source | Words or API name |
-| --- | --- | --- | --- |
-| Version with a read | ✅ | [kv.go L368](https://github.com/nats-io/nats.go/blob/v1.56.0/jetstream/kv.go#L368) | `Revision()` of an entry |
-| Range scan | ❌ | [kv.go L180](https://github.com/nats-io/nats.go/blob/v1.56.0/jetstream/kv.go#L180) | `Keys` and `ListKeys` take filters |
-| Scan without values | ✅ | [kv.go L191](https://github.com/nats-io/nats.go/blob/v1.56.0/jetstream/kv.go#L191) | `ListKeysFiltered` returns key names |
-| Scan limit | ❌ | [kv.go L180](https://github.com/nats-io/nats.go/blob/v1.56.0/jetstream/kv.go#L180) | `Keys` and `ListKeys` return every key |
-| Reverse scan | ❌ | [kv.go L180](https://github.com/nats-io/nats.go/blob/v1.56.0/jetstream/kv.go#L180) | `Keys` and `ListKeys` return keys in one order |
-| Scan from a named key | ❌ | [kv.go L180](https://github.com/nats-io/nats.go/blob/v1.56.0/jetstream/kv.go#L180) | `Keys` and `ListKeys` start at the first key |
-| More-keys flag | ❌ | [kv.go L180](https://github.com/nats-io/nats.go/blob/v1.56.0/jetstream/kv.go#L180) | `Keys` returns the whole list of names |
-| Count of keys | ❌ | [kv.go L316](https://github.com/nats-io/nats.go/blob/v1.56.0/jetstream/kv.go#L316) | `Values` counts "how many messages are in the bucket" |
-| Count grouped by a delimiter | ❌ | [kv.go L316](https://github.com/nats-io/nats.go/blob/v1.56.0/jetstream/kv.go#L316) | `Status` returns one count for the bucket |
-| Count grouped by a length | ❌ | [kv.go L316](https://github.com/nats-io/nats.go/blob/v1.56.0/jetstream/kv.go#L316) | `Status` returns one count for the bucket |
-| Multi-key writes apply together | ❌ | [kv.go L95](https://github.com/nats-io/nats.go/blob/v1.56.0/jetstream/kv.go#L95) | `Put`, `Create`, `Update`, and `Delete` take one key |
-| Condition on a key's version | ✅ | [kv.go L129](https://github.com/nats-io/nats.go/blob/v1.56.0/jetstream/kv.go#L129) | `Update` with the expected revision |
-| Delete in the batch | ❌ | [kv.go L139](https://github.com/nats-io/nats.go/blob/v1.56.0/jetstream/kv.go#L139) | `Delete` takes one key |
-| Add in the batch | ❌ | [kv.go L95](https://github.com/nats-io/nats.go/blob/v1.56.0/jetstream/kv.go#L95) | the interface holds `Put`, `Create`, `Update`, `Delete`, and `Purge` |
-| Conflict check of reads | ❌ | [kv.go L95](https://github.com/nats-io/nats.go/blob/v1.56.0/jetstream/kv.go#L95) | the interface holds single-key calls |
-| Delete of a range | ❌ | [kv.go L139](https://github.com/nats-io/nats.go/blob/v1.56.0/jetstream/kv.go#L139) | `Delete` and `Purge` take one key |
-| Put with a time to live | ✅ | [ADR-8 L436](https://github.com/nats-io/nats-architecture-and-design/blob/f1d30a50839016f75dab0522db20f7723e7e1287/adr/ADR-8.md?plain=1#L436) and [kv.go L1063](https://github.com/nats-io/nats.go/blob/v1.56.0/jetstream/kv.go#L1063) | "per-key TTL settings", and `Create` with a TTL option |
-| Expiry instant in the reply | ❌ | [kv.go L1063](https://github.com/nats-io/nats.go/blob/v1.56.0/jetstream/kv.go#L1063) | `Create` returns a revision |
-| Replication | ✅ | [JetStream concepts L5](https://github.com/nats-io/nats.docs/blob/f115becf6563e3bbe16bb94cbf87bfceb84199c1/nats-concepts/jetstream/README.md?plain=1#L5) | "you can enable data replication" |
 
 ## TiKV
 
