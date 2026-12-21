@@ -17,6 +17,7 @@ _GET, _MULTI_GET, _SCAN, _COUNT, _PUT, _DELETE, _TRANSACTION, _LEASE, _RANGE_SCA
 _PUT_RETURNING_PREVIOUS, _DELETE_RETURNING_PREVIOUS = 12, 13
 _SET_CREDENTIAL, _DELETE_CREDENTIAL, _LIST_CREDENTIALS, _DELETE_PROJECT_KEYS = range(16, 20)
 _OK, _REFUSED = 0, 1
+_TOO_FEW_FOLLOWERS, _UNCONFIRMED = 10, 11
 _KEYS_ONLY, _REVERSE, _RESUME = 1, 2, 4
 _AT_VERSION, _ABSENT, _RANGE_CONDITION, _AT_VALUE = 0, 1, 2, 3
 # The most conditions of each kind that one transaction request may hold.
@@ -95,6 +96,25 @@ class ServerError(Exception):
     def __init__(self, status: int, text: str) -> None:
         super().__init__("The server answered the status %d. %s" % (status, text))
         self.status = status
+
+
+class TooFewFollowers(ServerError):
+    """The primary refused a write before it committed it, because fewer followers are in sync than its
+    -synchronous-followers flag requires."""
+
+    def __init__(self, text: str) -> None:
+        super().__init__(_TOO_FEW_FOLLOWERS, text)
+
+
+class UnconfirmedWrite(ServerError):
+    """The primary committed a write, and the required followers did not confirm it within -synchronous-timeout.
+    The write stays committed, and a failover may lose it. sequence is the commit's sequence number."""
+
+    sequence: int
+
+    def __init__(self, sequence: int) -> None:
+        super().__init__(_UNCONFIRMED, "The write is committed through sequence number %d." % sequence)
+        self.sequence = sequence
 
 
 def _bytes(content: bytes) -> bytes:
@@ -219,6 +239,10 @@ class Client:
         reply = self._reader.read(length)
         if length < 1 or len(reply) != length:
             raise ConnectionError("The server ended the connection inside a reply.")
+        if reply[0] == _TOO_FEW_FOLLOWERS:
+            raise TooFewFollowers(reply[1:].decode(errors="replace"))
+        if reply[0] == _UNCONFIRMED:
+            raise UnconfirmedWrite(int.from_bytes(reply[1:9], "big"))
         if reply[0] > _REFUSED:
             raise ServerError(reply[0], reply[1:].decode(errors="replace"))
         return _Fields(reply)
