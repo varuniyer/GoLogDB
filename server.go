@@ -29,6 +29,7 @@ const (
 	concurrentStreamReads  = 4
 	maxStreamReplyBytes    = 128 << 20
 	scanPage               = 1024
+	maxKeptReplyBytes      = 256 << 10
 	deletedKeysPerCommit   = 4096
 	maxRangeDeleteKeys     = 100_000
 )
@@ -177,10 +178,15 @@ func readFrame(reader *bufio.Reader, most uint32) (body []byte, tooLarge bool, e
 // request frame with one reply frame, in the order of the requests.
 func (s *server) serveConnection(socket net.Conn) {
 	reader, writer := bufio.NewReaderSize(socket, 64<<10), bufio.NewWriterSize(socket, 64<<10)
+	var length [4]byte
 	send := func(reply []byte) {
-		writer.Write(binary.BigEndian.AppendUint32(nil, uint32(len(reply))))
+		binary.BigEndian.PutUint32(length[:], uint32(len(reply)))
+		writer.Write(length[:])
 		writer.Write(reply)
 	}
+	// replies is the buffer that the next read's reply starts in. send copies a reply or writes it
+	// out before it returns, so a reply that send has taken holds nothing that anyone keeps.
+	var replies []byte
 	socket.SetDeadline(time.Now().Add(s.limits.authenticationDeadline))
 	hello, tooLarge, err := readFrame(reader, maxHelloBytes)
 	if err != nil {
@@ -240,7 +246,13 @@ func (s *server) serveConnection(socket net.Conn) {
 		case administrative:
 			send(s.administer(r, from))
 		case isRead(r.operation):
-			send(s.read(r, from))
+			reply := s.read(r, from, replies[:0])
+			send(reply)
+			if cap(reply) <= maxKeptReplyBytes {
+				replies = reply
+			} else {
+				replies = nil
+			}
 		case isWrite(r.operation):
 			// The writes that are whole in the reader's buffer behind this one join its submission, up
 			// to the next frame of another type.
@@ -295,8 +307,9 @@ func readRequest(reader *bufio.Reader) *incoming {
 }
 
 // read answers a request that changes nothing, from one state of the store.
-func (s *server) read(r *request, from *credential) (reply []byte) {
-	reply = []byte{statusOK}
+// The reply starts in the buffer that the caller passes, which it may extend.
+func (s *server) read(r *request, from *credential, buffer []byte) (reply []byte) {
+	reply = append(buffer, statusOK)
 	err := s.store.View(func(reader store.Reader) error {
 		switch r.operation {
 		case opGet:
@@ -328,25 +341,27 @@ func (s *server) read(r *request, from *credential) (reply []byte) {
 				binary.BigEndian.PutUint32(reply[start+10:], uint32(len(reply)-start-14))
 			}
 		case opMultiGet:
-			var answers []byte
+			// The reply is the status, the flag that more keys remain, the count, and the answers.
+			start := len(reply)
+			reply = append(reply, 0, 0, 0, 0, 0)
 			answered := 0
-			for ; answered < len(r.keys) && (answered == 0 || len(answers) < maxReplyBytes); answered++ {
-				start := len(answers)
-				answers = append(answers, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
-				extended, version, found, err := reader.AppendValue(answers, from.stored(r.keys[answered]))
+			for ; answered < len(r.keys) && (answered == 0 || len(reply)-start < maxReplyBytes); answered++ {
+				answerAt := len(reply)
+				reply = append(reply, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+				extended, version, found, err := reader.AppendValue(reply, from.stored(r.keys[answered]))
 				if err != nil {
 					return err
 				}
 				if found {
-					answers = extended
-					binary.BigEndian.PutUint64(answers[start+1:], version)
-					binary.BigEndian.PutUint32(answers[start+9:], uint32(len(answers)-start-13))
+					reply = extended
+					binary.BigEndian.PutUint64(reply[answerAt+1:], version)
+					binary.BigEndian.PutUint32(reply[answerAt+9:], uint32(len(reply)-answerAt-13))
 				} else {
-					answers = append(answers[:start], 0)
+					reply = append(reply[:answerAt], 0)
 				}
 			}
-			reply = append(reply, asByte(answered < len(r.keys)))
-			reply = append(binary.BigEndian.AppendUint32(reply, uint32(answered)), answers...)
+			reply[start] = asByte(answered < len(r.keys))
+			binary.BigEndian.PutUint32(reply[start+1:], uint32(answered))
 		case opScan, opRangeScan:
 			selected := store.Range{Reverse: r.flags&flagReverse != 0, Resume: r.flags&flagResume != 0}
 			if r.operation == opScan {
@@ -359,9 +374,11 @@ func (s *server) read(r *request, from *credential) (reply []byte) {
 			if selected.Resume {
 				selected.After = from.stored(r.after)
 			}
-			var listed []byte
+			// The reply is the status, the flag that more keys remain, the count, and the listed entries.
+			start := len(reply)
+			reply = append(reply, 0, 0, 0, 0, 0)
 			count, more := uint32(0), true
-			for more && len(listed) < maxReplyBytes && count < r.limit {
+			for more && len(reply)-start < maxReplyBytes && count < r.limit {
 				// The keys come from the index a page at a time, and each value is read only while
 				// the reply has room.
 				entries, following, err := reader.Scan(selected, true, min(scanPage, int(r.limit-count)))
@@ -370,20 +387,20 @@ func (s *server) read(r *request, from *credential) (reply []byte) {
 				}
 				more = following
 				for _, entry := range entries {
-					if len(listed) >= maxReplyBytes {
+					if len(reply)-start >= maxReplyBytes {
 						more = true
 						break
 					}
-					listed = binary.BigEndian.AppendUint64(appendBytes(listed, entry.Key[len(from.prefix):]), entry.Version)
+					reply = binary.BigEndian.AppendUint64(appendBytes(reply, entry.Key[len(from.prefix):]), entry.Version)
 					if r.flags&flagKeysOnly == 0 {
-						valueAt := len(listed)
-						listed = append(listed, 0, 0, 0, 0)
-						extended, _, _, err := reader.AppendValue(listed, entry.Key)
+						valueAt := len(reply)
+						reply = append(reply, 0, 0, 0, 0)
+						extended, _, _, err := reader.AppendValue(reply, entry.Key)
 						if err != nil {
 							return err
 						}
-						listed = extended
-						binary.BigEndian.PutUint32(listed[valueAt:], uint32(len(listed)-valueAt-4))
+						reply = extended
+						binary.BigEndian.PutUint32(reply[valueAt:], uint32(len(reply)-valueAt-4))
 					}
 					count++
 					selected.Resume, selected.After = true, entry.Key
@@ -393,8 +410,8 @@ func (s *server) read(r *request, from *credential) (reply []byte) {
 				// A scan of at most zero keys still reports whether its range holds a key.
 				_, more, _ = reader.Scan(selected, true, 0)
 			}
-			reply = append(reply, asByte(more))
-			reply = append(binary.BigEndian.AppendUint32(reply, count), listed...)
+			reply[start] = asByte(more)
+			binary.BigEndian.PutUint32(reply[start+1:], count)
 		case opCount:
 			prefix := from.stored(r.key)
 			var groups []store.Group

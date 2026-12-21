@@ -32,6 +32,7 @@ The server leaves the Go runtime's memory limit at its default, which is unlimit
 - Under 64 to 256 concurrent connections, the heap grew by 250 to 330 MB before a collection ran. The collector's trace in one run showed marks of 136 to 187 MB live, against an index of 70 to 105 MB, with heap goals of about twice each mark.
 - The process held about 150 MB after the load and 280 to 300 MB at the end of 256-thread update phases. It peaked at about 470 MB once 300,000 inserted records had raised the index to 780,000 nodes and short scans had allocated and freed many objects on the heap. An EC2 m9g.medium run with TLS peaked at 468 MB.
 - Memory stayed flat across ten rounds of workload A at 256 threads on one server, which ended at 280 to 299 MB each, and updates leave the index's node count unchanged.
+- Each connection keeps the buffer that held its last read reply, up to 256 KiB, for the next read reply, and drops a larger one after it sends the reply. The buffers of 4,096 connections hold at most about 1 GiB.
 - A compaction adds a temporary 70 to 110 MB while it runs.
 - Setting `GOMEMLIMIT=256MiB` in the server's environment lowered the peak to 280 MB at a throughput cost of about 12% on one insert workload and 30 to 50% on scans. Setting `GOGC=50` lowered it to 412 MB at a cost of 10 to 15% on every workload. The throughput figures are relative costs.
 
