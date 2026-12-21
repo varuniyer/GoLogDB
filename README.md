@@ -1,6 +1,6 @@
 # gologdb
 
-gologdb is a key-value store for one user, written in Go. It keeps its keys and values in an append-only log, and its code imports Go's standard library alone. A server puts the store on a network for several projects, each with a credential that reaches only its own keys, and a Python client speaks to it. Beyond get, put, and delete, it offers multi-key get, scan without values, count under a prefix, count grouped by a delimiter and by a length, get that skips an unchanged value, multi-key writes that apply together, add in the batch, and put with a time to live. CI checks that an acknowledged commit survives a power cut, on a model of the disk and on ext4 and XFS. Its index holds every key in memory.
+gologdb is a key-value store for one user, written in Go. It keeps its keys and values in an append-only log, and its code imports Go's standard library alone. A server puts the store on a network for several projects, each with a credential that reaches only its own keys, and a Python client speaks to it. Beyond get, put, and delete, it offers scan without values, count of keys, count grouped by a delimiter and by a length, multi-key writes that apply together, add in the batch, and put with a time to live. CI checks that an acknowledged commit survives a power cut, on a model of the disk and on ext4 and XFS. Its index holds every key in memory.
 
 ## Quickstart
 
@@ -82,26 +82,24 @@ The table compares gologdb with etcd v3.7.5, FoundationDB 8.0.1, NATS (nats-serv
 
 | Row | gologdb | etcd | FoundationDB | NATS | TiKV |
 | --- | --- | --- | --- | --- | --- |
-| Multi-key get | ✅ | ✅ | ❌ | ❌ | ✅ |
 | Version with a read | ✅ | ✅ | ❌ | ✅ | ✅ |
-| Get that skips an unchanged value | ✅ | ✅ | ❌ | ❌ | ❌ |
 
 ### Scans
 
 | Row | gologdb | etcd | FoundationDB | NATS | TiKV |
 | --- | --- | --- | --- | --- | --- |
-| Prefix scan | ✅ | ✅ | ✅ | ❌ | ✅ |
+| Range scan | ❌ | ✅ | ✅ | ❌ | ✅ |
 | Scan without values | ✅ | ✅ | ❌ | ✅ | ✅ |
 | Scan limit | ✅ | ✅ | ✅ | ❌ | ✅ |
 | Reverse scan | ✅ | ✅ | ✅ | ❌ | ✅ |
-| Scan from a given key | ✅ | ✅ | ✅ | ❌ | ✅ |
+| Scan from a named key | ✅ | ✅ | ✅ | ❌ | ✅ |
 | More-keys flag | ✅ | ✅ | ✅ | ❌ | ❌ |
 
 ### Counts
 
 | Row | gologdb | etcd | FoundationDB | NATS | TiKV |
 | --- | --- | --- | --- | --- | --- |
-| Count under a prefix | ✅ | ✅ | ❌ | ❌ | ✅ |
+| Count of keys | ✅ | ✅ | ❌ | ❌ | ✅ |
 | Count grouped by a delimiter | ✅ | ❌ | ❌ | ❌ | ❌ |
 | Count grouped by a length | ✅ | ❌ | ❌ | ❌ | ❌ |
 
@@ -111,11 +109,10 @@ The table compares gologdb with etcd v3.7.5, FoundationDB 8.0.1, NATS (nats-serv
 | --- | --- | --- | --- | --- | --- |
 | Multi-key writes apply together | ✅ | ✅ | ✅ | ❌ | ✅ |
 | Condition on a key's version | ✅ | ✅ | ❌ | ✅ | ❌ |
-| Condition on a key's absence | ✅ | ✅ | ❌ | ✅ | ✅ |
 | Delete in the batch | ✅ | ✅ | ✅ | ❌ | ✅ |
 | Add in the batch | ✅ | ❌ | ✅ | ❌ | ❌ |
 | Conflict check of reads | ❌ | ❌ | ✅ | ❌ | ✅ |
-| Delete of a prefix | ❌ | ✅ | ✅ | ❌ | ✅ |
+| Delete of a range | ❌ | ✅ | ✅ | ❌ | ✅ |
 
 ### Leases
 
@@ -123,12 +120,6 @@ The table compares gologdb with etcd v3.7.5, FoundationDB 8.0.1, NATS (nats-serv
 | --- | --- | --- | --- | --- | --- |
 | Put with a time to live | ✅ | ❌ | ❌ | ✅ | ✅ |
 | Expiry instant in the reply | ✅ | ❌ | ❌ | ❌ | ❌ |
-
-### Credentials
-
-| Row | gologdb | etcd | FoundationDB | NATS | TiKV |
-| --- | --- | --- | --- | --- | --- |
-| Credentials limited to a prefix | ✅ | ✅ | ❌ | ✅ | ❌ |
 
 ### Servers
 
