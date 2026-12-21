@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"maps"
@@ -37,7 +38,21 @@ func TestBatchMatchesAMap(t *testing.T) {
 					if condition.Version = held.Version; random.IntN(3) == 0 {
 						condition.Version = uint64(random.IntN(int(sequence)))
 					}
-					if condition.Absent {
+					if !condition.Absent && random.IntN(3) == 0 {
+						// A value condition names the model's value, the same length with another last byte, a shorter value, or a longer one.
+						condition.OnValue, condition.Version, condition.Value = true, 0, bytes.Clone(held.Value)
+						switch random.IntN(4) {
+						case 1:
+							if len(condition.Value) > 0 {
+								condition.Value[len(condition.Value)-1] ^= 1
+							}
+						case 2:
+							condition.Value = condition.Value[:len(condition.Value)/2]
+						case 3:
+							condition.Value = append(condition.Value, 'z')
+						}
+						expected = expected && found && bytes.Equal(held.Value, condition.Value)
+					} else if condition.Absent {
 						expected = expected && !found
 					} else {
 						expected = expected && found && held.Version == condition.Version
@@ -170,5 +185,81 @@ func TestVersionConditionReadsNoValue(t *testing.T) {
 	}
 	if after := reads(); after != before {
 		t.Errorf("the conditions made %d positioned reads of the log", after-before)
+	}
+}
+
+// TestValueConditionReadsOnlyEqualLengths checks the bytes that a value condition reads from the log: none when the
+// key's length differs from the condition's, and the one value when the lengths match.
+func TestValueConditionReadsOnlyEqualLengths(t *testing.T) {
+	memory := newMemFS(nil)
+	s, err := openOn(memory, "d")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := commitStep(s, step{changes: []change{{key: "big", value: make([]byte, 1<<20)}, {key: "empty", value: nil}}}); err != nil {
+		t.Fatal(err)
+	}
+	reads := func() int {
+		memory.mu.Lock()
+		defer memory.mu.Unlock()
+		return memory.counts["readat"]
+	}
+	for _, c := range []struct {
+		key, value string
+		applied    bool
+		read       bool
+	}{
+		{"big", "", false, false},
+		{"big", string(make([]byte, 1<<20)), true, true},
+		{"big", string(make([]byte, 1<<20-1)) + "x", false, true},
+		{"none", "", false, false},
+		{"empty", "", true, true},
+		{"empty", "x", false, false},
+	} {
+		before := reads()
+		if err := s.Update(func(tx *Transaction) error {
+			applied, err := tx.Batch([]Condition{{Key: []byte(c.key), OnValue: true, Value: []byte(c.value)}}, func() error { return nil })
+			if applied != c.applied {
+				t.Errorf("the value condition on %q of %d bytes applied is %v, want %v", c.key, len(c.value), applied, c.applied)
+			}
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if read := reads() > before; read != c.read {
+			t.Errorf("the value condition on %q of %d bytes read the log is %v, want %v", c.key, len(c.value), read, c.read)
+		}
+	}
+}
+
+// TestValueConditionSeesTheCommitsOwnChanges checks that a value condition reads a put and a delete of the same commit.
+func TestValueConditionSeesTheCommitsOwnChanges(t *testing.T) {
+	s, err := openOn(newMemFS(nil), "d")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Update(func(tx *Transaction) error {
+		holds := func(key, value string) bool {
+			applied, err := tx.Batch([]Condition{{Key: []byte(key), OnValue: true, Value: []byte(value)}}, func() error { return nil })
+			if err != nil {
+				t.Fatal(err)
+			}
+			return applied
+		}
+		tx.Put([]byte("k"), []byte("one"))
+		if !holds("k", "one") || holds("k", "two") {
+			t.Error("a value condition does not see the commit's put")
+		}
+		tx.Put([]byte("k"), nil)
+		if !holds("k", "") || holds("k", "one") {
+			t.Error("a value condition does not see the commit's second put")
+		}
+		tx.Delete([]byte("k"))
+		if holds("k", "") || holds("k", "one") {
+			t.Error("a value condition holds on a key that the commit deleted")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 }

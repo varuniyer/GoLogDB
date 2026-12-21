@@ -1,15 +1,16 @@
 package store
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"math"
 	"strconv"
 )
 
-// A Condition holds when the store holds Key at Version, or with Absent when it lacks Key. With OnRange it holds
-// when the keys from Key up to End, or to the last key without HasEnd, are as they were at Since (see
-// Conditions on a Range in docs/operations.md).
+// A Condition holds when the store holds Key at Version, with Absent when it lacks Key, or with OnValue when it holds Key
+// with exactly Value. With OnRange it holds when the keys from Key up to End, or to the last key without HasEnd, are as
+// they were at Since (see Conditions on a Range in docs/operations.md).
 type Condition struct {
 	Key     []byte
 	Absent  bool
@@ -18,6 +19,8 @@ type Condition struct {
 	End     []byte
 	HasEnd  bool
 	Since   uint64
+	OnValue bool
+	Value   []byte
 }
 
 // Add wraps ErrCounter in each error that the caller's request causes.
@@ -52,6 +55,22 @@ func (t *Transaction) Batch(conditions []Condition, write func() error) (applied
 			changed, err := t.changedSince(string(condition.Key), string(condition.End), condition.HasEnd, condition.Since, &scanned)
 			if err != nil || changed {
 				return false, err
+			}
+			continue
+		}
+		if condition.OnValue {
+			held := false
+			if at, changed := t.latest[string(condition.Key)]; changed {
+				held = !t.changes[at].isDelete && bytes.Equal(t.changes[at].value, condition.Value)
+			} else if stored, found := t.store.keys.find(string(condition.Key)); found && int(stored.length) == len(condition.Value) {
+				value, err := t.store.value(stored)
+				if err != nil {
+					return false, err
+				}
+				held = bytes.Equal(value, condition.Value)
+			}
+			if !held {
+				return false, nil
 			}
 			continue
 		}
