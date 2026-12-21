@@ -9,9 +9,8 @@ import (
 	"gologdb/store"
 )
 
-// groupWindow is how long the committer collects writes for one commit, and groupBytes is the
-// size of collected requests at which it stops collecting.
-const groupWindow, groupBytes = 2 * time.Millisecond, 16 << 20
+// groupBytes is the size of collected requests at which the committer stops collecting for one commit.
+const groupBytes = 16 << 20
 
 // A write is a request that changes the store, from a connection of a credential. An
 // administrative write names stored keys.
@@ -29,13 +28,13 @@ type submission struct {
 	done   chan struct{}
 }
 
-// commitGroups runs without end. It collects submissions for groupWindow from the first one, or
+// commitGroups runs without end. It collects submissions for store.GroupWindow from the first one, or
 // until they hold groupBytes, and commits them together, so their writes share the commit's syncs.
 func (s *server) commitGroups() {
 	for {
 		group := []*submission{<-s.pending}
 		size := group[0].size
-		timer := time.NewTimer(groupWindow)
+		timer := time.NewTimer(store.GroupWindow)
 	collect:
 		for size < s.limits.groupBytes {
 			select {

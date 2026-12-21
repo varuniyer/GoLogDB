@@ -5,7 +5,11 @@ import (
 	"encoding/binary"
 	"errors"
 	"math"
+	"time"
 )
+
+// GroupWindow is how long a committer that shares one commit among concurrent writers collects writes after the first.
+const GroupWindow = 2 * time.Millisecond
 
 // A Transaction collects the changes of one commit and reads them back. latest maps each changed key
 // to the place of its last change.
