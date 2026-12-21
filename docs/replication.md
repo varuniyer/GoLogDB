@@ -81,6 +81,8 @@ A follower that counts for the primary's writes (see [Protocol](protocol.md), op
 
 Promotion is manual. A promoted follower holds the primary's commits through its own sequence number, and every commit above that number is lost. The command prints that warning. A promoted server gives a lost commit's sequence number to another write, so a client's condition for a version can hold for a different value than the one it read, and a condition for a value holds only for the bytes that the client names.
 
+`gologdb promote` refuses a promotion in which an acknowledged write may be lost, and `-accept-loss` promotes anyway. It refuses when `synchronous-state` is missing, when the primary last reported the follower as catching up or not counted, and when the primary's writes waited for no follower. `-primary-sequence S` and `-primary-data DIRECTORY` give the old primary's sequence number, the second by the number that `gologdb verify` prints for the directory, and the command refuses a follower below it. When the primary counted more followers than its writes waited for, `-other-sequences A,B` gives the other followers' sequence numbers. The command then refuses when fewer than the difference were given or when one is above the follower's own (see [Choosing a Follower After the Primary Fails](#choosing-a-follower-after-the-primary-fails)).
+
 ## Two Primaries
 
 Two primaries can run at once. A primary that stays up after an operator promotes its follower goes on accepting commits that the promoted server never receives, and the two stores hold different histories above their shared prefix. The operator stops the old primary before promoting.

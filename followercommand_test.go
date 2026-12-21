@@ -79,7 +79,10 @@ func TestTheBinaryFollowsRestartsAndPromotes(t *testing.T) {
 	if _, logged, status := run(t, built, "promote", "-data", filepath.Join(directory, "primary")); status == 0 {
 		t.Fatalf("promote took a primary's directory and logged %q", logged)
 	}
-	if printed, logged, status := run(t, built, "promote", "-data", followerDirectory); status != 0 || !strings.Contains(printed, "primary's directory") {
+	if _, logged, status := run(t, built, "promote", "-data", followerDirectory); status == 0 || !strings.Contains(logged, "-accept-loss") {
+		t.Fatalf("promote of a follower with no state file ended with status %d and %q", status, logged)
+	}
+	if printed, logged, status := run(t, built, "promote", "-data", followerDirectory, "-accept-loss"); status != 0 || !strings.Contains(printed, "primary's directory") {
 		t.Fatalf("promote printed %q and logged %q with status %d", printed, logged, status)
 	}
 	if _, err := os.Stat(filepath.Join(followerDirectory, roleFile)); err == nil {

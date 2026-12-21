@@ -150,7 +150,7 @@ func TestSynchronousWritesSurviveAKilledPrimaryAndAStoppedFollower(t *testing.T)
 			running.Wait()
 			following.Process.Kill()
 			following.Wait()
-			if printed, logged, status := run(t, built, "promote", "-data", followerDirectory); status != 0 {
+			if printed, logged, status := run(t, built, "promote", "-data", followerDirectory, "-accept-loss"); status != 0 {
 				t.Fatalf("promote printed %q and logged %q with status %d", printed, logged, status)
 			}
 			_, promoted := runBinary(t, built, "-data", followerDirectory, "-admin-password-hash", adminFile)

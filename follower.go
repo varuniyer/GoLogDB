@@ -14,6 +14,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -59,18 +60,98 @@ func checkDirectoryRole(data string, following bool) error {
 	return syncDirectory(data)
 }
 
+// promoteRefusals returns each reason that promoting a follower at sequence may lose a write that a primary
+// acknowledged. primary is the old primary's sequence and others are the other followers' sequences, where known.
+func promoteRefusals(state synchronousState, found bool, sequence uint64, primary *uint64, others []uint64) (reasons []string) {
+	switch {
+	case !found:
+		reasons = append(reasons, "the follower holds no "+synchronousStateFile+" file")
+	case state.state != store.InSync:
+		reasons = append(reasons, fmt.Sprintf("the primary last reported the follower as state %d, and state %d is in sync", state.state, store.InSync))
+	case state.required == 0:
+		reasons = append(reasons, "the primary's writes waited for no follower")
+	}
+	if primary != nil && sequence < *primary {
+		reasons = append(reasons, fmt.Sprintf("the follower holds sequence %d and the old primary holds %d", sequence, *primary))
+	}
+	if found && state.required > 0 && state.counted > state.required {
+		if missing := int(state.counted - state.required); len(others) < missing {
+			reasons = append(reasons, fmt.Sprintf("the primary counted %d followers for %d, so %d other followers' sequences are needed and %d were given", state.counted, state.required, missing, len(others)))
+		}
+	}
+	for _, other := range others {
+		if other > sequence {
+			reasons = append(reasons, fmt.Sprintf("another follower holds sequence %d, above this follower's %d", other, sequence))
+		}
+	}
+	return reasons
+}
+
 // promoteCommand runs only while no server has the directory open, as the command's -data flag states.
 func promoteCommand(arguments []string) {
 	flags := flag.NewFlagSet("promote", flag.ExitOnError)
 	data := flags.String("data", "", "The follower's data directory, which no server has open.")
+	acceptLoss := flags.Bool("accept-loss", false, "Promote although the checks below find that an acknowledged write may be lost.")
+	primarySequence := flags.String("primary-sequence", "", "The old primary's sequence number, which the follower must hold.")
+	primaryData := flags.String("primary-data", "", "The old primary's directory, whose sequence number gologdb verify prints.")
+	otherSequences := flags.String("other-sequences", "", "The other followers' sequence numbers, separated by commas.")
 	flags.Parse(arguments)
-	if *data == "" || flags.NArg() > 0 {
+	if *data == "" || flags.NArg() > 0 || (*primarySequence != "" && *primaryData != "") {
 		flags.Usage()
 		os.Exit(2)
 	}
 	held, err := os.ReadFile(filepath.Join(*data, roleFile))
 	if err != nil || string(held) != roleText {
 		log.Fatalf("%s holds no follower's role file, %v", *data, err)
+	}
+	state, found, err := readSynchronousState(*data)
+	if err != nil {
+		log.Fatal(err)
+	}
+	var primary *uint64
+	if *primarySequence != "" {
+		parsed, err := strconv.ParseUint(*primarySequence, 10, 64)
+		if err != nil {
+			log.Fatal("-primary-sequence: ", err)
+		}
+		primary = &parsed
+	}
+	if *primaryData != "" {
+		summary, err := store.Verify(*primaryData)
+		if err != nil {
+			log.Fatal(err)
+		}
+		primary = &summary.Sequence
+	}
+	var others []uint64
+	for _, text := range strings.Split(*otherSequences, ",") {
+		if text == "" {
+			continue
+		}
+		parsed, err := strconv.ParseUint(text, 10, 64)
+		if err != nil {
+			log.Fatal("-other-sequences: ", err)
+		}
+		others = append(others, parsed)
+	}
+	opened, err := store.Open(*data)
+	if err != nil {
+		log.Fatal(err)
+	}
+	position, err := opened.LogPosition()
+	if err != nil {
+		log.Fatal(err)
+	}
+	if err := opened.Close(); err != nil {
+		log.Fatal(err)
+	}
+	if reasons := promoteRefusals(state, found, position.Sequence, primary, others); len(reasons) > 0 {
+		for _, reason := range reasons {
+			log.Print("An acknowledged write may be lost: ", reason, ".")
+		}
+		if !*acceptLoss {
+			log.Fatal("promote stopped, and -accept-loss promotes anyway.")
+		}
 	}
 	if err := os.Remove(filepath.Join(*data, roleFile)); err != nil {
 		log.Fatal(err)
