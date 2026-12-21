@@ -53,6 +53,7 @@ var definedRequests = [][]byte{
 	rangeScanRequest("a", "z", flagKeysOnly|flagReverse|flagResume, "m", 7),
 	rangeScanRequest("", "", 0, "", 0),
 	rangeDeleteRequest("a", "z", 7),
+	{opSequence},
 	rangeDeleteRequest("", "", 0),
 	countRequest("p", groupingNone, 0),
 	countRequest("p", groupingByDelimiter, '/'),
@@ -76,7 +77,8 @@ var definedRequests = [][]byte{
 var malformedRequests = map[string][]byte{
 	"an empty body":                               {},
 	"the operation 0":                             {0},
-	"the operation 11":                            {11},
+	"the operation 12":                            {12},
+	"a sequence request with a field":             {opSequence, 0},
 	"the operation 21":                            {21},
 	"a stream request without fields":             {opStream},
 	"a stream request with a tail of 11 bytes":    streamRequest(0, 12, []byte("eleven byte")),

@@ -18,6 +18,7 @@ const (
 	opLease             = 8
 	opRangeScan         = 9
 	opRangeDelete       = 10
+	opSequence          = 11
 	opSetCredential     = 16
 	opDeleteCredential  = 17
 	opListCredentials   = 18
@@ -66,7 +67,7 @@ const (
 
 // isRead reports whether an operation reads the store and changes nothing.
 func isRead(operation byte) bool {
-	return operation >= opGet && operation <= opCount || operation == opRangeScan
+	return operation >= opGet && operation <= opCount || operation == opRangeScan || operation == opSequence
 }
 
 // isWrite reports whether an operation joins a commit of the committer.
@@ -242,7 +243,7 @@ func decodeRequest(body []byte) (r request, defined bool) {
 	case opSetCredential:
 		r.key, r.value = f.bytes(), f.bytes()
 		defined = true
-	case opListCredentials:
+	case opListCredentials, opSequence:
 		defined = true
 	case opStream:
 		r.segment, r.offset, r.value = f.uint32(), f.uint64(), f.bytes()

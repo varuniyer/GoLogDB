@@ -428,6 +428,8 @@ func (s *server) read(r *request, from *credential, buffer []byte) (reply []byte
 			}
 			reply[start] = asByte(more)
 			binary.BigEndian.PutUint32(reply[start+1:], count)
+		case opSequence:
+			reply = binary.BigEndian.AppendUint64(reply, reader.CommittedSequence())
 		case opCount:
 			prefix := from.stored(r.key)
 			var groups []store.Group

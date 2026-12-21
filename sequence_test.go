@@ -1,0 +1,78 @@
+package main
+
+import (
+	"testing"
+)
+
+func (c *testClient) sequence(t testing.TB) uint64 {
+	t.Helper()
+	f := c.must(t, statusOK, []byte{opSequence})
+	number := f.uint64()
+	if !f.whole || len(f.rest) != 0 {
+		t.Fatal("the sequence reply ends at another place than its number")
+	}
+	return number
+}
+
+func TestSequenceReturnsTheLastCommit(t *testing.T) {
+	_, address := startServer(t, nil, keepLimits)
+	c := newProject(t, address, nil, "one")
+	other := newProject(t, address, nil, "two")
+	// The two credentials' own commits come first, and the store counts every project's commits.
+	start := c.sequence(t)
+	if start == 0 {
+		t.Fatal("a store with two credentials has the sequence 0")
+	}
+	if written := c.must(t, statusOK, putRequest("a", "x")).uint64(); written != start+1 || c.sequence(t) != written {
+		t.Fatalf("after a put at %d the sequence is %d, and it was %d", written, c.sequence(t), start)
+	}
+	c.must(t, statusOK, transactionRequest(nil, nil))
+	deleted := other.must(t, statusOK, deleteRequest("a")).uint64()
+	if c.sequence(t) != deleted || other.sequence(t) != deleted {
+		t.Fatalf("after a delete at %d the sequences are %d and %d", deleted, c.sequence(t), other.sequence(t))
+	}
+	for _, body := range [][]byte{{opSequence}, putRequest("b", "x"), {opSequence}} {
+		if err := c.send(body); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first, err := c.receive()
+	if err != nil || len(first) != 9 || first[0] != statusOK {
+		t.Fatalf("the first reply of the burst is %q, %v", first, err)
+	}
+	second, _ := c.receive()
+	third, _ := c.receive()
+	if before, after, written := fieldsOf(first[1:]).uint64(), fieldsOf(third[1:]).uint64(), fieldsOf(second[1:]).uint64(); before != deleted || after != written || written != deleted+1 {
+		t.Fatalf("the burst answers the sequences %d and %d around a put at %d, and the last commit was %d", before, after, written, deleted)
+	}
+	admin := login(t, address, nil, adminName, adminPassword)
+	admin.must(t, statusForbidden, []byte{opSequence})
+}
+
+func fieldsOf(body []byte) *fields { return &fields{rest: body, whole: true} }
+
+// TestAConditionAtAFollowersSequenceSeesThePrimarysLaterWrites reads a range's sequence from a follower that
+// has stopped following, and requires the primary to apply the condition to the writes that the follower lacks.
+func TestAConditionAtAFollowersSequenceSeesThePrimarysLaterWrites(t *testing.T) {
+	_, address := startPrimary(t, nil, keepLimits)
+	c := newProject(t, address, nil, "one")
+	running := startFollower(t, t.TempDir(), address, "")
+	for i := range 3 {
+		c.must(t, statusOK, putRequest("a/"+string(rune('0'+i)), "x"))
+	}
+	last := c.must(t, statusOK, putRequest("b/1", "x")).uint64()
+	running.waitFor(t, last)
+	running.stop()
+	reader := login(t, running.address, nil, "one", "one password")
+	reader.must(t, statusFollower, unchanged("a/", "b", last))
+	held := reader.sequence(t)
+	if held != last {
+		t.Fatalf("the stopped follower holds the sequence %d, and the primary's last commit is %d", held, last)
+	}
+	c.must(t, statusOK, putRequest("b/2", "x"))
+	c.must(t, statusOK, unchanged("a/", "b", held))
+	c.must(t, statusRefused, unchanged("b", "c", held))
+	if lagging := reader.sequence(t); lagging != held {
+		t.Fatalf("the stopped follower's sequence moved from %d to %d", held, lagging)
+	}
+}

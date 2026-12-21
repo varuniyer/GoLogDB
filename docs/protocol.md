@@ -163,6 +163,10 @@ The server deletes the first keys of the range in the order of their bytes, up t
 
 The OK reply holds the write's sequence number in 8 bytes, the number of deleted keys in 8 bytes, 1 byte that is 1 when the range holds more keys, and the last deleted key as bytes, which is meaningful when the number of deleted keys is above 0. A write that deletes no key changes nothing, as a transaction without effects does. To delete a longer range, the client sends the request again with the start key set to the last deleted key and a zero byte. A key put into the range after that key is deleted by a later request, and a key put before it stays.
 
+## Sequence, Operation 11
+
+The request holds no field after the operation's byte. The OK reply holds the sequence number of the last commit that the state it reads includes, in 8 bytes, which is 0 for a store without a commit. A client reads it before a count and conditions a later transaction on it (see [Transaction](#transaction-operation-7)). A follower answers with the sequence number of its own state.
+
 ## Administrative Operations
 
 The administrative credential alone may send these four, and they are all that it may send (see [Credentials](credentials.md)).
