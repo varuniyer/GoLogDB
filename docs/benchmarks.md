@@ -198,6 +198,22 @@ The next table gives rates in operations per second and latencies in microsecond
 | lease | tier2 | 134 | 7,469 | 7,659 | 7,998 | 7,942 | 8,284 |
 | lease | plain | 184 | 7,517 | 7,744 | 51,195 | 289 | 12,723 |
 
+## Read Buffers
+
+The server reads each value into its reply and keeps one reply buffer of at most 256 KiB and one frame buffer for each connection (see [Limits](limits.md)). These runs differ from the runs above in setup, so their rates stay apart from those tables.
+
+- The server ran at commit 71b53f0 on one processor (`taskset -c 0`) with plain loopback and a data directory on memory-backed storage, so every sync cost nothing. go-ycsb ran on three other processors, and each run lasted 30 seconds after a load of 500,000 records of ten 100-byte fields.
+- Cells use the convention in Setup, with the minimum and maximum of the five runs in parentheses.
+
+| workload, threads | operations per second | p50, µs | p99, µs | bytes allocated per operation | collector's share of the Go runtime's CPU time | peak PSS, MB |
+|---|---|---|---|---|---|---|
+| C 64 | 114,739 (89,883 to 129,036) | 481 (466 to 523) | 11,157 (8,423 to 14,191) | 439 | 2.9% (2.2 to 3.6) | 171 (168 to 174) |
+| C 256 | 122,022 (119,312 to 125,626) | 2,003 (1,976 to 2,033) | 21,839 (16,703 to 26,895) | 446 | 2.4% (2.0 to 2.9) | 217 (213 to 220) |
+| E 64 | 16,550 (12,659 to 18,504) | 3,312 (3,161 to 3,679) | 25,925 (19,471 to 39,231) | 15,690 | 10.6% (9.2 to 11.8) | 251 (237 to 263) |
+| E 256 | 16,936 (14,788 to 18,174) | 14,201 (13,575 to 15,383) | 71,375 (50,591 to 110,911) | 15,936 | 8.5% (7.2 to 9.8) | 331 (325 to 338) |
+
+Memory still swells under load: C at 256 threads peaks at 217 MB against a live heap of about 100 MB.
+
 ## Errors
 
 The go-ycsb runs above let in-flight operations finish (go-ycsb's `finishoperations`) and retry Badger conflicts, and they reported zero errors. Without those two settings, go-ycsb counts errors from two sources. The tier 2 runs recorded 5 failed batch conditions for the `tier2` way at 64 threads.
