@@ -21,8 +21,8 @@ var (
 	modelTime  = flag.Duration("modeltime", 3*time.Second, "how long the model test runs on seeds from the clock")
 )
 
-// modelBackups counts the backups that the model test took.
-var modelBackups atomic.Int64
+// modelBackups counts the backups that the model test took, and modelPulls the pulls of its follower.
+var modelBackups, modelPulls atomic.Int64
 
 // runModel applies random operations to the store and to a map, reopens the store, cuts the power,
 // backs the store up, and compares the full contents after each. With onDisk it runs on the real disk,
@@ -37,6 +37,24 @@ func runModel(seed uint64, operations int, directory string, onDisk bool) (resta
 		return openGuarded(memory, directory)
 	}
 	s, err := open()
+	if err != nil {
+		return 0, err
+	}
+	// The follower holds a prefix of the primary's history on a disk of its own, which a power cut of the
+	// primary leaves alone.
+	followerMemory, followerDirectory := newMemFS(nil), ""
+	if onDisk {
+		if followerDirectory, err = os.MkdirTemp(filepath.Dir(directory), "follower"); err != nil {
+			return 0, err
+		}
+	}
+	openFollower := func() (*Store, error) {
+		if onDisk {
+			return openGuarded(disk{}, followerDirectory)
+		}
+		return openGuarded(followerMemory, "f")
+	}
+	follower, err := openFollower()
 	if err != nil {
 		return 0, err
 	}
@@ -109,13 +127,13 @@ func runModel(seed uint64, operations int, directory string, onDisk bool) (resta
 	for i := range operations {
 		when := fmt.Sprintf("seed %d, operation %d", seed, i)
 		switch r := random.IntN(100); {
-		case r < 58:
+		case r < 54:
 			st := commit()
 			err := commitStep(s, st)
 			if applied := applyStep(model, st); (applied && err != nil) || (!applied && err != errCondition) {
 				return restarts, fmt.Errorf("%s: a commit returned %v", when, err)
 			}
-		case r < 68:
+		case r < 62:
 			wanted := key()
 			var got []byte
 			var found bool
@@ -126,7 +144,7 @@ func runModel(seed uint64, operations int, directory string, onDisk bool) (resta
 			if held, expected := model[wanted]; err != nil || found != expected || string(got) != held {
 				return restarts, fmt.Errorf("%s: get(%s) = %q, %v, %v and the model holds %q, %v", when, wanted, got, found, err, held, expected)
 			}
-		case r < 76:
+		case r < 70:
 			prefix := fmt.Sprintf("%c/key%d", 'a'+random.IntN(3), random.IntN(3))
 			var got []string
 			err := s.View(func(r Reader) error {
@@ -146,7 +164,7 @@ func runModel(seed uint64, operations int, directory string, onDisk bool) (resta
 			if err != nil || strings.Join(got, "\n") != strings.Join(expected, "\n") {
 				return restarts, fmt.Errorf("%s: scan(%s) gave %d keys and the model %d (%v)", when, prefix, len(got), len(expected), err)
 			}
-		case r < 82:
+		case r < 74:
 			var b backup
 			if onDisk {
 				to, err := os.MkdirTemp(filepath.Dir(directory), "backup")
@@ -174,12 +192,33 @@ func runModel(seed uint64, operations int, directory string, onDisk bool) (resta
 			}
 			backups = append(backups, b)
 			modelBackups.Add(1)
-		case r < 87:
+		case r < 80:
+			// A follower holds at most the primary's sequence, and after a pull it holds the model.
+			if follower.sequence > s.sequence {
+				return restarts, fmt.Errorf("%s: the follower is at sequence %d, ahead of the primary's %d", when, follower.sequence, s.sequence)
+			}
+			if err := pull(s, follower, 1+random.IntN(1<<random.IntN(16))); err != nil {
+				return restarts, fmt.Errorf("%s: pull: %w", when, err)
+			}
+			modelPulls.Add(1)
+			if found, err := contents(follower); err != nil || !maps.Equal(found, model) || follower.sequence != s.sequence {
+				return restarts, fmt.Errorf("%s: the follower holds %s at sequence %d, %v, and the model %s at %d", when, short(found), follower.sequence, err, short(model), s.sequence)
+			}
+		case r < 83:
+			held, heldSequence := mustContents(follower), follower.sequence
+			follower.Close()
+			if follower, err = openFollower(); err != nil {
+				return restarts, fmt.Errorf("%s: open the follower after a restart: %w", when, err)
+			}
+			if found := mustContents(follower); !maps.Equal(found, held) || follower.sequence != heldSequence {
+				return restarts, fmt.Errorf("%s: the follower held %s at sequence %d and holds %s at %d after a restart", when, short(held), heldSequence, short(found), follower.sequence)
+			}
+		case r < 88:
 			if err := s.Compact(); err != nil {
 				return restarts, fmt.Errorf("%s: compact: %w", when, err)
 			}
-		case r < 91 || onDisk:
-			if r < 91 {
+		case r < 92 || onDisk:
+			if r < 92 {
 				s.Close()
 			}
 			restarts++
@@ -267,6 +306,12 @@ func runModel(seed uint64, operations int, directory string, onDisk bool) (resta
 			return restarts, err
 		}
 	}
+	if err := pull(s, follower, 1<<20); err != nil {
+		return restarts, fmt.Errorf("seed %d, at the end: pull: %w", seed, err)
+	}
+	if found := mustContents(follower); !maps.Equal(found, model) || follower.sequence != s.sequence {
+		return restarts, fmt.Errorf("seed %d, at the end: the follower holds %s at sequence %d and the model %s at %d", seed, short(found), follower.sequence, short(model), s.sequence)
+	}
 	return restarts, compare(fmt.Sprintf("seed %d, at the end", seed))
 }
 
@@ -285,7 +330,7 @@ func TestModel(t *testing.T) {
 		run(uint64(seed))
 	}
 	t.Logf("%d fixed seeds of 400 operations ran with %d restarts and %d violations.", *modelSeeds, restarts, violations)
-	t.Logf("The model test has taken %d backups so far.", modelBackups.Load())
+	t.Logf("The model test has taken %d backups and pulled into its follower %d times so far.", modelBackups.Load(), modelPulls.Load())
 	fixed, fixedViolations := restarts, violations
 	started, seeds := time.Now(), 0
 	for time.Since(started) < *modelTime {
