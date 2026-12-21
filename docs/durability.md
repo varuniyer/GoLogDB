@@ -27,13 +27,13 @@ A second reading of the format, written apart from the store's replay, says for 
 
 ## Tests on real file systems
 
-A second process, the writer, commits without end and prints each commit's number after the store acknowledges it. A test stops the writer, cuts the power, restores it, and opens the store, which must hold the commits up to the last printed number or the one after it. Every second round cuts the power just after a compaction starts.
+A second process, the writer, commits without end and prints each commit's number after the store acknowledges it. A test stops the writer, cuts the power, restores it, and opens the store, which must hold the commits up to the last printed number or the one after it. Every second round cuts the power just after a compaction starts. The writer also backs the store up every 20 to 120 ms and prints each backup that has returned. Its sequence number must lie between the last commit that the writer acknowledged before the backup started and the one after the last that it acknowledged when the backup ended. After the cut, each printed backup must verify with the summary that the writer printed and must open as the store after that many commits (see [Backup](backup.md)).
 
 - `TestKillOnDisk` kills the writer and leaves the power on.
 - `TestPowerCutFlakey` puts an ext4 or XFS file system on a loop device under the kernel's dm-flakey target. Its cut makes the device report every write as done and discard it, and the unmount that follows writes the page cache into that device. The workflow runs it as root on both file systems, and runs it again with a second cut in each round, which in half of the rounds falls while the store opens.
 - `TestPowerCutLazyFS` writes through a [LazyFS](https://github.com/dsrhaslab/lazyfs) mount, whose cut drops the data that only its cache holds. The test first checks that the mount loses an unsynced write and keeps a synced one.
 
-After each of the last two tests, the workflow runs it again with a writer whose sync does nothing. That run must fail on a lost commit, which shows that the test can see one. The workflow also requires each test's line of success, so a skipped test fails the job.
+After each of the last two tests, the workflow runs it again with a writer whose sync does nothing. That run must fail on a lost commit or a lost backup, which shows that the test can see one. A third run keeps the store's syncs and makes the sync of every backup do nothing. It must fail on a lost backup. The workflow also requires each test's line of success, so a skipped test fails the job.
 
 ## Scope
 

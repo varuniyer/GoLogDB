@@ -8,6 +8,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -34,7 +35,7 @@ func writerStep(i int) step {
 // writer is the second process of a test that stops a running store. It commits without end, prints
 // each commit's number once the store acknowledges it, and requests a compaction every 100 commits.
 // It prints a line before and after its open and around each requested compaction.
-func writer(directory string) {
+func writer(directory, backups string) {
 	groupBytes, compactSlack = 8192, 1<<20
 	var files fileSystem = disk{}
 	if os.Getenv("GOLOGDB_WRITER_SYNC_DOES_NOTHING") != "" {
@@ -54,11 +55,52 @@ func writer(directory string) {
 	}
 	fmt.Fprintln(os.Stdout, "open")
 	last, _ := strconv.Atoi(found["seq"])
+	// The goroutine backs the store up every 20 to 120 ms and prints each backup that has returned. A backup's
+	// sequence number must lie between the last acknowledged commit before it and one past the last after it.
+	var acknowledged atomic.Int64
+	acknowledged.Store(int64(last))
+	// The control that skips the sync of backups leaves the store's own syncs in place.
+	var destination fileSystem = disk{}
+	if os.Getenv("GOLOGDB_BACKUP_SYNC_DOES_NOTHING") != "" {
+		destination = unsynced{destination}
+	}
+	// A backup directory that a power cut can remove would take its backups along, so each new directory is synced.
+	syncDirectories := func(directories ...string) {
+		for _, directory := range directories {
+			if err := (disk{}).SyncDirectory(directory); err != nil {
+				fmt.Fprintln(os.Stderr, "The writer's backup directory failed:", err)
+				os.Exit(3)
+			}
+		}
+	}
+	if err := os.MkdirAll(backups, 0o700); err != nil {
+		fmt.Fprintln(os.Stderr, "The writer's backup directory failed:", err)
+		os.Exit(3)
+	}
+	syncDirectories(backups, filepath.Dir(backups))
+	go func() {
+		for n := 1; ; n++ {
+			time.Sleep(time.Duration(20+rand.IntN(100)) * time.Millisecond)
+			to, before := filepath.Join(backups, fmt.Sprintf("%d-%d", os.Getpid(), n)), acknowledged.Load()
+			if err := os.Mkdir(to, 0o700); err != nil {
+				fmt.Fprintln(os.Stderr, "The writer's backup directory failed:", err)
+				os.Exit(3)
+			}
+			syncDirectories(backups)
+			summary, err := backupOn(disk{}, destination, directory, to)
+			if after := acknowledged.Load(); err != nil || int64(summary.Sequence) < before || int64(summary.Sequence) > after+1 {
+				fmt.Fprintf(os.Stderr, "The writer's backup %d returned %v, %v, and the writer acknowledged commit %d before it and commit %d after it\n", n, summary, err, before, after)
+				os.Exit(3)
+			}
+			fmt.Fprintf(os.Stdout, "backup %s\t%v\n", to, summary)
+		}
+	}()
 	for i := last + 1; ; i++ {
 		if err := commitStep(s, writerStep(i)); err != nil {
 			fmt.Fprintln(os.Stderr, "The writer's commit failed:", err)
 			os.Exit(3)
 		}
+		acknowledged.Store(int64(i))
 		fmt.Fprintln(os.Stdout, i)
 		if i%100 == 0 {
 			fmt.Fprintln(os.Stdout, "C")
@@ -78,12 +120,19 @@ type writerRun struct {
 	started, opened, compacting atomic.Bool
 	starts, compactions         chan struct{}
 	drained                     chan struct{}
+	backups                     []printedBackup
 }
+
+// A printedBackup is a backup that the writer printed after it returned: its directory and its summary line.
+type printedBackup struct{ directory, summary string }
+
+// backupsOf returns the directory that holds the backups of the store in a directory.
+func backupsOf(directory string) string { return directory + "-backups" }
 
 func startWriter(t *testing.T, directory string) *writerRun {
 	w := &writerRun{starts: make(chan struct{}, 1), compactions: make(chan struct{}, 1), drained: make(chan struct{})}
 	w.command = exec.Command(os.Args[0], "-test.run=^$")
-	w.command.Env = append(os.Environ(), "GOLOGDB_WRITER_DIRECTORY="+directory)
+	w.command.Env = append(os.Environ(), "GOLOGDB_WRITER_DIRECTORY="+directory, "GOLOGDB_BACKUP_DIRECTORY="+backupsOf(directory))
 	w.command.Stderr = os.Stderr
 	output, err := w.command.StdoutPipe()
 	if err != nil {
@@ -116,6 +165,10 @@ func startWriter(t *testing.T, directory string) *writerRun {
 				compactionTime.Store(int64(time.Since(began)))
 				w.compacting.Store(false)
 			default:
+				if to, summary, printed := strings.Cut(strings.TrimPrefix(line, "backup "), "\t"); printed && strings.HasPrefix(line, "backup ") {
+					w.backups = append(w.backups, printedBackup{to, summary})
+					continue
+				}
 				n, err := strconv.ParseInt(line, 10, 64)
 				if err != nil {
 					t.Errorf("the writer printed the line %q", line)
@@ -179,6 +232,33 @@ func powerRounds(t *testing.T, directory string, rounds int, cut, restore func()
 		}
 		t.Fatalf("round %d: %s, and the directory holds [%s]", round, fmt.Sprintf(format, arguments...), strings.Join(names, ", "))
 	}
+	// The model after a commit is the same whatever the history, so one map serves each backup that is
+	// not behind the one before it.
+	backupModel, backupAt, backupsVerified := map[string]string{}, 0, 0
+	checkBackups := func(round int, w *writerRun) {
+		for _, b := range w.backups {
+			summary, err := Verify(b.directory)
+			if err != nil || summary.String() != b.summary {
+				fail(round, "the printed backup %s fails verify with %v or holds %v, and the writer printed %q", b.directory, err, summary, b.summary)
+			}
+			restored, err := openGuarded(disk{}, b.directory)
+			if err != nil {
+				fail(round, "the printed backup %s fails to open with %v", b.directory, err)
+			}
+			if backupAt > int(summary.Sequence) {
+				backupModel, backupAt = map[string]string{}, 0
+			}
+			for ; backupAt < int(summary.Sequence); backupAt++ {
+				applyStep(backupModel, writerStep(backupAt+1))
+			}
+			if found, err := contents(restored); err != nil || !maps.Equal(found, backupModel) {
+				fail(round, "the printed backup %s holds %s, %v, and the store held %s after commit %d", b.directory, short(found), err, short(backupModel), backupAt)
+			}
+			restored.Close()
+		}
+		backupsVerified += len(w.backups)
+		os.RemoveAll(backupsOf(directory))
+	}
 	for round := range rounds {
 		w := startWriter(t, directory)
 		time.Sleep(time.Duration(200+random.IntN(1500)) * time.Millisecond)
@@ -200,6 +280,7 @@ func powerRounds(t *testing.T, directory string, rounds int, cut, restore func()
 		if err := restore(); err != nil {
 			fail(round, "the restore failed with %v", err)
 		}
+		checkBackups(round, w)
 		if last == 0 {
 			fail(round, "the writer acknowledged nothing")
 		}
@@ -223,6 +304,7 @@ func powerRounds(t *testing.T, directory string, rounds int, cut, restore func()
 			if err := restore(); err != nil {
 				fail(round, "the second restore failed with %v", err)
 			}
+			checkBackups(round, w)
 			// The second writer continues from what the first cut left, and its own last commit may be whole.
 			if high = last + 2; again > 0 {
 				low, high = again, again+1
@@ -251,7 +333,7 @@ func powerRounds(t *testing.T, directory string, rounds int, cut, restore func()
 		verified = low
 	}
 	t.Logf("The last open took %v and the last requested compaction took %v.", time.Duration(openTime.Load()), time.Duration(compactionTime.Load()))
-	t.Logf("%d rounds ran with %d cuts inside a requested compaction and %d second cuts inside the open, and %d acknowledged commits were verified.", rounds, compacting, recovering, verified)
+	t.Logf("%d rounds ran with %d cuts inside a requested compaction and %d second cuts inside the open, and %d acknowledged commits and %d backups were verified.", rounds, compacting, recovering, verified, backupsVerified)
 }
 
 // TestKillOnDisk kills the writer and leaves the power on, so the page cache survives.

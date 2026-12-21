@@ -27,7 +27,7 @@ gologdb verify /srv/backups/2026-12-21
 segment <number>, sequence <number>, <number> bytes, sha256 <64 hex digits>
 ```
 
-A failure logs one line to standard error and exits with status 1. A wrong command line prints its usage and exits with status 2. A stopped server's segment ends at a marker already, so its backup is the whole file.
+The command syncs the backup's file and `-to`, so the operator syncs the parent of a `-to` directory that the operator just made. A failure logs one line to standard error and exits with status 1. A wrong command line prints its usage and exits with status 2. A stopped server's segment ends at a marker already, so its backup is the whole file.
 
 ## Restore
 

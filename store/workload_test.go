@@ -205,7 +205,7 @@ func workload(seed uint64) []step {
 
 func TestMain(m *testing.M) {
 	if directory := os.Getenv("GOLOGDB_WRITER_DIRECTORY"); directory != "" {
-		writer(directory)
+		writer(directory, os.Getenv("GOLOGDB_BACKUP_DIRECTORY"))
 	}
 	if directory := os.Getenv("GOLOGDB_OPEN_DIRECTORY"); directory != "" {
 		if _, err := Open(directory); err != nil {
