@@ -1,0 +1,225 @@
+package main
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"gologdb/store"
+)
+
+var summaryLine = regexp.MustCompile(`^segment (\d+), sequence (\d+), (\d+) bytes, sha256 ([0-9a-f]{64})\n$`)
+
+// run runs the binary and returns its standard output, its standard error, and its exit status.
+func run(t *testing.T, built string, arguments ...string) (printed, logged string, status int) {
+	t.Helper()
+	var out, errs bytes.Buffer
+	command := exec.Command(built, arguments...)
+	command.Stdout, command.Stderr = &out, &errs
+	err := command.Run()
+	if exit, isExit := err.(*exec.ExitError); isExit {
+		return out.String(), errs.String(), exit.ExitCode()
+	} else if err != nil {
+		t.Fatal(err)
+	}
+	return out.String(), errs.String(), 0
+}
+
+// TestBackupCommandBesideAWritingServer runs gologdb backup while eight clients write to a server, past a
+// compaction. Each backup must print the line that gologdb verify prints for it, hold a SHA-256 that matches its
+// file, and open under a second server that holds every put whose version the backup's sequence covers.
+func TestBackupCommandBesideAWritingServer(t *testing.T) {
+	built, directory := buildBinary(t), t.TempDir()
+	hash, err := hashPassword(adminPassword)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hashFile := filepath.Join(directory, "hash")
+	if err := os.WriteFile(hashFile, []byte(hash), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	data := filepath.Join(directory, "data")
+	_, address := runBinary(t, built, "-data", data, "-admin-password-hash", hashFile)
+	login(t, address, nil, adminName, adminPassword).must(t, statusOK, setCredentialRequest("one", "one password"))
+	const clients, interval = 8, 700
+	type put struct{ number, version uint64 }
+	var mu sync.Mutex
+	var acknowledged [clients][]put
+	var count, highest atomic.Uint64
+	var stop atomic.Bool
+	var writing sync.WaitGroup
+	padding := strings.Repeat("x", 32<<10)
+	for client := range clients {
+		c := login(t, address, nil, "one", "one password")
+		writing.Go(func() {
+			for number := uint64(1); !stop.Load(); number++ {
+				reply, err := c.call(putRequest(fmt.Sprint("client", client), fmt.Sprintf("%012d", number)+padding))
+				if err != nil || len(reply) != 9 || reply[0] != statusOK {
+					t.Errorf("a put of client %d answered %q, %v", client, reply, err)
+					return
+				}
+				version := uint64(0)
+				for _, b := range reply[1:] {
+					version = version<<8 | uint64(b)
+				}
+				mu.Lock()
+				acknowledged[client] = append(acknowledged[client], put{number, version})
+				mu.Unlock()
+				for seen := highest.Load(); version > seen && !highest.CompareAndSwap(seen, version); seen = highest.Load() {
+				}
+				count.Add(1)
+			}
+		})
+	}
+	defer func() {
+		stop.Store(true)
+		writing.Wait()
+	}()
+	segments := map[string]bool{}
+	for round := uint64(1); round <= 7; round++ {
+		for count.Load() < round*interval {
+			time.Sleep(10 * time.Millisecond)
+		}
+		before, to := highest.Load(), filepath.Join(directory, fmt.Sprint("backup", round))
+		if err := os.Mkdir(to, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		printed, logged, status := run(t, built, "backup", "-data", data, "-to", to)
+		fields := summaryLine.FindStringSubmatch(printed)
+		if status != 0 || logged != "" || fields == nil {
+			t.Fatalf("backup %d exited with %d, printed %q, and logged %q", round, status, printed, logged)
+		}
+		if verified, logged, status := run(t, built, "verify", to); verified != printed || status != 0 || logged != "" {
+			t.Fatalf("verify printed %q, logged %q, and exited with %d after backup printed %q", verified, logged, status, printed)
+		}
+		segments[fields[1]] = true
+		sequence, _ := strconv.ParseUint(fields[2], 10, 64)
+		name := fmt.Sprintf("%08s.log", fields[1])
+		copied, err := os.ReadFile(filepath.Join(to, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		info, _ := os.Stat(filepath.Join(to, name))
+		if fmt.Sprintf("%x", sha256.Sum256(copied)) != fields[4] || fields[3] != fmt.Sprint(len(copied)) || info.Mode().Perm() != 0o600 {
+			t.Fatalf("the file of backup %d holds %d bytes of mode %v, and the line says %q", round, len(copied), info.Mode(), printed)
+		}
+		if sequence < before {
+			t.Fatalf("backup %d holds sequence %d and a client had an acknowledgement of version %d before it started", round, sequence, before)
+		}
+		// A second server on a copy holds the puts that the backup's sequence covers.
+		restored := filepath.Join(directory, fmt.Sprint("restored", round))
+		if err := os.Mkdir(restored, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(restored, name), copied, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		second, secondAddress := runBinary(t, built, "-data", restored, "-admin-password-hash", hashFile)
+		check := login(t, secondAddress, nil, "one", "one password")
+		mu.Lock()
+		for client := range clients {
+			value, version, found := check.get(t, fmt.Sprint("client", client))
+			number, _ := strconv.ParseUint(value[:min(12, len(value))], 10, 64)
+			covered := uint64(0)
+			for _, p := range acknowledged[client] {
+				if p.version <= sequence {
+					covered = p.number
+				}
+			}
+			if !found || version > sequence || number < covered {
+				t.Fatalf("backup %d at sequence %d holds put %d of client %d at version %d, found %v, and the client's acknowledged put %d is covered", round, sequence, number, client, version, found, covered)
+			}
+		}
+		mu.Unlock()
+		second.Process.Kill()
+		second.Wait()
+		os.RemoveAll(to)
+		os.RemoveAll(restored)
+	}
+	if len(segments) < 2 {
+		t.Fatalf("the backups took one segment, %v, so no compaction ran between two of them", segments)
+	}
+}
+
+// TestBackupAndVerifyCommandsRefuse gives the commands a store that stays open in the test, a directory that holds
+// a file, a missing directory, a damaged backup, and a wrong command line. Each refusal prints nothing to standard
+// output, logs one line, and exits with 1 for a failure and 2 for a wrong command line.
+func TestBackupAndVerifyCommandsRefuse(t *testing.T) {
+	built, directory := buildBinary(t), t.TempDir()
+	data := filepath.Join(directory, "data")
+	if err := os.Mkdir(data, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	opened, err := store.Open(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer opened.Close()
+	for i := range 3 {
+		if err := opened.Update(func(tx *store.Transaction) error {
+			tx.Put([]byte(fmt.Sprint("k", i)), []byte("value"))
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first, second := filepath.Join(directory, "first"), filepath.Join(directory, "second")
+	for _, to := range []string{first, second} {
+		if err := os.Mkdir(to, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	printed, logged, status := run(t, built, "backup", "-data", data, "-to", first)
+	if fields := summaryLine.FindStringSubmatch(printed); status != 0 || logged != "" || fields == nil || fields[2] != "3" {
+		t.Fatalf("a backup of a store that stays open exited with %d, printed %q, and logged %q", status, printed, logged)
+	}
+	whole, err := os.ReadFile(filepath.Join(first, "00000000.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	damaged := filepath.Join(directory, "damaged")
+	truncated := filepath.Join(directory, "truncated")
+	for to, content := range map[string][]byte{damaged: append([]byte{whole[0] ^ 1}, whole[1:]...), truncated: whole[:len(whole)-1]} {
+		if err := os.Mkdir(to, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(to, "00000000.log"), content, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, test := range map[string]struct {
+		arguments []string
+		status    int
+	}{
+		"a backup into a directory that holds a file": {[]string{"backup", "-data", data, "-to", first}, 1},
+		"a backup into a missing directory":           {[]string{"backup", "-data", data, "-to", filepath.Join(directory, "missing")}, 1},
+		"a backup of a missing directory":             {[]string{"backup", "-data", filepath.Join(directory, "missing"), "-to", second}, 1},
+		"a verify of a damaged backup":                {[]string{"verify", damaged}, 1},
+		"a verify of a backup that ends in a cut":     {[]string{"verify", truncated}, 1},
+		"a verify of an empty directory":              {[]string{"verify", second}, 1},
+		"a backup without -to":                        {[]string{"backup", "-data", data}, 2},
+		"a backup with an argument":                   {[]string{"backup", "-data", data, "-to", second, "more"}, 2},
+		"a verify of two directories":                 {[]string{"verify", first, second}, 2},
+		"a verify without a directory":                {[]string{"verify"}, 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			printed, logged, status := run(t, built, test.arguments...)
+			if status != test.status || printed != "" || logged == "" || (test.status == 1 && strings.Count(logged, "\n") != 1) {
+				t.Fatalf("exit %d, printed %q, logged %q", status, printed, logged)
+			}
+		})
+	}
+	if left, err := os.ReadDir(second); err != nil || len(left) != 0 {
+		t.Fatalf("the refused commands left %v in an empty directory, %v", left, err)
+	}
+}

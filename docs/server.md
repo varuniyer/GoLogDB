@@ -25,3 +25,8 @@ The server writes its log to standard error. Its first line names the address th
 One goroutine commits every write. It takes the first waiting write, collects the writes that arrive within the next 2 ms or until they hold 16 MiB, and commits them together, so they share the two syncs of one commit (see [Limits](limits.md)). The writes of one connection that are whole in the server's read buffer of 64 KiB behind a write enter that write's commit with it, in their order. The server sends a write's reply after the commit's syncs returned.
 
 After each commit the goroutine compacts the log when the compaction is due (see [Log Format and Replay](format.md)), and the writes that arrive meanwhile wait.
+
+## Commands
+
+`gologdb backup -data DIRECTORY -to DIRECTORY` writes a backup of a store's directory into an empty directory, and `gologdb verify DIRECTORY` checks a backup (see [Backup](backup.md)). `gologdb hash` prints a password hash (see [Credentials](credentials.md)).
+

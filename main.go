@@ -1,5 +1,6 @@
 // Command gologdb serves a store's keys and values over TCP. "gologdb hash" prints the hash of a
-// password that it reads from a terminal whose echo it turns off.
+// password that it reads from a terminal whose echo it turns off, "gologdb backup" writes a backup of a
+// store's directory, and "gologdb verify" checks one.
 package main
 
 import (
@@ -86,6 +87,14 @@ func hashCommand() {
 func main() {
 	if len(os.Args) == 2 && os.Args[1] == "hash" {
 		hashCommand()
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "backup" {
+		backupCommand(os.Args[2:])
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "verify" {
+		verifyCommand(os.Args[2:])
 		return
 	}
 	data := flag.String("data", "", "The server keeps the store in this directory.")
