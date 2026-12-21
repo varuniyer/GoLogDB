@@ -7,6 +7,7 @@ import (
 	"crypto/x509"
 	"encoding/binary"
 	"errors"
+	"flag"
 	"fmt"
 	"log"
 	"net"
@@ -38,7 +39,7 @@ func checkDirectoryRole(data string, following bool) error {
 			return fmt.Errorf("%s holds %q, and a follower's role file holds %q", filepath.Join(data, roleFile), held, roleText)
 		}
 		if !following {
-			return fmt.Errorf("%s is a follower's directory, so start the server with -follow", data)
+			return fmt.Errorf("%s is a follower's directory, so start the server with -follow, or run \"gologdb promote -data %s\" to make it a primary's", data, data)
 		}
 		return nil
 	}
@@ -71,6 +72,25 @@ func checkDirectoryRole(data string, following bool) error {
 		}
 	}
 	return err
+}
+
+// promoteCommand runs only while no server has the directory open, as the command's -data flag states.
+func promoteCommand(arguments []string) {
+	flags := flag.NewFlagSet("promote", flag.ExitOnError)
+	data := flags.String("data", "", "The follower's data directory, which no server has open.")
+	flags.Parse(arguments)
+	if *data == "" || flags.NArg() > 0 {
+		flags.Usage()
+		os.Exit(2)
+	}
+	held, err := os.ReadFile(filepath.Join(*data, roleFile))
+	if err != nil || string(held) != roleText {
+		log.Fatalf("%s holds no follower's role file, %v", *data, err)
+	}
+	if err := os.Remove(filepath.Join(*data, roleFile)); err != nil {
+		log.Fatal(err)
+	}
+	fmt.Printf("%s is a primary's directory. Every commit above the follower's last sequence number is lost.\n", *data)
 }
 
 // readPasswordFile returns the password that a file holds up to its first line end. The file must be

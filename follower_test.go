@@ -249,7 +249,7 @@ func TestADirectoryTakesTheRoleOfItsFirstServer(t *testing.T) {
 	if err := checkDirectoryRole(empty, true); err != nil {
 		t.Fatalf("a restart as a follower: %v", err)
 	}
-	if err := checkDirectoryRole(empty, false); err == nil || !strings.Contains(err.Error(), "-follow") {
+	if err := checkDirectoryRole(empty, false); err == nil || !strings.Contains(err.Error(), "promote") {
 		t.Fatalf("a follower's directory without -follow: %v", err)
 	}
 	primary := t.TempDir()

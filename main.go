@@ -1,6 +1,6 @@
-// Command gologdb serves a store's keys and values over TCP, or with -follow serves a copy of another
-// server's store. "gologdb hash" prints the hash of a password that it reads from a terminal whose echo it
-// turns off, "gologdb backup" writes a backup of a store's directory, and "gologdb verify" checks one.
+// Command gologdb serves a store's keys and values over TCP, or with -follow serves a copy of another server's
+// store. Its commands are "hash", which prints a password's hash, "backup" and "verify", and "promote", which
+// makes a follower's directory a primary's.
 package main
 
 import (
@@ -96,6 +96,10 @@ func main() {
 	}
 	if len(os.Args) > 1 && os.Args[1] == "verify" {
 		verifyCommand(os.Args[2:])
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "promote" {
+		promoteCommand(os.Args[2:])
 		return
 	}
 	data := flag.String("data", "", "The server keeps the store in this directory.")

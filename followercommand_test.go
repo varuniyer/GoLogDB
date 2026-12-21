@@ -1,0 +1,119 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+// waitForKey requires a project's key on a server to hold a value within ten seconds.
+func waitForKey(t *testing.T, address, key, value string) {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		if connected := connect(t, address, nil); connected != nil {
+			reply, err := connected.call(helloFrame("one", "one password"))
+			if err == nil && len(reply) == 1 && reply[0] == statusOK {
+				if held, _, _ := connected.get(t, key); held == value {
+					return
+				}
+			}
+		}
+	}
+	t.Fatalf("the server at %s does not hold %s as %q within ten seconds", address, key, value)
+}
+
+// TestTheBinaryFollowsRestartsAndPromotes runs a primary over TLS and a follower of it as processes. It kills
+// the follower, starts it again, checks that its directory refuses a start without -follow, promotes it, and writes
+// to it as a primary.
+func TestTheBinaryFollowsRestartsAndPromotes(t *testing.T) {
+	built, directory := buildBinary(t), t.TempDir()
+	write := func(name string, content string) string {
+		path := filepath.Join(directory, name)
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	adminHash, err := hashPassword(adminPassword)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replicationHash, err := hashPassword(replicationPassword)
+	if err != nil {
+		t.Fatal(err)
+	}
+	adminFile, replicationFile, passwordFile := write("admin-hash", adminHash), write("replication-hash", replicationHash), write("password", replicationPassword+"\n")
+	_, clientSide := newCertificate(t, directory)
+	certificate := filepath.Join(directory, "certificate.pem")
+	_, primaryAddress := runBinary(t, built, "-data", filepath.Join(directory, "primary"), "-admin-password-hash", adminFile,
+		"-certificate", certificate, "-key", filepath.Join(directory, "key.pem"), "-replication-password-hash", replicationFile)
+	c := newProject(t, primaryAddress, clientSide, "one")
+	c.must(t, statusOK, putRequest("first", "1"))
+	followerDirectory := filepath.Join(directory, "follower")
+	followerArguments := []string{"-data", followerDirectory, "-admin-password-hash", adminFile, "-follow", primaryAddress, "-follow-password-file", passwordFile, "-follow-ca", certificate}
+	process, address := runBinary(t, built, followerArguments...)
+	waitForKey(t, address, "first", "1")
+	reader := login(t, address, nil, "one", "one password")
+	reader.must(t, statusFollower, putRequest("first", "changed"))
+	if held, err := os.ReadFile(filepath.Join(followerDirectory, roleFile)); err != nil || string(held) != roleText {
+		t.Fatalf("the follower's directory holds the role file %q, %v", held, err)
+	}
+	// The follower ends without a signal handler's help, and a restart resumes where its log ends.
+	process.Process.Kill()
+	process.Wait()
+	last := c.must(t, statusOK, putRequest("second", "2")).uint64()
+	restarted, address := runBinary(t, built, followerArguments...)
+	waitForKey(t, address, "second", "2")
+	reader = login(t, address, nil, "one", "one password")
+	if want, got := c.scan(t, "", 0, "", everything), reader.scan(t, "", 0, "", everything); !slices.Equal(want.keys, got.keys) || !slices.Equal(want.values, got.values) {
+		t.Fatalf("the primary lists %q and %q, and the follower %q and %q", want.keys, want.values, got.keys, got.values)
+	}
+	restarted.Process.Kill()
+	restarted.Wait()
+	if _, logged, status := run(t, built, "-data", followerDirectory, "-admin-password-hash", adminFile, "-listen", "127.0.0.1:0"); status == 0 || !strings.Contains(logged, "promote") {
+		t.Fatalf("the follower's directory without -follow ended with status %d and %q", status, logged)
+	}
+	if _, logged, status := run(t, built, "promote", "-data", filepath.Join(directory, "primary")); status == 0 {
+		t.Fatalf("promote took a primary's directory and logged %q", logged)
+	}
+	if printed, logged, status := run(t, built, "promote", "-data", followerDirectory); status != 0 || !strings.Contains(printed, "primary's directory") {
+		t.Fatalf("promote printed %q and logged %q with status %d", printed, logged, status)
+	}
+	if _, err := os.Stat(filepath.Join(followerDirectory, roleFile)); err == nil {
+		t.Fatal("promote left the role file")
+	}
+	_, promoted := runBinary(t, built, "-data", followerDirectory, "-admin-password-hash", adminFile)
+	writer := login(t, promoted, nil, "one", "one password")
+	if next := writer.must(t, statusOK, putRequest("third", "3")).uint64(); next != last+1 {
+		t.Fatalf("a write to the promoted server takes the version %d, and the primary's last was %d", next, last)
+	}
+	if held, _, _ := writer.get(t, "second"); held != "2" {
+		t.Fatalf("the promoted server holds second as %q", held)
+	}
+	if _, logged, status := run(t, built, append([]string{"-listen", "127.0.0.1:0"}, followerArguments...)...); status == 0 || !strings.Contains(logged, "holds files") {
+		t.Fatalf("-follow on a promoted directory ended with status %d and %q", status, logged)
+	}
+	loose := write("loose", replicationPassword)
+	os.Chmod(loose, 0o644)
+	empty := filepath.Join(directory, "empty")
+	os.Mkdir(empty, 0o700)
+	if _, logged, status := run(t, built, "-data", empty, "-admin-password-hash", adminFile, "-follow", primaryAddress, "-follow-password-file", loose, "-listen", "127.0.0.1:0"); status == 0 || !strings.Contains(logged, "0600") {
+		t.Fatalf("a password file with group access ended with status %d and %q", status, logged)
+	}
+	if entries, _ := os.ReadDir(empty); len(entries) != 0 {
+		t.Fatalf("a follower that refused its password file left %d files in its directory", len(entries))
+	}
+	for _, arguments := range [][]string{
+		{"-data", empty, "-admin-password-hash", adminFile, "-follow", primaryAddress},
+		{"-data", empty, "-admin-password-hash", adminFile, "-follow-password-file", passwordFile},
+		{"-data", empty, "-admin-password-hash", adminFile, "-follow", primaryAddress, "-follow-password-file", passwordFile, "-replication-password-hash", replicationFile},
+		{"-data", empty, "-admin-password-hash", adminFile, "-follow-ca", certificate},
+	} {
+		if _, _, status := run(t, built, arguments...); status != 2 {
+			t.Errorf("the flags %v ended with status %d, and the test expects 2", arguments, status)
+		}
+	}
+}
