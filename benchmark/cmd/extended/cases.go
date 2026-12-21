@@ -36,7 +36,7 @@ func cases() []testCase {
 		return keys
 	}
 	cs = append(cs,
-		testCase{name: "multiget", way: "tier2", op: func(w *worker) error {
+		testCase{name: "multiget", way: "extended", op: func(w *worker) error {
 			keys := mgKeys(w)
 			bs := make([][]byte, len(keys))
 			for i, k := range keys {
@@ -113,7 +113,7 @@ func cases() []testCase {
 	)
 
 	cs = append(cs,
-		testCase{name: "exists", way: "tier2", op: func(w *worker) error {
+		testCase{name: "exists", way: "extended", op: func(w *worker) error {
 			found, _, _, _, err := w.g.Get([]byte(randomItem(w)), client.FlagKeysOnly, 0)
 			if err == nil && !found {
 				err = errors.New("the key is missing")
@@ -130,7 +130,7 @@ func cases() []testCase {
 	)
 
 	cs = append(cs,
-		testCase{name: "listkeys", way: "tier2", op: func(w *worker) error {
+		testCase{name: "listkeys", way: "extended", op: func(w *worker) error {
 			_, _, n, err := w.g.Scan([]byte(randomTenantPrefix(w)), client.FlagKeysOnly, nil, 100, func([]byte, uint64, []byte) {})
 			if err == nil && n != 100 {
 				err = fmt.Errorf("scan returned %d entries", n)
@@ -147,7 +147,7 @@ func cases() []testCase {
 	)
 
 	cs = append(cs,
-		testCase{name: "limit", way: "tier2", op: func(w *worker) error {
+		testCase{name: "limit", way: "extended", op: func(w *worker) error {
 			_, _, n, err := w.g.Scan([]byte(randomTenantPrefix(w)), 0, nil, 10, func([]byte, uint64, []byte) {})
 			if err == nil && n != 10 {
 				err = fmt.Errorf("scan returned %d entries", n)
@@ -160,7 +160,7 @@ func cases() []testCase {
 	)
 
 	cs = append(cs,
-		testCase{name: "reverse", way: "tier2", op: func(w *worker) error {
+		testCase{name: "reverse", way: "extended", op: func(w *worker) error {
 			_, _, n, err := w.g.Scan([]byte(randomTenantPrefix(w)), client.FlagReverse, nil, 10, func([]byte, uint64, []byte) {})
 			if err == nil && n != 10 {
 				err = fmt.Errorf("scan returned %d entries", n)
@@ -173,7 +173,7 @@ func cases() []testCase {
 	)
 
 	cs = append(cs,
-		testCase{name: "cursor", way: "tier2", op: func(w *worker) error {
+		testCase{name: "cursor", way: "extended", op: func(w *worker) error {
 			t := w.rng.IntN(tenants)
 			_, _, n, err := w.g.Scan([]byte(tenantPrefix(t)), client.FlagResume, []byte(itemKey(t, 2499)), 100, func([]byte, uint64, []byte) {})
 			if err == nil && n != 100 {
@@ -192,7 +192,7 @@ func cases() []testCase {
 	)
 
 	cs = append(cs,
-		testCase{name: "count", way: "tier2", op: func(w *worker) error {
+		testCase{name: "count", way: "extended", op: func(w *worker) error {
 			n, err := w.g.Count([]byte(randomTenantPrefix(w)))
 			if err == nil && n != itemsPerTenant {
 				err = fmt.Errorf("the count is %d", n)
@@ -209,7 +209,7 @@ func cases() []testCase {
 	)
 
 	cs = append(cs,
-		testCase{name: "groupcount", way: "tier2", op: func(w *worker) error {
+		testCase{name: "groupcount", way: "extended", op: func(w *worker) error {
 			n, err := w.g.CountByDelimiter([]byte("tenant/"), '/')
 			if err == nil && n != tenants {
 				err = fmt.Errorf("the query returned %d groups", n)
@@ -250,7 +250,7 @@ func cases() []testCase {
 		return "", 0
 	}
 	cs = append(cs,
-		testCase{name: "condget", way: "tier2", begin: hold, op: func(w *worker) error {
+		testCase{name: "condget", way: "extended", begin: hold, op: func(w *worker) error {
 			k, v := heldKey(w)
 			found, _, _, hasValue, err := w.g.Get([]byte(k), 0, v)
 			if err == nil && (!found || hasValue) {
@@ -269,7 +269,7 @@ func cases() []testCase {
 	)
 
 	cs = append(cs,
-		testCase{name: "batch", way: "tier2", op: func(w *worker) error {
+		testCase{name: "batch", way: "extended", op: func(w *worker) error {
 			t := w.rng.IntN(tenants)
 			k := itemKey(t, w.rng.IntN(itemsPerTenant))
 			found, v, _, _, err := w.g.Get([]byte(k), 0, 0)
@@ -308,7 +308,7 @@ func cases() []testCase {
 	)
 
 	cs = append(cs,
-		testCase{name: "lease", way: "tier2", op: func(w *worker) error {
+		testCase{name: "lease", way: "extended", op: func(w *worker) error {
 			_, err := w.g.Lease([]byte(leaseKey(w.rng.IntN(leaseKeys))), w.owner, 5000)
 			return err
 		}},

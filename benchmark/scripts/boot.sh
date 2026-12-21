@@ -45,7 +45,7 @@ git -C src-ycsb checkout -q f030f9942393a8febbf4365c2d582711723159f5
 git -C src-ycsb apply $REPO/benchmark/go-ycsb.patch
 cp -r src-ycsb/workloads $B/workloads
 (cd src-ycsb && go mod edit -require=gologdb/benchmark@v0.0.0 -replace=gologdb/benchmark=$REPO/benchmark -require=gologdb@v0.0.0 -replace=gologdb=$REPO && go build -o $B/bin/ ./cmd/go-ycsb)
-(cd $REPO/benchmark && go build -o $B/bin/ ./cmd/ctl ./cmd/tier2 ./cmd/gladmin)
+(cd $REPO/benchmark && go build -o $B/bin/ ./cmd/ctl ./cmd/extended ./cmd/gladmin)
 if [ $ROLE = server ]; then
 LOADGEN=$2 NAME=$3 TAG=$4 PLAN=$5 STORE=$6
 (cd $REPO && go build -o $B/bin/gologdb .)

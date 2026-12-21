@@ -145,13 +145,13 @@ A run of 500 updates from one thread counted the server's sync calls. bbolt's ru
 
 A run of 8,000 updates from 16 threads made 0.12 syncs per update for gologdb and Valkey and 0.14 for etcd.
 
-## Tier 2 Operations
+## Extended Operations
 
-The tier 2 runs used 500,000 records of 1 KB under the keys `tenant/<n>/item/<id>`, with 100 tenants of 5,000 items each. Each case ran for 15 seconds at 1 thread and at 64 threads over TLS. The gologdb server ran on an m9g.medium with a load generator of its own, an m9g.large. Each case runs in up to two ways for the same task. The `tier2` way uses gologdb's tier 2 operation. The `plain` way uses gologdb's get, put, and scan alone. Get, put, and delete are one frame in both ways, so the `tier2` and `plain` ways are the same operation for them and the tables list one gologdb result.
+The extended operations are every operation of gologdb beyond get, put, delete, and an ordered scan. The extended runs used 500,000 records of 1 KB under the keys `tenant/<n>/item/<id>`, with 100 tenants of 5,000 items each. Each case ran for 15 seconds at 1 thread and at 64 threads over TLS. The gologdb server ran on an m9g.medium with a load generator of its own, an m9g.large. Each case runs in up to two ways for the same task. The `extended` way uses gologdb's extended operation. The `plain` way uses gologdb's get, put, and scan alone. Get, put, and delete are one frame in both ways, so the `extended` and `plain` ways are the same operation for them and the tables list one gologdb result.
 
-The bytes are per operation and come from the server's network counters at 1 thread, where "in" is what the server received and "out" is what it sent. The saved column is the `plain` way's total minus the `tier2` way's total. The `plain` batch reads the item and the counter and writes both, and it gives up the atomicity of the single batch.
+The bytes are per operation and come from the server's network counters at 1 thread, where "in" is what the server received and "out" is what it sent. The saved column is the `plain` way's total minus the `extended` way's total. The `plain` batch reads the item and the counter and writes both, and it gives up the atomicity of the single batch.
 
-| Operation | tier2 in | tier2 out | plain in | plain out | Saved against plain |
+| Operation | extended in | extended out | plain in | plain out | Saved against plain |
 | --- | --- | --- | --- | --- | --- |
 | get | 113 | 1,093 | 113 | 1,093 | 0 |
 | multiget | 635 | 15,284 | 2,260 | 16,795 | 3,136 |
@@ -172,30 +172,30 @@ The next table gives rates in operations per second and latencies in microsecond
 
 | Operation | Way | Rate at 1 thread | p50 at 1 thread | p99 at 1 thread | Rate at 64 threads | p50 at 64 threads | p99 at 64 threads |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| get | tier2 | 8,888 | 109 | 152 | 102,320 | 529 | 4,419 |
-| multiget | tier2 | 4,075 | 195 | 1,123 | 7,889 | 6,151 | 25,523 |
+| get | extended | 8,888 | 109 | 152 | 102,320 | 529 | 4,419 |
+| multiget | extended | 4,075 | 195 | 1,123 | 7,889 | 6,151 | 25,523 |
 | multiget | plain | 477 | 2,063 | 2,998 | 5,614 | 10,005 | 25,969 |
-| put | tier2 | 133 | 7,506 | 7,731 | 6,913 | 8,805 | 29,672 |
-| delete | tier2 | 134 | 7,466 | 7,626 | 8,031 | 7,861 | 8,220 |
-| exists | tier2 | 9,504 | 100 | 200 | 145,794 | 407 | 1,694 |
+| put | extended | 133 | 7,506 | 7,731 | 6,913 | 8,805 | 29,672 |
+| delete | extended | 134 | 7,466 | 7,626 | 8,031 | 7,861 | 8,220 |
+| exists | extended | 9,504 | 100 | 200 | 145,794 | 407 | 1,694 |
 | exists | plain | 9,200 | 102 | 151 | 101,348 | 535 | 4,667 |
-| listkeys | tier2 | 7,268 | 115 | 267 | 26,004 | 1,175 | 11,654 |
+| listkeys | extended | 7,268 | 115 | 267 | 26,004 | 1,175 | 11,654 |
 | listkeys | plain | 1,162 | 444 | 3,835 | 2,281 | 23,190 | 69,951 |
-| limit | tier2 | 5,145 | 149 | 721 | 15,471 | 2,323 | 17,842 |
+| limit | extended | 5,145 | 149 | 721 | 15,471 | 2,323 | 17,842 |
 | limit | plain | 37 | 26,321 | 57,816 | 66 | 907,840 | 1,577,586 |
-| reverse | tier2 | 5,477 | 139 | 732 | 14,963 | 2,418 | 18,207 |
+| reverse | extended | 5,477 | 139 | 732 | 14,963 | 2,418 | 18,207 |
 | reverse | plain | 36 | 24,802 | 60,764 | 65 | 932,982 | 1,627,325 |
-| cursor | tier2 | 1,121 | 459 | 3,649 | 2,229 | 23,807 | 70,517 |
+| cursor | extended | 1,121 | 459 | 3,649 | 2,229 | 23,807 | 70,517 |
 | cursor | plain | 70 | 8,589 | 34,382 | 105 | 532,394 | 1,436,880 |
-| count | tier2 | 4,820 | 208 | 244 | 13,804 | 4,607 | 9,417 |
+| count | extended | 4,820 | 208 | 244 | 13,804 | 4,607 | 9,417 |
 | count | plain | 567 | 755 | 19,591 | 859 | 79,084 | 109,688 |
-| groupcount | tier2 | 114 | 8,652 | 10,251 | 115 | 558,410 | 596,355 |
+| groupcount | extended | 114 | 8,652 | 10,251 | 115 | 558,410 | 596,355 |
 | groupcount | plain | 7 | 138,626 | 186,136 | 15 | 4,016,114 | 6,094,068 |
-| condget | tier2 | 10,375 | 90 | 143 | 156,437 | 354 | 1,235 |
+| condget | extended | 10,375 | 90 | 143 | 156,437 | 354 | 1,235 |
 | condget | plain | 8,556 | 109 | 157 | 106,174 | 486 | 4,534 |
-| batch | tier2 | 128 | 7,715 | 8,195 | 6,264 | 9,547 | 35,985 |
+| batch | extended | 128 | 7,715 | 8,195 | 6,264 | 9,547 | 35,985 |
 | batch | plain | 65 | 15,462 | 15,794 | 3,444 | 17,818 | 47,872 |
-| lease | tier2 | 134 | 7,469 | 7,659 | 7,998 | 7,942 | 8,284 |
+| lease | extended | 134 | 7,469 | 7,659 | 7,998 | 7,942 | 8,284 |
 | lease | plain | 184 | 7,517 | 7,744 | 51,195 | 289 | 12,723 |
 
 ## Read Buffers
@@ -216,11 +216,11 @@ Memory still swells under load: C at 256 threads peaks at 217 MB against a live 
 
 ## Errors
 
-The go-ycsb runs above let in-flight operations finish (go-ycsb's `finishoperations`) and retry Badger conflicts, and they reported zero errors. Without those two settings, go-ycsb counts errors from two sources. The tier 2 runs recorded 5 failed batch conditions for the `tier2` way at 64 threads.
+The go-ycsb runs above let in-flight operations finish (go-ycsb's `finishoperations`) and retry Badger conflicts, and they reported zero errors. Without those two settings, go-ycsb counts errors from two sources. The extended runs recorded 5 failed batch conditions for the `extended` way at 64 threads.
 
 - etcd's workload A counts one error for each thread. The scripts end go-ycsb with a signal, which cancels each thread's in-flight operation with `context canceled`. A run at 1 thread counted 1 such error and a run at 64 threads counted 64.
 - Badger's workload A, B, and F runs at 64 threads counted 30 to 41 `Transaction Conflict. Please retry` errors, because the binding's update reads and writes a record in one optimistic transaction and gives up on a conflict. The patch retries on `badger.ErrConflict`.
 
 ## Rerunning
 
-The scripts in `benchmark/scripts` start the instances and run each plan, and `benchmark/results/ycsb.csv` and `benchmark/results/tier2.csv` summarize the console results. The go-ycsb bindings are in `benchmark/ycsb`, and `benchmark/go-ycsb.patch` holds the changes to go-ycsb that the runs used. The server and its protocol are documented in [Protocol](protocol.md) and [Credentials](credentials.md).
+The scripts in `benchmark/scripts` start the instances and run each plan, and `benchmark/results/ycsb.csv` and `benchmark/results/extended.csv` summarize the console results. The go-ycsb bindings are in `benchmark/ycsb`, and `benchmark/go-ycsb.patch` holds the changes to go-ycsb that the runs used. The server and its protocol are documented in [Protocol](protocol.md) and [Credentials](credentials.md).

@@ -1,4 +1,4 @@
-// tier2 loads 500,000 records of 1 KB under the keys tenant/<n>/item/<id> and measures each operation of gologdb
+// extended loads 500,000 records of 1 KB under the keys tenant/<n>/item/<id> and measures each operation of gologdb
 // beside the same task on gologdb's plain operations. Each line holds the rate, the latencies, and the bytes
 // that a client sent and received for each operation.
 package main
@@ -102,7 +102,7 @@ func main() {
 	threads := flag.String("threads", "1,64", "This lists the thread counts of the runs.")
 	flag.IntVar(&tenants, "tenants", 100, "This sets the number of tenants, each of 5,000 items.")
 	ctl := flag.String("ctl", "", "This names the control endpoint of the server instance, whose network counters give the wire bytes.")
-	ways := flag.String("ways", "", "This lists the ways to run, from tier2 and plain, and runs every way when it is empty.")
+	ways := flag.String("ways", "", "This lists the ways to run, from extended and plain, and runs every way when it is empty.")
 	only := flag.String("cases", "", "This lists the case names to run, and runs every case when it is empty.")
 	flag.Parse()
 	e := &env{addr: *addr, secs: time.Duration(*secs) * time.Second, ctl: *ctl}

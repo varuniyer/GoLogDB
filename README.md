@@ -143,7 +143,7 @@ go-ycsb ran workloads A to F with 64 threads over 500,000 records of 1 KB agains
 | etcd | 3,025 | 5,705 | 10,122 | 7,196 | 3,831 |
 | Valkey | 10,133 | 12,650 | 52,031 | 12,762 | 9,972 |
 
-Workload E, the scan workload, reached 1,920 for gologdb and 50 for etcd, and go-ycsb's Redis binding returns an error for scans. At 64 threads gologdb's rate was the highest of the three on workloads A to D and F. At one thread gologdb's workload A rate of 214 was the lowest of the three. The benchmark page holds the 1-thread and 64-thread runs, the in-process stores, the four-processor runs, and the bytes that each tier 2 operation saves (see [Benchmarks](docs/benchmarks.md)).
+Workload E, the scan workload, reached 1,920 for gologdb and 50 for etcd, and go-ycsb's Redis binding returns an error for scans. At 64 threads gologdb's rate was the highest of the three on workloads A to D and F. At one thread gologdb's workload A rate of 214 was the lowest of the three. The benchmark page holds the 1-thread and 64-thread runs, the in-process stores, the four-processor runs, and the bytes that each extended operation saves (see [Benchmarks](docs/benchmarks.md)).
 
 ## Documentation
 
@@ -159,5 +159,5 @@ Workload E, the scan workload, reached 1,920 for gologdb and 50 for etcd, and go
 - [Limits](docs/limits.md) states what the store costs in memory, at its start, and at each commit, and the server's limits on connections and frames.
 - [System Call Lists](docs/system-calls.md) covers the lists of the system calls that the server reaches and the commands that write them.
 - [Comparison](docs/comparison.md) cites the source of each cell of the comparison table and defines its rows.
-- [Benchmarks](docs/benchmarks.md) states the setup of the go-ycsb runs and reports the 1-thread and 64-thread runs, the in-process stores, the four-processor runs, load speed, syncs, and the bytes and latency of each tier 2 operation.
+- [Benchmarks](docs/benchmarks.md) states the setup of the go-ycsb runs and reports the 1-thread and 64-thread runs, the in-process stores, the four-processor runs, load speed, syncs, and the bytes and latency of each extended operation.
 - [Layout](docs/layout.md) names the files of the repository.
