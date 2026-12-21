@@ -23,6 +23,8 @@ func encodeRequest(r request) []byte {
 		return scanRequest(string(r.key), r.flags, string(r.after), r.limit)
 	case opRangeScan:
 		return rangeScanRequest(string(r.key), string(r.end), r.flags, string(r.after), r.limit)
+	case opRangeDelete:
+		return rangeDeleteRequest(string(r.key), string(r.end), r.limit)
 	case opCount:
 		return countRequest(string(r.key), r.grouping, r.parameter)
 	case opPut:
@@ -48,6 +50,8 @@ var definedRequests = [][]byte{
 	scanRequest("", 0, "", 0),
 	rangeScanRequest("a", "z", flagKeysOnly|flagReverse|flagResume, "m", 7),
 	rangeScanRequest("", "", 0, "", 0),
+	rangeDeleteRequest("a", "z", 7),
+	rangeDeleteRequest("", "", 0),
 	countRequest("p", groupingNone, 0),
 	countRequest("p", groupingByDelimiter, '/'),
 	countRequest("p", groupingByLength, 1<<20),
@@ -83,6 +87,8 @@ var malformedRequests = map[string][]byte{
 	"a range scan with a cursor, no resume":      rangeScanRequest("a", "z", 0, "m", 0),
 	"a range scan without its cursor":            rangeScanRequest("a", "z", 0, "", 0)[:12],
 	"a range scan with a byte after its limit":   append(rangeScanRequest("a", "z", 0, "", 0), 0),
+	"a range delete without its limit":           rangeDeleteRequest("a", "z", 0)[:11],
+	"a range delete with a byte after its limit": append(rangeDeleteRequest("a", "z", 0), 0),
 	"a count with the grouping 3":                countRequest("p", 3, 0),
 	"a count with a parameter and no grouping":   countRequest("p", groupingNone, 1),
 	"a count with a delimiter of 256":            countRequest("p", groupingByDelimiter, 256),
@@ -152,6 +158,10 @@ func scanRequest(prefix string, flags byte, after string, limit uint32) []byte {
 func rangeScanRequest(start, end string, flags byte, after string, limit uint32) []byte {
 	body := append(appendBytes(appendBytes([]byte{opRangeScan}, []byte(start)), []byte(end)), flags)
 	return binary.BigEndian.AppendUint32(appendBytes(body, []byte(after)), limit)
+}
+
+func rangeDeleteRequest(start, end string, limit uint32) []byte {
+	return binary.BigEndian.AppendUint32(appendBytes(appendBytes([]byte{opRangeDelete}, []byte(start)), []byte(end)), limit)
 }
 
 func countRequest(prefix string, grouping byte, parameter uint32) []byte {

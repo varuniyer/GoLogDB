@@ -41,7 +41,7 @@ A row is one fact. A cell is ✅ only when a primary source documents the fact a
 - Delete in the batch means that a delete is one of the writes that apply together.
 - Add in the batch means that an addition to a counter is one of the writes that apply together.
 - Conflict check of reads means that a commit fails when another write changed a key that the transaction read.
-- Delete of a range means that one request deletes every key in a range or prefix that the caller names.
+- Delete of a range means that one request deletes the keys of a range or prefix that the caller names.
 
 ### Leases
 
@@ -84,7 +84,7 @@ The languages are the primary languages that GitHub reports for each repository.
 | Delete in the batch | ✅ | [Protocol](protocol.md), Transaction, Operation 7, effect type 1 |
 | Add in the batch | ✅ | [Protocol](protocol.md), Transaction, Operation 7, effect type 2 |
 | Conflict check of reads | ❌ | [Operations](operations.md), Writes, where `Batch` conditions name a key and a version |
-| Delete of a range | ❌ | [Protocol](protocol.md), Delete, Operation 6, which takes one key |
+| Delete of a range | ✅ | [Protocol](protocol.md), Range Delete, Operation 10, the start and end keys, and one request deletes at most the cap of [Limits](limits.md) |
 | Put with a time to live | ✅ | [Protocol](protocol.md), Lease, Operation 8, the duration |
 | Expiry instant in the reply | ✅ | [Protocol](protocol.md), Lease, Operation 8, the OK reply |
 | Replication | ❌ | [Server](server.md), a server serves one store's directory |

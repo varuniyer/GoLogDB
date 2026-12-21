@@ -150,6 +150,18 @@ The server reads its clock once for all the writes that it commits together, so 
 
 The key's value is the expiry in 8 bytes and then the owner, which a Get returns and a Put or a Delete replaces. The reply is Invalid when the key holds a value of fewer than 8 bytes.
 
+## Range Delete, Operation 10
+
+| Field | Content |
+| --- | --- |
+| bytes | the start key |
+| bytes | the end key, which is empty for a range without an upper bound |
+| 4 bytes | the limit, the most keys to delete |
+
+The server deletes the first keys of the range in the order of their bytes, up to the lower of the limit and the server's cap (see [Limits](limits.md)), in one write. The range is the one of Range Scan.
+
+The OK reply holds the write's sequence number in 8 bytes, the number of deleted keys in 8 bytes, 1 byte that is 1 when the range holds more keys, and the last deleted key as bytes, which is meaningful when the number of deleted keys is above 0. A write that deletes no key changes nothing, as a transaction without effects does. To delete a longer range, the client sends the request again with the start key set to the last deleted key and a zero byte. A key put into the range after that key is deleted by a later request, and a key put before it stays.
+
 ## Administrative Operations
 
 The administrative credential alone may send these four, and they are all that it may send (see [Credentials](credentials.md)).

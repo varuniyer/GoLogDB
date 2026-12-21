@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"gologdb/store"
 )
 
 func TestTheServerWaitsForAConnectionBeyondItsMaximum(t *testing.T) {
@@ -159,6 +161,40 @@ func TestTheServerCapsTheBytesOfARangeScanReply(t *testing.T) {
 		if !slices.Equal(listed, names[3:18]) || pages != 2 {
 			t.Fatalf("%d pages list %q", pages, listed)
 		}
+	}
+}
+
+// TestARangeDeleteRemovesAtMostTheCap puts five keys more than the cap into a project's range and
+// deletes it in calls that start after the last deleted key.
+func TestARangeDeleteRemovesAtMostTheCap(t *testing.T) {
+	s, address := startServer(t, nil, keepLimits)
+	c := newProject(t, address, nil, "one")
+	other := newProject(t, address, nil, "two")
+	other.must(t, statusOK, putRequest("k", "kept"))
+	// The cap is the number that docs/limits.md states.
+	const documentedCap = 100_000
+	total := documentedCap + 5
+	if err := s.store.Update(func(tx *store.Transaction) error {
+		for i := range total {
+			tx.Put(fmt.Appendf(nil, "pone\x00k%06d", i), nil)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	first := c.deleteRange(t, "", "", everything)
+	if first.deleted != documentedCap || !first.more || first.last != fmt.Sprintf("k%06d", documentedCap-1) {
+		t.Fatalf("the first call returns %+v", first)
+	}
+	second := c.deleteRange(t, first.last+"\x00", "", everything)
+	if second.deleted != 5 || second.more || second.sequence != first.sequence+1 {
+		t.Fatalf("the second call returns %+v after %+v", second, first)
+	}
+	if count := c.must(t, statusOK, countRequest("", groupingNone, 0)).uint64(); count != 0 {
+		t.Fatalf("the project holds %d keys", count)
+	}
+	if value, _, _ := other.get(t, "k"); value != "kept" {
+		t.Fatal("the other project lost its key")
 	}
 }
 

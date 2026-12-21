@@ -26,6 +26,7 @@ const (
 	maxReplyBytes          = 8 << 20
 	scanPage               = 1024
 	deletedKeysPerCommit   = 4096
+	maxRangeDeleteKeys     = 100_000
 )
 
 // limits holds the limits that a test lowers on its own server.
@@ -79,6 +80,15 @@ func projectPrefix(name string) []byte { return []byte(projectKeyStart + name + 
 
 // stored returns the stored key of a key that a request names.
 func (c *credential) stored(key []byte) []byte { return slices.Concat(c.prefix, key) }
+
+// storedRange returns the stored keys that start and end a project's range. The prefix ends in a zero
+// byte, so raising that byte to 1 gives the end of an empty end key, above every key of the project.
+func (c *credential) storedRange(start, end []byte) (storedStart, storedEnd []byte) {
+	if len(end) == 0 {
+		return c.stored(start), append(slices.Clone(c.prefix[:len(c.prefix)-1]), 1)
+	}
+	return c.stored(start), c.stored(end)
+}
 
 // serve starts the committer and accepts connections without end. At maxConnections it accepts
 // the next one only once a connection ends.
@@ -281,12 +291,8 @@ func (s *server) read(r *request, from *credential) (reply []byte) {
 			if r.operation == opScan {
 				selected.Prefix = from.stored(r.key)
 			} else {
-				// A project's prefix ends in a zero byte, so the prefix with that byte raised to 1 ends an empty end key
-				// above every key of the project.
-				selected.Start, selected.End, selected.HasEnd = from.stored(r.key), from.stored(r.end), true
-				if len(r.end) == 0 {
-					selected.End = append(slices.Clone(from.prefix[:len(from.prefix)-1]), 1)
-				}
+				selected.Start, selected.End = from.storedRange(r.key, r.end)
+				selected.HasEnd = true
 				reply = binary.BigEndian.AppendUint64(reply, reader.CommittedSequence())
 			}
 			if selected.Resume {
@@ -404,23 +410,15 @@ func (s *server) administer(r *request, from *credential) []byte {
 		}
 		deleted := uint64(0)
 		for {
-			var keys [][]byte
-			if err := s.store.View(func(reader store.Reader) error {
-				entries, _, err := reader.Scan(store.Range{Prefix: projectPrefix(name)}, true, deletedKeysPerCommit)
-				for _, entry := range entries {
-					keys = append(keys, entry.Key)
-				}
-				return err
-			}); err != nil {
-				return refusal(err)
-			}
-			if len(keys) == 0 {
-				return binary.BigEndian.AppendUint64([]byte{statusOK}, deleted)
-			}
-			if reply := commit(request{operation: opDeleteProjectKeys, keys: keys}); reply[0] != statusOK {
+			reply := commit(request{operation: opDeleteProjectKeys, key: []byte(name)})
+			if reply[0] != statusOK {
 				return reply
 			}
-			deleted += uint64(len(keys))
+			// The reply holds the sequence number, the number deleted, and the more byte.
+			deleted += binary.BigEndian.Uint64(reply[9:])
+			if reply[17] == 0 {
+				return binary.BigEndian.AppendUint64([]byte{statusOK}, deleted)
+			}
 		}
 	}
 	return []byte{statusOK}

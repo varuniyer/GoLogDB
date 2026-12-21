@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"maps"
 	"math/rand/v2"
 	"net"
 	"net/netip"
@@ -244,4 +245,54 @@ func TestAProjectRangeStaysInsideItsPrefix(t *testing.T) {
 	}
 	admin := login(t, address, nil, adminName, adminPassword)
 	admin.must(t, statusForbidden, rangeScanRequest("", "", 0, "", everything))
+}
+
+// TestAProjectRangeDeleteStaysInsideItsPrefix deletes random ranges for one of three projects whose
+// names share a prefix and whose keys hold 0xff bytes, and requires every project's keys to match a model.
+func TestAProjectRangeDeleteStaysInsideItsPrefix(t *testing.T) {
+	_, address := startServer(t, nil, keepLimits)
+	keys := []string{"", "\x00", "k", "k\x00", "\xff", "\xff\xff", "\xff\xff\xff"}
+	bounds := append([]string{"\xff\xff\xff\xff", "\x01", "l"}, keys...)
+	names := []string{"a", "ab", "b"}
+	projects, models := map[string]*testClient{}, map[string]map[string]bool{}
+	random := rand.New(rand.NewPCG(8, 8))
+	for round := range 300 {
+		for _, name := range names {
+			if projects[name] == nil {
+				projects[name] = newProject(t, address, nil, name)
+				models[name] = map[string]bool{}
+			}
+			for _, key := range keys {
+				projects[name].must(t, statusOK, putRequest(key, name))
+				models[name][key] = true
+			}
+		}
+		name := names[random.IntN(3)]
+		start, end, limit := bounds[random.IntN(len(bounds))], bounds[random.IntN(len(bounds))], uint32(random.IntN(9))
+		if random.IntN(3) == 0 {
+			end = ""
+		}
+		var expected []string
+		for _, key := range slices.Sorted(maps.Keys(models[name])) {
+			if key >= start && (end == "" || key < end) {
+				expected = append(expected, key)
+			}
+		}
+		expected = expected[:min(int(limit), len(expected))]
+		done := projects[name].deleteRange(t, start, end, limit)
+		for _, key := range expected {
+			delete(models[name], key)
+		}
+		if done.deleted != uint64(len(expected)) || done.deleted > 0 && done.last != expected[len(expected)-1] || done.deleted == 0 && done.last != "" {
+			t.Fatalf("round %d: the range delete of %s from %q to %q with limit %d deleted %d keys, and the model holds %q", round, name, start, end, limit, done.deleted, expected)
+		}
+		for _, other := range names {
+			listed, _ := projects[other].rangeScan(t, "", "", flagKeysOnly, "", everything)
+			if !slices.Equal(listed.keys, slices.Sorted(maps.Keys(models[other]))) {
+				t.Fatalf("round %d: after the range delete of %s the project %s lists %q", round, name, other, listed.keys)
+			}
+		}
+	}
+	admin := login(t, address, nil, adminName, adminPassword)
+	admin.must(t, statusForbidden, rangeDeleteRequest("", "", everything))
 }

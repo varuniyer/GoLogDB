@@ -91,10 +91,19 @@ func apply(tx *store.Transaction, queued *write, now time.Time) []byte {
 		tx.Put(stored(r.key), r.value)
 	case opDelete, opDeleteCredential:
 		tx.Delete(stored(r.key))
-	case opDeleteProjectKeys:
-		for _, key := range r.keys {
-			tx.Delete(key)
+	case opRangeDelete, opDeleteProjectKeys:
+		selected, limit := store.Range{Prefix: projectPrefix(string(r.key))}, deletedKeysPerCommit
+		if r.operation == opRangeDelete {
+			selected, limit = store.Range{HasEnd: true}, int(min(r.limit, maxRangeDeleteKeys))
+			selected.Start, selected.End = queued.from.storedRange(r.key, r.end)
 		}
+		deleted, last, more := tx.DeleteRange(selected, limit)
+		reply := append(binary.BigEndian.AppendUint64(committed, uint64(deleted)), asByte(more))
+		if r.operation == opRangeDelete {
+			// A project's client names its keys without the prefix.
+			reply = appendBytes(reply, last[min(len(queued.from.prefix), len(last)):])
+		}
+		return reply
 	case opLease:
 		expiry, taken, err := tx.Lease(stored(r.key), r.value, time.Duration(r.milliseconds)*time.Millisecond, now)
 		if err != nil {

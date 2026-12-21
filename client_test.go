@@ -209,3 +209,21 @@ func readListing(t testing.TB, f *fields, flags byte) (listed listing) {
 	}
 	return listed
 }
+
+// A deletion is a range delete's reply.
+type deletion struct {
+	sequence, deleted uint64
+	more              bool
+	last              string
+}
+
+// deleteRange sends a range delete and returns its reply.
+func (c *testClient) deleteRange(t testing.TB, start, end string, limit uint32) (done deletion) {
+	t.Helper()
+	f := c.must(t, statusOK, rangeDeleteRequest(start, end, limit))
+	done.sequence, done.deleted, done.more, done.last = f.uint64(), f.uint64(), f.byte() == 1, string(f.bytes())
+	if !f.whole || len(f.rest) != 0 {
+		t.Fatal("the range delete's reply ends at another place than its last key")
+	}
+	return done
+}

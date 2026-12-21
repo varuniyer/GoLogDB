@@ -16,6 +16,7 @@ const (
 	opTransaction       = 7
 	opLease             = 8
 	opRangeScan         = 9
+	opRangeDelete       = 10
 	opSetCredential     = 16
 	opDeleteCredential  = 17
 	opListCredentials   = 18
@@ -59,7 +60,9 @@ func isRead(operation byte) bool {
 }
 
 // isWrite reports whether an operation joins a commit of the committer.
-func isWrite(operation byte) bool { return operation >= opPut && operation <= opLease }
+func isWrite(operation byte) bool {
+	return operation >= opPut && operation <= opLease || operation == opRangeDelete
+}
 
 func appendBytes(to, content []byte) []byte {
 	return append(binary.BigEndian.AppendUint32(to, uint32(len(content))), content...)
@@ -171,6 +174,9 @@ func decodeRequest(body []byte) (r request, defined bool) {
 		}
 		r.flags, r.after, r.limit = f.byte(), f.bytes(), f.uint32()
 		defined = r.flags <= flagKeysOnly|flagReverse|flagResume && (r.flags&flagResume != 0 || len(r.after) == 0)
+	case opRangeDelete:
+		r.key, r.end, r.limit = f.bytes(), f.bytes(), f.uint32()
+		defined = true
 	case opCount:
 		r.key, r.grouping, r.parameter = f.bytes(), f.byte(), f.uint32()
 		defined = r.grouping == groupingNone && r.parameter == 0 || r.grouping == groupingByDelimiter && r.parameter < 256 || r.grouping == groupingByLength

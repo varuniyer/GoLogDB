@@ -158,6 +158,25 @@ func TestEachOperationOverTCPAndTLS(t *testing.T) {
 			time.Sleep(5 * time.Millisecond)
 			c.must(t, statusOK, leaseRequest("lease", "you", 1))
 			c.must(t, statusInvalid, leaseRequest("a/1", "me", 1))
+			for _, key := range []string{"rd/1", "rd/2", "rd/3", "rd0"} {
+				c.must(t, statusOK, putRequest(key, "v"))
+			}
+			written := c.must(t, statusOK, putRequest("rd/4", "v")).uint64()
+			if done := c.deleteRange(t, "rd/", "rd0", 1); done != (deletion{sequence: written + 1, deleted: 1, more: true, last: "rd/1"}) {
+				t.Fatalf("the range delete with a limit of 1 returns %+v", done)
+			}
+			if done := c.deleteRange(t, "rd/2", "", 0); done != (deletion{sequence: written + 2, more: true}) {
+				t.Fatalf("the range delete with a limit of 0 returns %+v", done)
+			}
+			if done := c.deleteRange(t, "rd/", "rd0", everything); done != (deletion{sequence: written + 2, deleted: 3, last: "rd/4"}) {
+				t.Fatalf("the range delete of the rest of rd/ returns %+v", done)
+			}
+			if done := c.deleteRange(t, "rd0", "rd", everything); done != (deletion{sequence: written + 3}) {
+				t.Fatalf("the range delete with a start above its end returns %+v", done)
+			}
+			if listed := c.scan(t, "rd", flagKeysOnly, "", everything); strings.Join(listed.keys, " ") != "rd0" {
+				t.Fatalf("after the range deletes rd lists %q", listed.keys)
+			}
 		})
 	}
 }
@@ -233,6 +252,36 @@ func TestARangeScanBetweenPipelinedWritesReadsTheStore(t *testing.T) {
 	}
 	if second, err := c.receive(); err != nil || len(second) != 9 || binary.BigEndian.Uint64(second[1:]) != binary.BigEndian.Uint64(first[1:])+1 {
 		t.Fatalf("the second put answers %q, %v", second, err)
+	}
+}
+
+// TestARangeDeleteInAGroupCommitSeesThePutsBeforeIt sends two puts, a range delete, and a put in one
+// segment. They share one commit, in which the range delete removes the two keys that the puts wrote.
+func TestARangeDeleteInAGroupCommitSeesThePutsBeforeIt(t *testing.T) {
+	s, address := startServer(t, nil, func(l *limits) { l.groupBytes = 0 })
+	c := newProject(t, address, nil, "one")
+	var frames []byte
+	for _, body := range [][]byte{putRequest("a", "1"), putRequest("b", "2"), rangeDeleteRequest("a", "c", everything), putRequest("c", "3")} {
+		frames = append(append(frames, uint32Bytes(uint32(len(body)))...), body...)
+	}
+	if _, err := c.socket.Write(frames); err != nil {
+		t.Fatal(err)
+	}
+	var replies [4][]byte
+	for i := range replies {
+		var err error
+		if replies[i], err = c.receive(); err != nil || replies[i][0] != statusOK {
+			t.Fatalf("the request %d answers %q, %v", i, replies[i], err)
+		}
+	}
+	if deleted := binary.BigEndian.Uint64(replies[2][9:]); deleted != 2 || replies[2][17] != 0 || !bytes.Equal(replies[2][18:], []byte{0, 0, 0, 1, 'b'}) {
+		t.Fatalf("the range delete answers %q", replies[2])
+	}
+	if listed := c.scan(t, "", flagKeysOnly, "", everything); strings.Join(listed.keys, " ") != "c" {
+		t.Fatalf("the project lists %q", listed.keys)
+	}
+	if outside := storedOutside(t, s, "one"); len(outside) != 1 {
+		t.Fatalf("the store holds %q outside the project", outside)
 	}
 }
 
