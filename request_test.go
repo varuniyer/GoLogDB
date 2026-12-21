@@ -37,6 +37,8 @@ func encodeRequest(r request) []byte {
 		return leaseRequest(string(r.key), string(r.value), r.milliseconds)
 	case opSetCredential:
 		return setCredentialRequest(string(r.key), string(r.value))
+	case opStream:
+		return streamRequest(r.segment, r.offset, r.value)
 	}
 	return []byte{r.operation}
 }
@@ -66,6 +68,8 @@ var definedRequests = [][]byte{
 	{opDeleteCredential, 0, 0, 0, 1, 'n'},
 	{opListCredentials},
 	{opDeleteProjectKeys, 0, 0, 0, 1, 'n'},
+	streamRequest(0, 0, nil),
+	streamRequest(7, 1<<40, []byte("twelve bytes")),
 }
 
 // These bodies each break one rule of the protocol.
@@ -73,7 +77,12 @@ var malformedRequests = map[string][]byte{
 	"an empty body":                              {},
 	"the operation 0":                            {0},
 	"the operation 11":                           {11},
-	"the operation 20":                           {20},
+	"the operation 21":                           {21},
+	"a stream request without fields":            {opStream},
+	"a stream request with a tail of 11 bytes":   streamRequest(0, 12, []byte("eleven byte")),
+	"a stream request with a tail of 13 bytes":   streamRequest(0, 12, []byte("thirteen byte")),
+	"a stream request with a byte at its end":    append(streamRequest(0, 0, nil), 0),
+	"a stream request without its tail":          streamRequest(0, 0, nil)[:13],
 	"a get with a byte after its version":        append(getRequest("k"), 0),
 	"a get without its version":                  getRequest("k")[:6],
 	"a get with the flag 2":                      {opGet, 0, 0, 0, 1, 'k', 2, 0, 0, 0, 0, 0, 0, 0, 0},

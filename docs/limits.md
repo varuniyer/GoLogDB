@@ -18,6 +18,7 @@ Each of these limits is a constant of the server.
 - The server holds at most 4,096 connections. Past that number a new connection waits unaccepted until another connection ends.
 - A connection has 10 seconds from its accept to complete the first frame and read the reply, the TLS handshake included.
 - The server ends a connection 5 minutes after its last complete request frame. A reply that the client leaves unread for 5 minutes also ends the connection.
+- A stream reply holds at most 8 MiB of the log, or one record when that record is longer, and at most 4 stream reads run at once.
 - The first frame's body is at most 4,096 bytes, and a request frame's body is at most 64 MiB. The server compares a frame's length with the cap before it allocates memory for the body, and it allocates as the body's bytes arrive.
 - A range delete removes at most 100,000 keys, and its reply says whether the range holds more.
 - The entries of a scan's or a range scan's reply stop at the first entry that brings them to 8 MiB, and so do the answers of a multi-get's reply, so such a reply exceeds 8 MiB by at most one entry. A grouped count's reply holds every group.

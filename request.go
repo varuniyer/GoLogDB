@@ -5,7 +5,8 @@ import "encoding/binary"
 // protocolVersion is the first byte of a connection's first frame.
 const protocolVersion = 1
 
-// These are a request's operations. The administrative ones start at 16.
+// These are a request's operations. The administrative ones run from 16 to 19, and the
+// replication credential's one is 20.
 const (
 	opGet               = 1
 	opMultiGet          = 2
@@ -21,6 +22,7 @@ const (
 	opDeleteCredential  = 17
 	opListCredentials   = 18
 	opDeleteProjectKeys = 19
+	opStream            = 20
 )
 
 // These are the first byte of a reply.
@@ -111,6 +113,15 @@ type request struct {
 	conditions   []condition
 	effects      []effect
 	milliseconds uint64
+	segment      uint32
+	offset       uint64
+}
+
+// streamRequest returns the body of a stream request: the follower's segment, its offset, and the last 12
+// bytes of its log, which are empty at offset 0.
+func streamRequest(segment uint32, offset uint64, tail []byte) []byte {
+	body := binary.BigEndian.AppendUint32([]byte{opStream}, segment)
+	return appendBytes(binary.BigEndian.AppendUint64(body, offset), tail)
 }
 
 // fields reads a frame's body from its start. whole turns false at the first field that the
@@ -216,6 +227,9 @@ func decodeRequest(body []byte) (r request, defined bool) {
 		defined = true
 	case opListCredentials:
 		defined = true
+	case opStream:
+		r.segment, r.offset, r.value = f.uint32(), f.uint64(), f.bytes()
+		defined = len(r.value) == 0 || len(r.value) == 12
 	}
 	return r, defined && f.whole && len(f.rest) == 0
 }

@@ -7,15 +7,16 @@ import (
 	"sync/atomic"
 )
 
-// adminName is the administrative credential's name.
-const adminName = "admin"
+// adminName is the administrative credential's name, and replicationName is the name of the credential that
+// a follower logs in with. A project takes neither name.
+const adminName, replicationName = "admin", "replication"
 
 // credentialKeyStart and a project's name are the stored key of the project's password hash, and
 // projectKeyStart starts a project's prefix.
 const credentialKeyStart, projectKeyStart = "c", "p"
 
-// A credential is a name's password check and the connections that logged in with it. The
-// administrative credential has a nil prefix.
+// A credential is a name's password check and the connections that
+// logged in with it. The administrative and replication credentials have a nil prefix.
 type credential struct {
 	prefix      []byte
 	check       *passwordCheck
@@ -27,27 +28,37 @@ func newCredential(prefix []byte, check *passwordCheck) *credential {
 	return &credential{prefix: prefix, check: check, connections: map[net.Conn]bool{}}
 }
 
-// credentials holds the administrative credential and each project's. changing guards projects
-// and every credential's connections.
+// credentials holds the administrative credential, the replication credential, which is nil while the server
+// admits no follower, and each project's. changing guards projects and every credential's connections.
 type credentials struct {
-	changing      sync.Mutex
-	projects      map[string]*credential
-	admin         *credential
-	adminNetworks []netip.Prefix
-	unknown       *passwordCheck
+	changing            sync.Mutex
+	projects            map[string]*credential
+	admin               *credential
+	adminNetworks       []netip.Prefix
+	replication         *credential
+	replicationNetworks []netip.Prefix
+	unknown             *passwordCheck
 }
 
-// login checks a name's password and adds the connection to the credential's. An unknown name,
-// and the administrative name from outside its networks, costs the key derivation of a wrong password.
+// login checks a name's password and adds the connection to the credential's. An unknown name, and the
+// administrative or replication name from outside its networks, costs the key derivation of a wrong password.
 func (c *credentials) login(name, password string, socket net.Conn) (*credential, bool) {
 	c.changing.Lock()
 	found, known := c.projects[name]
 	c.changing.Unlock()
+	peer, _ := netip.ParseAddrPort(socket.RemoteAddr().String())
 	if name == adminName {
-		peer, _ := netip.ParseAddrPort(socket.RemoteAddr().String())
 		for _, network := range c.adminNetworks {
 			if network.Contains(peer.Addr().Unmap()) {
 				found, known = c.admin, true
+			}
+		}
+	}
+	if name == replicationName && c.replication != nil {
+		found, known = nil, false
+		for _, network := range c.replicationNetworks {
+			if network.Contains(peer.Addr().Unmap()) {
+				found, known = c.replication, true
 			}
 		}
 	}

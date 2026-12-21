@@ -24,6 +24,9 @@ const (
 	maxHelloBytes          = 4096
 	maxRequestBytes        = 64 << 20
 	maxReplyBytes          = 8 << 20
+	streamChunkBytes       = 8 << 20
+	streamWait             = 5 * time.Second
+	concurrentStreamReads  = 4
 	scanPage               = 1024
 	deletedKeysPerCommit   = 4096
 	maxRangeDeleteKeys     = 100_000
@@ -35,16 +38,20 @@ type limits struct {
 	authenticationDeadline time.Duration
 	idleTimeout            time.Duration
 	groupBytes             int
+	streamChunkBytes       int
+	streamWait             time.Duration
 }
 
 // A server serves one store. administering serializes the administrative requests, so the
-// store's credentials and the credentials in memory change in one order.
+// store's credentials and the credentials in memory change in one order. streamReads holds a slot for each
+// stream request that reads the log, so at most concurrentStreamReads chunks are in memory at once.
 type server struct {
 	limits        limits
 	store         *store.Store
 	pending       chan *submission
 	credentials   credentials
 	administering chan struct{}
+	streamReads   chan struct{}
 }
 
 // newServer loads each project's credential from the store.
@@ -57,7 +64,8 @@ func newServer(opened *store.Store, admin *passwordCheck, adminNetworks []netip.
 	if err != nil {
 		return nil, err
 	}
-	s := &server{limits: limits{maxConnections, authenticationDeadline, idleTimeout, groupBytes}, store: opened, pending: make(chan *submission, maxConnections), administering: make(chan struct{}, 1),
+	s := &server{limits: limits{maxConnections, authenticationDeadline, idleTimeout, groupBytes, streamChunkBytes, streamWait}, store: opened,
+		pending: make(chan *submission, maxConnections), administering: make(chan struct{}, 1), streamReads: make(chan struct{}, concurrentStreamReads),
 		credentials: credentials{projects: map[string]*credential{}, admin: newCredential(nil, admin), adminNetworks: adminNetworks, unknown: unknownCheck}}
 	err = opened.View(func(r store.Reader) error {
 		entries, _, err := r.Scan(store.Range{Prefix: []byte(credentialKeyStart)}, false, math.MaxInt)
@@ -72,6 +80,18 @@ func newServer(opened *store.Store, admin *passwordCheck, adminNetworks []netip.
 		return err
 	})
 	return s, err
+}
+
+// admitReplication makes the replication credential, which logs in from networks. It stops when a project
+// already has the name.
+func (s *server) admitReplication(check *passwordCheck, networks []netip.Prefix) error {
+	s.credentials.changing.Lock()
+	defer s.credentials.changing.Unlock()
+	if _, held := s.credentials.projects[replicationName]; held {
+		return fmt.Errorf("a project is named %s, which the replication credential takes, so delete the project's credential first", replicationName)
+	}
+	s.credentials.replication, s.credentials.replicationNetworks = newCredential(nil, check), networks
+	return nil
 }
 
 // projectPrefix returns the prefix of a project, which starts each of its stored keys. A name
@@ -183,9 +203,11 @@ func (s *server) serveConnection(socket net.Conn) {
 			return
 		}
 		r := &next.request
-		administrative := r.operation >= opSetCredential
+		administrative := r.operation >= opSetCredential && r.operation != opStream
 		switch {
-		case administrative != (from == s.credentials.admin):
+		case r.operation == opStream && from == s.credentials.replication:
+			send(s.stream(r))
+		case r.operation == opStream || from == s.credentials.replication || administrative != (from == s.credentials.admin):
 			send([]byte{statusForbidden})
 		case administrative:
 			send(s.administer(r, from))
@@ -367,12 +389,12 @@ func (s *server) administer(r *request, from *credential) []byte {
 		return submitted.writes[0].reply
 	}
 	name := string(r.key)
-	valid := len(name) >= 1 && len(name) <= 64 && name != adminName
+	valid := len(name) >= 1 && len(name) <= 64 && name != adminName && name != replicationName
 	for _, character := range name {
 		valid = valid && (character >= 'a' && character <= 'z' || character >= '0' && character <= '9' || strings.ContainsRune("._-", character))
 	}
 	if r.operation != opListCredentials && !valid {
-		return append([]byte{statusInvalid}, "A project's name is 1 to 64 of the characters a to z, 0 to 9, '.', '_', and '-', and another name than admin."...)
+		return append([]byte{statusInvalid}, "A project's name is 1 to 64 of the characters a to z, 0 to 9, '.', '_', and '-', and another name than admin and replication."...)
 	}
 	s.credentials.changing.Lock()
 	_, held := s.credentials.projects[name]

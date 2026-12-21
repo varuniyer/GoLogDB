@@ -6,7 +6,7 @@ A credential is a name and a password. The server knows one administrative crede
 
 A project is a set of keys of its own. A connection that logged in with a project's credential reads and writes that project's keys alone: the server puts the project's prefix before every key of a request and removes it from every key of a reply, so a client names and sees only its own keys. Two projects may hold the same key with different values.
 
-A project's name is 1 to 64 of the characters `a` to `z`, `0` to `9`, `.`, `_`, and `-`, and it is another name than `admin`. A range's start and end keys are keys of the project too, and an empty end key ends the range at the project's last key, so a range lists only the project's own keys whatever bytes they hold. In the store, a project's keys start with `p`, the name, and a zero byte, and the project's password hash is the value of the key `c` and the name.
+A project's name is 1 to 64 of the characters `a` to `z`, `0` to `9`, `.`, `_`, and `-`, and it is another name than `admin` and `replication`. A range's start and end keys are keys of the project too, and an empty end key ends the range at the project's last key, so a range lists only the project's own keys whatever bytes they hold. In the store, a project's keys start with `p`, the name, and a zero byte, and the project's password hash is the value of the key `c` and the name.
 
 ## The Administrative Credential
 
@@ -17,6 +17,10 @@ gologdb hash > admin-password-hash
 ```
 
 `gologdb hash` prompts on standard error, turns the terminal's echo off, reads the password from standard input up to the end of the first line, and gives the terminal its settings back, also when a signal ends it. At Ctrl-Z it gives the settings back before it stops, and when the shell continues it, it turns the echo off and prompts again. It stops with an error when standard input is another type of file than a terminal, so the password stays out of every command line, file, and pipe. The server admits the administrative credential only from the networks that `-admin-networks` lists, which are the loopback networks by default. From another address, the name `admin` fails as an unknown name does.
+
+## The Replication Credential
+
+The credential named `replication` may send the stream request alone (see [Replication](replication.md)). Its password hash comes from the file that `-replication-password-hash` names, and the server admits it only from the networks that `-replication-networks` lists. The name fails from another address as the administrative name does.
 
 ## Changes While the Server Runs
 

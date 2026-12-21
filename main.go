@@ -103,10 +103,23 @@ func main() {
 	keyFile := flag.String("key", "", "This file holds the certificate's private key in PEM.")
 	adminHashFile := flag.String("admin-password-hash", "", "This file holds the line that \"gologdb hash\" printed for the administrative password.")
 	adminNetworkList := flag.String("admin-networks", "127.0.0.0/8,::1/128", "The administrative credential logs in from these networks, which commas separate.")
+	replicationHashFile := flag.String("replication-password-hash", "", "This file holds the line that \"gologdb hash\" printed for the password of the replication credential, which followers log in with.")
+	replicationNetworkList := flag.String("replication-networks", "127.0.0.0/8,::1/128", "The replication credential logs in from these networks, which commas separate.")
 	flag.Parse()
 	if *data == "" || *adminHashFile == "" || (*certificateFile == "") != (*keyFile == "") {
 		flag.Usage()
 		os.Exit(2)
+	}
+	networksOf := func(list string) []netip.Prefix {
+		var networks []netip.Prefix
+		for _, listed := range strings.Split(list, ",") {
+			network, err := netip.ParsePrefix(listed)
+			if err != nil {
+				log.Fatal(err)
+			}
+			networks = append(networks, network)
+		}
+		return networks
 	}
 	adminHash, err := os.ReadFile(*adminHashFile)
 	if err != nil {
@@ -116,14 +129,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	var adminNetworks []netip.Prefix
-	for _, listed := range strings.Split(*adminNetworkList, ",") {
-		network, err := netip.ParsePrefix(listed)
-		if err != nil {
-			log.Fatal(err)
-		}
-		adminNetworks = append(adminNetworks, network)
-	}
+	adminNetworks := networksOf(*adminNetworkList)
 	var listener net.Listener
 	if *certificateFile != "" {
 		certificate, err := tls.LoadX509KeyPair(*certificateFile, *keyFile)
@@ -151,6 +157,19 @@ func main() {
 	s, err := newServer(opened, admin, adminNetworks)
 	if err != nil {
 		log.Fatal(err)
+	}
+	if *replicationHashFile != "" {
+		replicationHash, err := os.ReadFile(*replicationHashFile)
+		if err != nil {
+			log.Fatal(err)
+		}
+		replication, err := readPasswordHash(strings.TrimSpace(string(replicationHash)))
+		if err != nil {
+			log.Fatal(err)
+		}
+		if err := s.admitReplication(replication, networksOf(*replicationNetworkList)); err != nil {
+			log.Fatal(err)
+		}
 	}
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGTERM, syscall.SIGINT)

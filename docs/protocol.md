@@ -174,3 +174,21 @@ The administrative credential alone may send these four, and they are all that i
 | 19, delete a project's keys | the project's name as bytes | the number of deleted keys in 8 bytes |
 
 The reply is Invalid when a name breaks the rule for names, and for operation 19 when the project has a credential.
+
+## Stream, Operation 20
+
+A follower sends this operation (see [Credentials](credentials.md) and [Replication](replication.md)).
+
+| Field | Content |
+| --- | --- |
+| 4 bytes | the segment's number |
+| 8 bytes | the offset in that segment |
+| bytes | the last 12 bytes of the segment before the offset, or zero bytes at offset 0 |
+
+The OK reply holds a state in 1 byte, the primary's segment number in 4 bytes, the primary's committed size of that segment in 8 bytes, the primary's last sequence number in 8 bytes, and the data as bytes. The states are 0, data, 1, segment gone, and 2, diverged.
+
+- State 0 carries whole records of the primary's segment that start at the offset and end at or before the committed size, and no bytes when the offset equals the committed size after the wait.
+- State 1 answers a request whose segment differs from the primary's current one. It carries no data, and the request's next offset is 0 in the segment that the reply names.
+- State 2 answers a request whose offset lies past the committed size, whose tail is other than 12 bytes at a positive offset, or whose tail differs from the primary's bytes before the offset. It carries no data.
+
+The server holds a request that would carry an empty data field for at most 5 seconds, and it answers at once when a commit or a compaction arrives. The reply is Malformed for a tail of another length than 0 or 12 bytes. A reply holds at most one chunk (see [Limits](limits.md)).

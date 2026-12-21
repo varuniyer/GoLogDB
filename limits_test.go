@@ -248,3 +248,51 @@ func TestTheServerEndsAConnectionAtAMalformedFrame(t *testing.T) {
 		c.requireEnd(t)
 	}
 }
+
+func TestStreamChunksAreWholeRecordsUnderTheLimit(t *testing.T) {
+	_, address := startPrimary(t, nil, func(l *limits) { l.streamChunkBytes = 200 })
+	c := newProject(t, address, nil, "one")
+	c.must(t, statusOK, putRequest("small", "v"))
+	c.must(t, statusOK, putRequest("large", strings.Repeat("x", 5000)))
+	follower := login(t, address, nil, replicationName, replicationPassword)
+	var collected []byte
+	for {
+		var tail []byte
+		if len(collected) > 0 {
+			tail = collected[len(collected)-headerBytes:]
+		}
+		_, _, _, _, data := streamed(t, follower, 0, uint64(len(collected)), tail)
+		if len(data) == 0 {
+			break
+		}
+		if len(data) > 200 && len(data) < 5000 {
+			t.Fatalf("a chunk of %d bytes exceeds the limit of 200 and is not one record of the large put", len(data))
+		}
+		collected = append(collected, data...)
+	}
+	if want := bytes.Count(collected, []byte("xxxxxxxx")); want < 600 {
+		t.Fatalf("the chunks add up to %d bytes, which lack the large value", len(collected))
+	}
+}
+
+func TestTheStreamTakesFourReadsAtOnce(t *testing.T) {
+	s, address := startPrimary(t, nil, keepLimits)
+	newProject(t, address, nil, "one")
+	for range concurrentStreamReads {
+		s.streamReads <- struct{}{}
+	}
+	follower := login(t, address, nil, replicationName, replicationPassword)
+	if err := follower.send(streamRequest(0, 0, nil)); err != nil {
+		t.Fatal(err)
+	}
+	follower.socket.SetReadDeadline(time.Now().Add(300 * time.Millisecond))
+	if reply, err := follower.receive(); err == nil {
+		t.Fatalf("a stream request answered %q while the four slots were held", reply)
+	}
+	follower.reader.Reset(follower.socket)
+	<-s.streamReads
+	follower.socket.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if reply, err := follower.receive(); err != nil || reply[0] != statusOK {
+		t.Fatalf("after a slot was free the request answered %q, %v", reply, err)
+	}
+}

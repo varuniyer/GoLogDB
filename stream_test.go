@@ -1,0 +1,100 @@
+package main
+
+import (
+	"crypto/tls"
+	"fmt"
+	"net/netip"
+	"testing"
+	"time"
+
+	"gologdb/store"
+)
+
+const replicationPassword = "the replication password"
+
+// startPrimary serves a new store, over TLS when encryption is set, that admits followers.
+func startPrimary(t *testing.T, encryption *tls.Config, adjust func(*limits)) (s *server, address string) {
+	t.Helper()
+	s, address = startServer(t, encryption, adjust)
+	hash, err := hashPassword(replicationPassword)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check, err := readPasswordHash(hash)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.admitReplication(check, []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")}); err != nil {
+		t.Fatal(err)
+	}
+	return s, address
+}
+
+// streamed sends a stream request and returns the reply's fields.
+func streamed(t *testing.T, c *testClient, segment uint32, offset uint64, tail []byte) (state byte, replySegment uint32, size, sequence uint64, data []byte) {
+	t.Helper()
+	f := c.must(t, statusOK, streamRequest(segment, offset, tail))
+	state, replySegment, size, sequence, data = f.byte(), f.uint32(), f.uint64(), f.uint64(), f.bytes()
+	if !f.whole || len(f.rest) != 0 {
+		t.Fatal("a stream reply has another shape than the protocol's")
+	}
+	return state, replySegment, size, sequence, data
+}
+
+func TestStreamAnswersTheThreeStates(t *testing.T) {
+	primary, address := startPrimary(t, nil, keepLimits)
+	c := newProject(t, address, nil, "one")
+	for i := range 5 {
+		c.must(t, statusOK, putRequest(fmt.Sprint("k", i), "v"))
+	}
+	follower := login(t, address, nil, replicationName, replicationPassword)
+	state, segment, size, sequence, data := streamed(t, follower, 0, 0, nil)
+	position, _ := primary.store.LogPosition()
+	if state != store.LogData || segment != 0 || int64(size) != position.Size || sequence != position.Sequence || int64(len(data)) != position.Size {
+		t.Fatalf("the first request returned state %d, segment %d, size %d, sequence %d, and %d bytes", state, segment, size, sequence, len(data))
+	}
+	tail := data[len(data)-headerBytes:]
+	for name, ask := range map[string]struct {
+		segment uint32
+		offset  uint64
+		tail    []byte
+		state   byte
+	}{
+		"another tail":           {0, size, make([]byte, headerBytes), store.LogDiverged},
+		"an offset past the end": {0, size + 1, tail, store.LogDiverged},
+		"an offset above 2^63":   {0, 1 << 63, tail, store.LogDiverged},
+		"another segment":        {2, 0, nil, store.LogSegmentGone},
+	} {
+		if got, _, _, _, rest := streamed(t, follower, ask.segment, ask.offset, ask.tail); got != ask.state || len(rest) != 0 {
+			t.Errorf("%s: state %d with %d bytes, and the test expects %d", name, got, len(rest), ask.state)
+		}
+	}
+}
+
+// headerBytes is the size of a record's header, which a stream request's tail holds.
+const headerBytes = 12
+
+func TestStreamWaitsForANewCommit(t *testing.T) {
+	_, address := startPrimary(t, nil, func(l *limits) { l.streamWait = 3 * time.Second })
+	c := newProject(t, address, nil, "one")
+	c.must(t, statusOK, putRequest("a", "1"))
+	follower := login(t, address, nil, replicationName, replicationPassword)
+	_, _, size, _, data := streamed(t, follower, 0, 0, nil)
+	tail := data[len(data)-headerBytes:]
+	// A request at the end of the log answers when a commit arrives, long before the wait ends.
+	go func() {
+		time.Sleep(200 * time.Millisecond)
+		c.must(t, statusOK, putRequest("b", "2"))
+	}()
+	start := time.Now()
+	state, _, grown, _, more := streamed(t, follower, 0, size, tail)
+	if waited := time.Since(start); state != store.LogData || len(more) == 0 || grown <= size || waited < 150*time.Millisecond || waited > 2*time.Second {
+		t.Fatalf("the request answered state %d with %d bytes after %v", state, len(more), waited)
+	}
+	// With no commit, the answer holds no bytes after the wait.
+	tail = more[len(more)-headerBytes:]
+	start = time.Now()
+	if state, _, _, _, empty := streamed(t, follower, 0, grown, tail); state != store.LogData || len(empty) != 0 || time.Since(start) < 2900*time.Millisecond {
+		t.Fatalf("the idle request answered state %d with %d bytes after %v", state, len(empty), time.Since(start))
+	}
+}
