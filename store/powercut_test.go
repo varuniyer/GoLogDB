@@ -107,11 +107,11 @@ func (b *powerCutBase) advance(o op) {
 // A slot is one independent choice: whether a name operation reached the disk, or what a data
 // operation left there.
 type slot struct {
-	name    *op
-	inode   int
-	data    *op
-	options int
-	torn    []int
+	name          *op
+	inode         int
+	data          *op
+	options       int
+	partlyWritten []int
 }
 
 func (b *powerCutBase) slots(random *rand.Rand) []slot {
@@ -152,8 +152,8 @@ func (b *powerCutBase) slots(random *rand.Rand) []slot {
 					points = append(points, 1+random.IntN(length-1), 1+random.IntN(length-1))
 				}
 				slices.Sort(points)
-				s.torn = slices.DeleteFunc(slices.Compact(points), func(k int) bool { return k < 1 || k >= length })
-				s.options = 3 + 2*len(s.torn)
+				s.partlyWritten = slices.DeleteFunc(slices.Compact(points), func(k int) bool { return k < 1 || k >= length })
+				s.options = 3 + 2*len(s.partlyWritten)
 			}
 			slots = append(slots, s)
 		}
@@ -196,12 +196,12 @@ func (b *powerCutBase) materialize(slots []slot, choice []int) (map[string][]byt
 			data, outcome = writeAt(data, o.offset, o.data), "kept"
 		case option == 2:
 			data, outcome = resize(data, end), "length without bytes"
-		case option-3 < len(s.torn):
-			torn := s.torn[option-3]
-			data, outcome = writeAt(data, o.offset, o.data[:torn]), fmt.Sprintf("first %d bytes", torn)
+		case option-3 < len(s.partlyWritten):
+			partlyWritten := s.partlyWritten[option-3]
+			data, outcome = writeAt(data, o.offset, o.data[:partlyWritten]), fmt.Sprintf("first %d bytes", partlyWritten)
 		default:
-			torn := s.torn[option-3-len(s.torn)]
-			data, outcome = resize(writeAt(data, o.offset, o.data[:torn]), end), fmt.Sprintf("first %d bytes and the full length", torn)
+			partlyWritten := s.partlyWritten[option-3-len(s.partlyWritten)]
+			data, outcome = resize(writeAt(data, o.offset, o.data[:partlyWritten]), end), fmt.Sprintf("first %d bytes and the full length", partlyWritten)
 		}
 		inodeData[s.inode] = data
 		outcomes = append(outcomes, fmt.Sprintf("%v=%s", *s.data, outcome))

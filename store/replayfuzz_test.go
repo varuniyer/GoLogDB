@@ -24,7 +24,7 @@ func referenceReplay(log []byte) (models []map[string]string, ends []int, tail b
 		}
 		length := binary.BigEndian.Uint32(log[at:])
 		if binary.BigEndian.Uint32(log[at+4:]) != ^length {
-			// A header that fails its complement check is a torn one when only zeros follow it.
+			// A header that fails its complement check is a partly written one when only zeros follow it.
 			return models, ends, len(bytes.Trim(log[at+12:], "\x00")) == 0
 		}
 		end := at + 12 + int(length)

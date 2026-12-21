@@ -92,15 +92,15 @@ func TestVerifyRefusesALogThatDoesNotEndAtAMarker(t *testing.T) {
 	last := len(ends) - 1
 	commit := valid[ends[last-2]:ends[last-1]]
 	for name, log := range map[string][]byte{
-		"a commit without its marker": valid[:ends[last-1]],
-		"a torn marker":               valid[:ends[last]-1],
-		"a torn commit":               append(bytes.Clone(valid[:ends[last]]), commit[:len(commit)/2]...),
-		"a header alone":              append(bytes.Clone(valid[:ends[last]]), commit[:headerBytes]...),
-		"zeros after the marker":      append(bytes.Clone(valid), make([]byte, 40)...),
-		"a byte after the marker":     append(bytes.Clone(valid), 1),
-		"a commit and a torn marker":  append(bytes.Clone(valid[:ends[last-1]]), valid[ends[last-1]:ends[last]-3]...),
-		"the log of another segment":  valid,
-		"a header that states 4 GiB":  {0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0, 1, 2, 3, 4, 5},
+		"a commit without its marker":          valid[:ends[last-1]],
+		"a partly written marker":              valid[:ends[last]-1],
+		"a partly written commit":              append(bytes.Clone(valid[:ends[last]]), commit[:len(commit)/2]...),
+		"a header alone":                       append(bytes.Clone(valid[:ends[last]]), commit[:headerBytes]...),
+		"zeros after the marker":               append(bytes.Clone(valid), make([]byte, 40)...),
+		"a byte after the marker":              append(bytes.Clone(valid), 1),
+		"a commit and a partly written marker": append(bytes.Clone(valid[:ends[last-1]]), valid[ends[last-1]:ends[last]-3]...),
+		"the log of another segment":           valid,
+		"a header that states 4 GiB":           {0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0, 1, 2, 3, 4, 5},
 	} {
 		t.Run(name, func(t *testing.T) {
 			segment := uint32(0)
