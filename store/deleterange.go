@@ -3,9 +3,9 @@ package store
 import "slices"
 
 // DeleteRange deletes the first limit keys of a range in the commit, in key order, and reports how many
-// it deleted and whether the range holds more. It reads the commit's earlier changes, so it deletes a
+// it deleted, the last of them, and whether the range holds more. It reads the commit's earlier changes, so it deletes a
 // key that they put and leaves a key that they deleted out of the count.
-func (t *Transaction) DeleteRange(selected Range, limit int) (deleted int, more bool) {
+func (t *Transaction) DeleteRange(selected Range, limit int) (deleted int, last []byte, more bool) {
 	limit = max(limit, 0)
 	start, end, bounded := selected.bounds()
 	var put []string
@@ -38,5 +38,8 @@ func (t *Transaction) DeleteRange(selected Range, limit int) (deleted int, more 
 	for _, key := range keys[:deleted] {
 		t.Delete([]byte(key))
 	}
-	return deleted, len(keys) > limit
+	if deleted > 0 {
+		last = []byte(keys[deleted-1])
+	}
+	return deleted, last, len(keys) > limit
 }

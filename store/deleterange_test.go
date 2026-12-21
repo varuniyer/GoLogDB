@@ -44,8 +44,8 @@ func TestDeleteRangeMatchesAMap(t *testing.T) {
 						}
 					}
 					expectedDeleted := min(limit, len(inRange))
-					deleted, more := tx.DeleteRange(Range{Start: []byte(start), End: []byte(end), HasEnd: hasEnd}, limit)
-					if deleted != expectedDeleted || more != (len(inRange) > limit) {
+					deleted, last, more := tx.DeleteRange(Range{Start: []byte(start), End: []byte(end), HasEnd: hasEnd}, limit)
+					if deleted != expectedDeleted || more != (len(inRange) > limit) || deleted > 0 && string(last) != inRange[deleted-1] || deleted == 0 && last != nil {
 						t.Fatalf("commit %d: DeleteRange(%q, %q, %v, limit %d) = %d, %v and the model holds %q", commit, start, end, hasEnd, limit, deleted, more, inRange)
 					}
 					for _, key := range inRange[:expectedDeleted] {
@@ -93,7 +93,7 @@ func TestDeleteRangeSeesTheCommitsEarlierChanges(t *testing.T) {
 		tx.Put([]byte("b0"), nil)
 		tx.Put([]byte("d"), nil)
 		tx.Delete([]byte("b"))
-		deleted, more := tx.DeleteRange(Range{Start: []byte("a"), End: []byte("d"), HasEnd: true}, 100)
+		deleted, _, more := tx.DeleteRange(Range{Start: []byte("a"), End: []byte("d"), HasEnd: true}, 100)
 		if deleted != 3 || more {
 			t.Errorf("the range delete counts %d, more %v, and the range held a, b0, and c", deleted, more)
 		}
@@ -127,9 +127,10 @@ func TestDeleteRangeLimitAndResume(t *testing.T) {
 		more    bool
 	}{{10, true}, {10, true}, {5, false}} {
 		var deleted int
+		var last []byte
 		var more bool
 		if err := s.Update(func(tx *Transaction) error {
-			deleted, more = tx.DeleteRange(Range{Start: start, End: []byte("k25"), HasEnd: true}, 10)
+			deleted, last, more = tx.DeleteRange(Range{Start: start, End: []byte("k25"), HasEnd: true}, 10)
 			return nil
 		}); err != nil {
 			t.Fatal(err)
@@ -137,7 +138,10 @@ func TestDeleteRangeLimitAndResume(t *testing.T) {
 		if deleted != expected.deleted || more != expected.more {
 			t.Fatalf("a call from %q deleted %d with more %v, and the test expects %d and %v", start, deleted, more, expected.deleted, expected.more)
 		}
-		start = fmt.Appendf(nil, "k%02d\x00", 10*(call+1)-1)
+		if want := fmt.Sprintf("k%02d", 10*(call+1)-1); call < 2 && string(last) != want {
+			t.Fatalf("the call deleted through %q, and the test expects %q", last, want)
+		}
+		start = append(last, 0)
 	}
 	if found, _ := contents(s); len(found) != 5 {
 		t.Fatalf("the store holds %s", short(found))
@@ -197,7 +201,7 @@ func TestDeleteRangeRemovesLeasesAndRaisesVersions(t *testing.T) {
 	var earlier uint64
 	s.View(func(r Reader) error { _, earlier, _, _ = r.Get([]byte("lease")); return nil })
 	if err := s.Update(func(tx *Transaction) error {
-		if deleted, _ := tx.DeleteRange(Range{Prefix: []byte("lease")}, 10); deleted != 1 {
+		if deleted, _, _ := tx.DeleteRange(Range{Prefix: []byte("lease")}, 10); deleted != 1 {
 			t.Errorf("the range delete counts %d keys", deleted)
 		}
 		if _, taken, err := tx.Lease([]byte("lease"), []byte("second"), time.Hour, now); err != nil || !taken {
@@ -226,7 +230,7 @@ func TestDeleteRangeHoldsToItsPrefix(t *testing.T) {
 		for _, key := range []string{"a", "\xff", "\xff\xff", "\xfe\xff", "b"} {
 			tx.Put([]byte(key), nil)
 		}
-		deleted, more := tx.DeleteRange(Range{Prefix: []byte("\xff")}, 10)
+		deleted, _, more := tx.DeleteRange(Range{Prefix: []byte("\xff")}, 10)
 		if deleted != 2 || more {
 			t.Errorf("the range delete counts %d, more %v", deleted, more)
 		}
