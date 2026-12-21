@@ -81,18 +81,6 @@ in-process,Pebble,C,64,77767,71591,92673,27.1
 in-process,Pebble,D,64,47320,40359,51445,23.4
 in-process,Pebble,E,64,7387,6968,7919,12.9
 in-process,Pebble,F,64,22206,19686,23711,18.1
-in-process,SQLite,A,1,2000,1950,2057,5.3
-in-process,SQLite,B,1,14056,13936,14177,1.7
-in-process,SQLite,C,1,41014,40711,41274,1.4
-in-process,SQLite,D,1,13973,13894,14016,0.9
-in-process,SQLite,E,1,3004,2991,3021,1.0
-in-process,SQLite,F,1,2988,2906,3138,7.8
-in-process,SQLite,A,64,2012,1978,2088,5.5
-in-process,SQLite,B,64,13917,13770,14202,3.1
-in-process,SQLite,C,64,40213,40076,40336,0.6
-in-process,SQLite,D,64,13754,13691,13827,1.0
-in-process,SQLite,E,64,2816,2793,2838,1.6
-in-process,SQLite,F,64,3003,2874,3116,8.1
 four-processor server,gologdb,A,64,14178,14167,14187,0.1
 four-processor server,gologdb,B,64,105557,105031,105962,0.9
 four-processor server,gologdb,C,64,291646,290642,292802,0.7

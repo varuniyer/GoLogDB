@@ -1,6 +1,6 @@
 #!/bin/bash
 # driver.sh runs on the load generator and drives one plan against one server instance:
-# driver.sh NAME TAG SERVER_IP PLAN STORE, where PLAN names one or more of item1, scale, tier2, tier2pg, nofinish, and badger, joined by _.
+# driver.sh NAME TAG SERVER_IP PLAN STORE, where PLAN names one or more of item1, scale, tier2, nofinish, and badger, joined by _.
 set -uo pipefail
 NAME=$1 TAG=$2 SERVER_IP=$3 PLAN=$4 STORE=${5:-}
 . /opt/bench/common.sh
@@ -15,7 +15,6 @@ curl -sf "$CTL/file?name=ca.pem" -o $B/ca-$NAME.pem
 curl -sf "$CTL/file?name=projpw" -o $B/projpw-$NAME
 curl -sf "$CTL/file?name=server.pem" -o $B/server-$NAME.pem
 curl -sf "$CTL/file?name=server.key" -o $B/server-$NAME.key
-export PGSSLROOTCERT=$B/ca-$NAME.pem
 say "I $TAG driver starts plan=$PLAN $STORE $(date -u +%H:%M:%S) records=$RECORDS secs=$SECS nproc=$(nproc)"
 say "I $TAG The server reports $(ctl info)."
 
@@ -26,7 +25,6 @@ begin() {
 	gologdb-tls) DB=gologdb; PROPS=(-p gologdb.addr=$SERVER_IP:7001 -p gologdb.ca=$B/ca-$NAME.pem -p gologdb.password_file=$B/projpw-$NAME) ;;
 	valkey-*) DB=redis; PROPS=(-p redis.addr=$SERVER_IP:6379 -p redis.tls_ca=$B/ca-$NAME.pem) ;;
 	etcd) DB=etcd; PROPS=(-p etcd.endpoints=https://$SERVER_IP:2379 -p etcd.cacert_file=$B/ca-$NAME.pem -p etcd.cert_file=$B/server-$NAME.pem -p etcd.key_file=$B/server-$NAME.key) ;;
-	pg) DB=pg; PROPS=(-p pg.host=$SERVER_IP -p pg.user=bench -p pg.db=bench -p pg.sslmode=verify-full) ;;
 	esac
 
 	ctl start $store > $OUT/$store.start.txt || { say "E $TAG:$store start failed: $(tail -3 $OUT/$store.start.txt | tr '\n' ' ')"; ctl stop > /dev/null; return 1; }
@@ -35,7 +33,7 @@ begin() {
 	say "D $TAG:$store holds the loaded records and reports $(sstat)."
 }
 
-T=(-addr $SERVER_IP:7001 -ca $B/ca-$NAME.pem -password-file $B/projpw-$NAME -dsn "postgres://bench@$SERVER_IP/bench?sslmode=verify-full" -ctl $CTL -secs ${T2SECS:-15})
+T=(-addr $SERVER_IP:7001 -ca $B/ca-$NAME.pem -password-file $B/projpw-$NAME -ctl $CTL -secs ${T2SECS:-15})
 for plan in ${PLAN//_/ }; do
 case $plan in
 item1)
@@ -57,7 +55,6 @@ nofinish)
 	BASE=("${BASE_NOFINISH[@]}")
 	case $STORE in
 	etcd) begin etcd && { for t in 1 64; do runwl etcd a $t nofinish; done; ctl stop > /dev/null; } ;;
-	pg) begin pg && { for t in 64 256; do runwl pg e $t nofinish; done; ctl stop > /dev/null; } ;;
 	esac ;;
 badger)
 	# Badger runs inside the go-ycsb process on the server instance, which saves its lines when it ends.
@@ -66,14 +63,9 @@ badger)
 	grep -a '^[IRLDXE] ' $OUT/badger.done | while read -r l; do echo "$l" >> $OUT/results.txt; echo "$l" > $TTY; done ;;
 tier2)
 	ctl start gologdb-tls > /dev/null || exit 1
-	$B/bin/tier2 -mode load -store gologdb "${T[@]}" | while read -r l; do say "$TAG $l"; done
+	$B/bin/tier2 -mode load "${T[@]}" | while read -r l; do say "$TAG $l"; done
 	$B/bin/tier2 -ways tier2,plain "${T[@]}" 2>&1 | while read -r l; do say "$TAG $l"; done
 	say "D $TAG:gologdb-tls ended with $(ctl stop)." ;;
-tier2pg)
-	ctl start pg > /dev/null || exit 1
-	$B/bin/tier2 -mode load -store pg "${T[@]}" | while read -r l; do say "$TAG $l"; done
-	$B/bin/tier2 -ways pg "${T[@]}" 2>&1 | while read -r l; do say "$TAG $l"; done
-	say "D $TAG:pg ended with $(ctl stop)." ;;
 esac
 done
 say "I $TAG driver done plan=$PLAN $STORE $(date -u +%H:%M:%S)"

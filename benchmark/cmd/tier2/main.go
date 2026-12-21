@@ -1,6 +1,6 @@
 // tier2 loads 500,000 records of 1 KB under the keys tenant/<n>/item/<id> and measures each operation of gologdb
-// beside the same task on gologdb's plain operations and in PostgreSQL. Each line holds the rate, the latencies,
-// and the bytes that a client sent and received for each operation.
+// beside the same task on gologdb's plain operations. Each line holds the rate, the latencies, and the bytes
+// that a client sent and received for each operation.
 package main
 
 import (
@@ -11,7 +11,6 @@ import (
 	"io"
 	"log"
 	"math/rand/v2"
-	"net"
 	"net/http"
 	"os"
 	"regexp"
@@ -21,8 +20,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
-
-	"github.com/jackc/pgx/v5"
 
 	"gologdb/benchmark/client"
 )
@@ -60,7 +57,6 @@ var value = func() []byte {
 type worker struct {
 	rng         *rand.Rand
 	g           *client.Conn
-	p           *pgx.Conn
 	ctx         context.Context
 	held        map[string]uint64
 	owner       []byte
@@ -79,37 +75,16 @@ type testCase struct {
 }
 
 type env struct {
-	addr, password, dsn string
-	tls                 *tls.Config
-	counts              client.Counts
-	pgCounts            client.Counts
-	secs                time.Duration
-	scratchNext         atomic.Int64
-	ctl                 string
+	addr, password string
+	tls            *tls.Config
+	counts         client.Counts
+	secs           time.Duration
+	scratchNext    atomic.Int64
+	ctl            string
 }
 
 func (e *env) dialGologdb() *client.Conn {
 	c, err := client.DialCounting(e.addr, e.tls, "ycsb", e.password, &e.counts)
-	if err != nil {
-		log.Fatal(err)
-	}
-	return c
-}
-
-func (e *env) dialPG(ctx context.Context) *pgx.Conn {
-	cfg, err := pgx.ParseConfig(e.dsn)
-	if err != nil {
-		log.Fatal(err)
-	}
-	cfg.DialFunc = func(ctx context.Context, network, addr string) (net.Conn, error) {
-		c, err := (&net.Dialer{}).DialContext(ctx, network, addr)
-		if err != nil {
-			return nil, err
-		}
-		return client.CountConn(c, &e.pgCounts), nil
-	}
-	cfg.ConnectTimeout = 30 * time.Second
-	c, err := pgx.ConnectConfig(ctx, cfg)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -122,17 +97,15 @@ func main() {
 	addr := flag.String("addr", "127.0.0.1:7001", "This sets the address of the gologdb server.")
 	ca := flag.String("ca", "", "This names the PEM file of the certificate authority that signed the server's certificate.")
 	passwordFile := flag.String("password-file", "", "This names the file that holds the password of the project ycsb.")
-	dsn := flag.String("dsn", "", "This sets the connection string of the PostgreSQL server.")
 	mode := flag.String("mode", "run", "This sets the mode, load or run.")
-	store := flag.String("store", "gologdb", "This names the store that load fills, gologdb or pg.")
 	secs := flag.Int("secs", 15, "This sets the seconds of each timed run.")
 	threads := flag.String("threads", "1,64", "This lists the thread counts of the runs.")
 	flag.IntVar(&tenants, "tenants", 100, "This sets the number of tenants, each of 5,000 items.")
 	ctl := flag.String("ctl", "", "This names the control endpoint of the server instance, whose network counters give the wire bytes.")
-	ways := flag.String("ways", "", "This lists the ways to run, from tier2, plain, and pg, and runs every way when it is empty.")
+	ways := flag.String("ways", "", "This lists the ways to run, from tier2 and plain, and runs every way when it is empty.")
 	only := flag.String("cases", "", "This lists the case names to run, and runs every case when it is empty.")
 	flag.Parse()
-	e := &env{addr: *addr, dsn: *dsn, secs: time.Duration(*secs) * time.Second, ctl: *ctl}
+	e := &env{addr: *addr, secs: time.Duration(*secs) * time.Second, ctl: *ctl}
 	if *passwordFile != "" {
 		b, err := os.ReadFile(*passwordFile)
 		if err != nil {
@@ -147,11 +120,7 @@ func main() {
 		}
 	}
 	if *mode == "load" {
-		if *store == "pg" {
-			loadPG(e)
-		} else {
-			loadGologdb(e)
-		}
+		loadGologdb(e)
 		return
 	}
 	for _, c := range cases() {
@@ -178,14 +147,9 @@ func runCase(e *env, c testCase, threads int) int {
 	}
 	ctx := context.Background()
 	ws := make([]*worker, threads)
-	isPG := c.way == "pg"
 	for i := range ws {
 		w := &worker{rng: rand.New(rand.NewPCG(uint64(i)+1, 99)), ctx: ctx, held: map[string]uint64{}, owner: fmt.Appendf(nil, "worker-%d", i), scratchNext: &e.scratchNext}
-		if isPG {
-			w.p = e.dialPG(ctx)
-		} else {
-			w.g = e.dialGologdb()
-		}
+		w.g = e.dialGologdb()
 		ws[i] = w
 		if c.begin != nil {
 			if err := c.begin(w); err != nil {
@@ -196,7 +160,7 @@ func runCase(e *env, c testCase, threads int) int {
 	for i := 0; i < 200; i++ {
 		_ = c.op(ws[i%threads])
 	}
-	sent0, recv0 := e.bytes(isPG)
+	sent0, recv0 := e.bytes()
 	if e.ctl != "" {
 		e.ctlCall("netreset")
 	}
@@ -228,7 +192,7 @@ func runCase(e *env, c testCase, threads int) int {
 	}
 	wg.Wait()
 	elapsed := time.Since(start).Seconds()
-	sent1, recv1 := e.bytes(isPG)
+	sent1, recv1 := e.bytes()
 	wireIn, wireOut := e.netStat()
 	var all []int64
 	nerr := 0
@@ -247,12 +211,7 @@ func runCase(e *env, c testCase, threads int) int {
 		n, elapsed, float64(n)/elapsed, all[n/2], all[n*99/100], float64(sent1-sent0)/float64(n), float64(recv1-recv0)/float64(n),
 		float64(wireIn)/float64(n), float64(wireOut)/float64(n), nerr)
 	for _, w := range ws {
-		if w.g != nil {
-			w.g.Close()
-		}
-		if w.p != nil {
-			w.p.Close(ctx)
-		}
+		w.g.Close()
 	}
 	return nerr
 }
@@ -281,57 +240,6 @@ func loadGologdb(e *env) {
 	}
 	wg.Wait()
 	fmt.Printf("L gologdb records=%d secs=%.0f\n", total, time.Since(t0).Seconds())
-}
-
-func loadPG(e *env) {
-	ctx := context.Background()
-	c := e.dialPG(ctx)
-	defer c.Close(ctx)
-	tx, err := c.Begin(ctx)
-	if err != nil {
-		log.Fatal(err)
-	}
-	for _, s := range []string{
-		`SET LOCAL lock_timeout = '5s'`,
-		`DROP TABLE IF EXISTS kv, counters, leases`,
-		`CREATE TABLE kv (key text COLLATE "C" PRIMARY KEY, value bytea NOT NULL, version bigint NOT NULL)`,
-		`CREATE TABLE counters (key text PRIMARY KEY, n bigint NOT NULL)`,
-		`CREATE TABLE leases (key text PRIMARY KEY, owner text NOT NULL, expiry bigint NOT NULL)`,
-	} {
-		if _, err := tx.Exec(ctx, s); err != nil {
-			log.Fatal(err)
-		}
-	}
-	for i := 0; i < leaseKeys; i++ {
-		if _, err := tx.Exec(ctx, `INSERT INTO leases VALUES ($1, '', 0)`, leaseKey(i)); err != nil {
-			log.Fatal(err)
-		}
-	}
-	if err := tx.Commit(ctx); err != nil {
-		log.Fatal(err)
-	}
-	t0 := time.Now()
-	n := 0
-	_, err = c.CopyFrom(ctx, pgx.Identifier{"kv"}, []string{"key", "value", "version"}, pgx.CopyFromFunc(func() ([]any, error) {
-		if n >= tenants*itemsPerTenant {
-			return nil, nil
-		}
-		row := []any{itemKey(n/itemsPerTenant, n%itemsPerTenant), value, int64(1)}
-		n++
-		return row, nil
-	}))
-	if err != nil {
-		log.Fatal(err)
-	}
-	for t := 0; t < tenants; t++ {
-		if _, err := c.Exec(ctx, `INSERT INTO counters VALUES ($1, 0)`, counterKey(t)); err != nil {
-			log.Fatal(err)
-		}
-	}
-	if _, err := c.Exec(ctx, `ANALYZE`); err != nil {
-		log.Fatal(err)
-	}
-	fmt.Printf("L pg records=%d secs=%.0f\n", n, time.Since(t0).Seconds())
 }
 
 // netStat returns the bytes that the server instance's counters hold for packets into and out of the stores' ports.
@@ -363,10 +271,7 @@ func (e *env) ctlCall(action string) string {
 	return string(b)
 }
 
-// bytes returns the bytes that the connections of PostgreSQL or of gologdb sent and received.
-func (e *env) bytes(isPG bool) (sent, received int64) {
-	if isPG {
-		return e.pgCounts.Sent.Load(), e.pgCounts.Received.Load()
-	}
+// bytes returns the bytes that the connections of gologdb sent and received.
+func (e *env) bytes() (sent, received int64) {
 	return e.counts.Sent.Load(), e.counts.Received.Load()
 }

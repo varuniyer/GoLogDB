@@ -16,16 +16,13 @@ func TestUpperBound(t *testing.T) {
 	}
 }
 
-// TestGologdbCases loads two tenants into the server and runs every case of the plain and tier2 ways for a second each,
+// TestGologdbCases loads two tenants into the server and runs every case for a second each,
 // which fails on an operation whose result differs from the case's expectation.
 func TestGologdbCases(t *testing.T) {
 	tenants = 2
 	e := &env{addr: testserver.Start(t), password: testserver.ProjectPassword, secs: time.Second}
 	loadGologdb(e)
 	for _, c := range cases() {
-		if c.way == "pg" {
-			continue
-		}
 		if failed := runCase(e, c, 2); failed != 0 {
 			t.Errorf("%s %s: %d operations failed", c.name, c.way, failed)
 		}

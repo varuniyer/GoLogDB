@@ -1,8 +1,8 @@
 diff --git a/cmd/go-ycsb/main.go b/cmd/go-ycsb/main.go
-index 32ec423..173df1e 100644
+index 32ec423..a88f8ad 100644
 --- a/cmd/go-ycsb/main.go
 +++ b/cmd/go-ycsb/main.go
-@@ -38,46 +38,21 @@ import (
+@@ -38,46 +38,17 @@ import (
  	_ "github.com/pingcap/go-ycsb/pkg/workload"
  	"github.com/pingcap/go-ycsb/pkg/ycsb"
  
@@ -12,15 +12,15 @@ index 32ec423..173df1e 100644
 -	_ "github.com/pingcap/go-ycsb/db/mysql"
 -	// Register TiKV database
 -	_ "github.com/pingcap/go-ycsb/db/tikv"
+-	// Register PostgreSQL database
+-	_ "github.com/pingcap/go-ycsb/db/pg"
+-	// Register Aerospike database
+-	_ "github.com/pingcap/go-ycsb/db/aerospike"
 +	_ "gologdb/benchmark/ycsb/gologdb"
 +	_ "gologdb/benchmark/ycsb/gologdbstore"
 +	_ "gologdb/benchmark/ycsb/pebble"
- 	// Register PostgreSQL database
- 	_ "github.com/pingcap/go-ycsb/db/pg"
--	// Register Aerospike database
--	_ "github.com/pingcap/go-ycsb/db/aerospike"
--	// Register Badger database
--	_ "github.com/pingcap/go-ycsb/db/badger"
+ 	// Register Badger database
+ 	_ "github.com/pingcap/go-ycsb/db/badger"
 -	// Register FoundationDB database
 -	_ "github.com/pingcap/go-ycsb/db/foundationdb"
 -	// Register RocksDB database
@@ -29,14 +29,12 @@ index 32ec423..173df1e 100644
 -	_ "github.com/pingcap/go-ycsb/db/spanner"
 -	// Register pegasus database
 -	_ "github.com/pingcap/go-ycsb/db/pegasus"
- 	// Register sqlite database
- 	_ "github.com/pingcap/go-ycsb/db/sqlite"
+-	// Register sqlite database
+-	_ "github.com/pingcap/go-ycsb/db/sqlite"
 -	// Register cassandra database
 -	_ "github.com/pingcap/go-ycsb/db/cassandra"
 -	// Register mongodb database
 -	_ "github.com/pingcap/go-ycsb/db/mongodb"
-+	// Register Badger database
-+	_ "github.com/pingcap/go-ycsb/db/badger"
  	// Register redis database
  	_ "github.com/pingcap/go-ycsb/db/redis"
  	// Register boltdb database
@@ -177,18 +175,6 @@ index 1255f5a..116316c 100644
  	}
  
  	for _, v := range values.Kvs {
-diff --git a/db/sqlite/db.go b/db/sqlite/db.go
-index 0e06ab4..41d3ebb 100644
---- a/db/sqlite/db.go
-+++ b/db/sqlite/db.go
-@@ -79,6 +79,7 @@ func (c sqliteCreator) Create(p *properties.Properties) (ycsb.DB, error) {
- 	v.Set("cache", cache)
- 	v.Set("mode", mode)
- 	v.Set("_journal_mode", journalMode)
-+	v.Set("_synchronous", "FULL")
- 	dsn := fmt.Sprintf("file:%s?%s", dbPath, v.Encode())
- 	var err error
- 	db, err := sql.Open("sqlite3", dsn)
 diff --git a/pkg/client/client.go b/pkg/client/client.go
 index 7537ce0..ec49384 100644
 --- a/pkg/client/client.go

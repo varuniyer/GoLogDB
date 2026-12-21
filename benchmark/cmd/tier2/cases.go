@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -10,12 +9,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-
 	"gologdb/benchmark/client"
 )
-
-func rangeOf(prefix string) (string, string) { return prefix, upperBound(prefix) }
 
 func cases() []testCase {
 	var cs []testCase
@@ -26,11 +21,6 @@ func cases() []testCase {
 				err = errors.New("get returned no value")
 			}
 			return err
-		}},
-		testCase{name: "get", way: "pg", op: func(w *worker) error {
-			var v []byte
-			var ver int64
-			return w.p.QueryRow(w.ctx, `SELECT value, version FROM kv WHERE key = $1`, randomItem(w)).Scan(&v, &ver)
 		}},
 	)
 
@@ -75,112 +65,50 @@ func cases() []testCase {
 			}
 			return nil
 		}},
-		testCase{name: "multiget", way: "pg", op: func(w *worker) error {
-			rows, err := w.p.Query(w.ctx, `SELECT key, value, version FROM kv WHERE key = ANY($1)`, mgKeys(w))
-			if err != nil {
-				return err
-			}
-			present := 0
-			for rows.Next() {
-				var k string
-				var v []byte
-				var ver int64
-				if err := rows.Scan(&k, &v, &ver); err != nil {
-					return err
-				}
-				if len(v) != valueSize {
-					return fmt.Errorf("the value of %s has %d bytes", k, len(v))
-				}
-				present++
-			}
-			if err := rows.Err(); err != nil {
-				return err
-			}
-			if present < 10 {
-				return fmt.Errorf("the query found %d keys", present)
-			}
-			return nil
-		}},
 	)
 
 	cs = append(cs,
 		testCase{name: "put", way: "plain", op: func(w *worker) error { return w.g.Put([]byte(randomItem(w)), value) }},
-		testCase{name: "put", way: "pg", op: func(w *worker) error {
-			tag, err := w.p.Exec(w.ctx, `UPDATE kv SET value = $2, version = version + 1 WHERE key = $1`, randomItem(w), value)
-			if err == nil && tag.RowsAffected() != 1 {
-				err = errors.New("the key is missing")
-			}
-			return err
-		}},
 	)
 
-	fillScratch := func(e *env, sql bool) error {
-		e.scratchNext.Store(0)
-		if sql {
-			p := e.dialPG(context.Background())
-			defer p.Close(context.Background())
-			if _, err := p.Exec(context.Background(), `DELETE FROM kv WHERE key >= 'scratch/' AND key < 'scratch0'`); err != nil {
-				return err
-			}
-		}
-		var wg sync.WaitGroup
-		var first error
-		var mu sync.Mutex
-		var idx int64
-		for t := 0; t < 32; t++ {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				var c *client.Conn
-				var p *pgx.Conn
-				if sql {
-					p = e.dialPG(context.Background())
-					defer p.Close(context.Background())
-				} else {
-					c = e.dialGologdb()
-					defer c.Close()
-				}
-				for {
-					mu.Lock()
-					i := idx
-					idx++
-					mu.Unlock()
-					if i >= scratchKeys {
-						return
-					}
-					var err error
-					if sql {
-						_, err = p.Exec(context.Background(), `INSERT INTO kv (key, value, version) VALUES ($1, $2, 1)`, scratchKey(int(i)), value)
-					} else {
-						err = c.Put([]byte(scratchKey(int(i))), value)
-					}
-					if err != nil {
-						mu.Lock()
-						first = err
-						mu.Unlock()
-						return
-					}
-				}
-			}()
-		}
-		wg.Wait()
-		return first
-	}
 	cs = append(cs,
-		testCase{name: "delete", way: "plain", setup: func(e *env) error { return fillScratch(e, false) }, op: func(w *worker) error {
+		testCase{name: "delete", way: "plain", setup: func(e *env) error {
+			e.scratchNext.Store(0)
+			var wg sync.WaitGroup
+			var first error
+			var mu sync.Mutex
+			var idx int64
+			for t := 0; t < 32; t++ {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					c := e.dialGologdb()
+					defer c.Close()
+					for {
+						mu.Lock()
+						i := idx
+						idx++
+						mu.Unlock()
+						if i >= scratchKeys {
+							return
+						}
+						if err := c.Put([]byte(scratchKey(int(i))), value); err != nil {
+							mu.Lock()
+							first = err
+							mu.Unlock()
+							return
+						}
+					}
+				}()
+			}
+			wg.Wait()
+			return first
+		}, op: func(w *worker) error {
 			i := w.scratchNext.Add(1) - 1
 			if i >= scratchKeys {
 				return errDone
 			}
 			return w.g.Delete([]byte(scratchKey(int(i))))
-		}},
-		testCase{name: "delete", way: "pg", setup: func(e *env) error { return fillScratch(e, true) }, op: func(w *worker) error {
-			i := w.scratchNext.Add(1) - 1
-			if i >= scratchKeys {
-				return errDone
-			}
-			_, err := w.p.Exec(w.ctx, `DELETE FROM kv WHERE key = $1`, scratchKey(int(i)))
-			return err
 		}},
 	)
 
@@ -199,10 +127,6 @@ func cases() []testCase {
 			}
 			return err
 		}},
-		testCase{name: "exists", way: "pg", op: func(w *worker) error {
-			var ok bool
-			return w.p.QueryRow(w.ctx, `SELECT EXISTS (SELECT FROM kv WHERE key = $1)`, randomItem(w)).Scan(&ok)
-		}},
 	)
 
 	cs = append(cs,
@@ -220,28 +144,6 @@ func cases() []testCase {
 			}
 			return err
 		}},
-		testCase{name: "listkeys", way: "pg", op: func(w *worker) error {
-			lo, hi := rangeOf(randomTenantPrefix(w))
-			rows, err := w.p.Query(w.ctx, `SELECT key FROM kv WHERE key >= $1 AND key < $2 ORDER BY key LIMIT 100`, lo, hi)
-			if err != nil {
-				return err
-			}
-			n := 0
-			for rows.Next() {
-				var k string
-				if err := rows.Scan(&k); err != nil {
-					return err
-				}
-				n++
-			}
-			if err := rows.Err(); err != nil {
-				return err
-			}
-			if n != 100 {
-				return fmt.Errorf("the query returned %d rows", n)
-			}
-			return nil
-		}},
 	)
 
 	cs = append(cs,
@@ -255,10 +157,6 @@ func cases() []testCase {
 		testCase{name: "limit", way: "plain", op: func(w *worker) error {
 			return scanAllEntries(w)
 		}},
-		testCase{name: "limit", way: "pg", op: func(w *worker) error {
-			lo, hi := rangeOf(randomTenantPrefix(w))
-			return readRows(w, `SELECT key, value, version FROM kv WHERE key >= $1 AND key < $2 ORDER BY key LIMIT 10`, 10, lo, hi)
-		}},
 	)
 
 	cs = append(cs,
@@ -271,10 +169,6 @@ func cases() []testCase {
 		}},
 		testCase{name: "reverse", way: "plain", op: func(w *worker) error {
 			return scanAllEntries(w)
-		}},
-		testCase{name: "reverse", way: "pg", op: func(w *worker) error {
-			lo, hi := rangeOf(randomTenantPrefix(w))
-			return readRows(w, `SELECT key, value, version FROM kv WHERE key >= $1 AND key < $2 ORDER BY key DESC LIMIT 10`, 10, lo, hi)
 		}},
 	)
 
@@ -295,10 +189,6 @@ func cases() []testCase {
 			}
 			return err
 		}},
-		testCase{name: "cursor", way: "pg", op: func(w *worker) error {
-			t := w.rng.IntN(tenants)
-			return readRows(w, `SELECT key, value, version FROM kv WHERE key > $1 AND key < $2 ORDER BY key LIMIT 100`, 100, itemKey(t, 2499), upperBound(tenantPrefix(t)))
-		}},
 	)
 
 	cs = append(cs,
@@ -311,15 +201,6 @@ func cases() []testCase {
 		}},
 		testCase{name: "count", way: "plain", op: func(w *worker) error {
 			n, err := scanPages(w, []byte(randomTenantPrefix(w)), client.FlagKeysOnly, func([]byte) {})
-			if err == nil && n != itemsPerTenant {
-				err = fmt.Errorf("the count is %d", n)
-			}
-			return err
-		}},
-		testCase{name: "count", way: "pg", op: func(w *worker) error {
-			lo, hi := rangeOf(randomTenantPrefix(w))
-			var n int64
-			err := w.p.QueryRow(w.ctx, `SELECT count(*) FROM kv WHERE key >= $1 AND key < $2`, lo, hi).Scan(&n)
 			if err == nil && n != itemsPerTenant {
 				err = fmt.Errorf("the count is %d", n)
 			}
@@ -342,28 +223,6 @@ func cases() []testCase {
 			}
 			if len(groups) != tenants {
 				return fmt.Errorf("the scan found %d groups", len(groups))
-			}
-			return nil
-		}},
-		testCase{name: "groupcount", way: "pg", op: func(w *worker) error {
-			rows, err := w.p.Query(w.ctx, `SELECT substr(key, 1, 11), count(*) FROM kv WHERE key >= 'tenant/' AND key < 'tenant0' GROUP BY 1`)
-			if err != nil {
-				return err
-			}
-			n := 0
-			for rows.Next() {
-				var g string
-				var c int64
-				if err := rows.Scan(&g, &c); err != nil {
-					return err
-				}
-				n++
-			}
-			if err := rows.Err(); err != nil {
-				return err
-			}
-			if n != tenants {
-				return fmt.Errorf("the query returned %d groups", n)
 			}
 			return nil
 		}},
@@ -407,32 +266,6 @@ func cases() []testCase {
 			}
 			return err
 		}},
-		testCase{name: "condget", way: "pg", begin: func(w *worker) error {
-			for i := 0; i < 100; i++ {
-				k := randomItem(w)
-				var v int64
-				if err := w.p.QueryRow(w.ctx, `SELECT version FROM kv WHERE key = $1`, k).Scan(&v); err != nil {
-					return err
-				}
-				w.held[k] = uint64(v)
-			}
-			return nil
-		}, op: func(w *worker) error {
-			k, v := heldKey(w)
-			rows, err := w.p.Query(w.ctx, `SELECT value, version FROM kv WHERE key = $1 AND version <> $2`, k, int64(v))
-			if err != nil {
-				return err
-			}
-			for rows.Next() {
-				var current []byte
-				var version int64
-				if err := rows.Scan(&current, &version); err != nil {
-					return err
-				}
-				return fmt.Errorf("the version of %s changed to %d", k, version)
-			}
-			return rows.Err()
-		}},
 	)
 
 	cs = append(cs,
@@ -472,30 +305,6 @@ func cases() []testCase {
 			}
 			return w.g.Put([]byte(counterKey(t)), strconv.AppendInt(nil, n+1, 10))
 		}},
-		testCase{name: "batch", way: "pg", op: func(w *worker) error {
-			t := w.rng.IntN(tenants)
-			k := itemKey(t, w.rng.IntN(itemsPerTenant))
-			var ver int64
-			if err := w.p.QueryRow(w.ctx, `SELECT version FROM kv WHERE key = $1`, k).Scan(&ver); err != nil {
-				return err
-			}
-			tx, err := w.p.Begin(w.ctx)
-			if err != nil {
-				return err
-			}
-			tag, err := tx.Exec(w.ctx, `UPDATE kv SET value = $2, version = version + 1 WHERE key = $1 AND version = $3`, k, value, ver)
-			if err == nil && tag.RowsAffected() != 1 {
-				err = errors.New("the condition failed")
-			}
-			if err == nil {
-				_, err = tx.Exec(w.ctx, `UPDATE counters SET n = n + 1 WHERE key = $1`, counterKey(t))
-			}
-			if err != nil {
-				tx.Rollback(w.ctx)
-				return err
-			}
-			return tx.Commit(w.ctx)
-		}},
 	)
 
 	cs = append(cs,
@@ -515,45 +324,8 @@ func cases() []testCase {
 			}
 			return w.g.Put(k, append(binary.BigEndian.AppendUint64(nil, uint64(now+5_000_000_000)), w.owner...))
 		}},
-		testCase{name: "lease", way: "pg", op: func(w *worker) error {
-			var expiry int64
-			err := w.p.QueryRow(w.ctx, `UPDATE leases SET owner = $2, expiry = (extract(epoch FROM clock_timestamp()) * 1000)::bigint + 5000
-WHERE key = $1 AND (expiry < (extract(epoch FROM clock_timestamp()) * 1000)::bigint OR owner = $2) RETURNING expiry`,
-				leaseKey(w.rng.IntN(leaseKeys)), string(w.owner)).Scan(&expiry)
-			if errors.Is(err, pgx.ErrNoRows) {
-				return nil
-			}
-			return err
-		}},
 	)
 	return cs
-}
-
-func readRows(w *worker, query string, want int, args ...any) error {
-	rows, err := w.p.Query(w.ctx, query, args...)
-	if err != nil {
-		return err
-	}
-	n := 0
-	for rows.Next() {
-		var k string
-		var v []byte
-		var ver int64
-		if err := rows.Scan(&k, &v, &ver); err != nil {
-			return err
-		}
-		if len(v) != valueSize {
-			return fmt.Errorf("the value of %s has %d bytes", k, len(v))
-		}
-		n++
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	if n != want {
-		return fmt.Errorf("the query returned %d rows", n)
-	}
-	return nil
 }
 
 // scanPages resumes each page after the last key of the page before it.

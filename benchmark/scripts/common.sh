@@ -7,7 +7,7 @@ RECORDS=${RECORDS:-500000}
 SECS=${SECS:-30}
 W=$B/workloads
 D=$BIG/data
-PORTS="7001, 6379, 2379, 5432"
+PORTS="7001, 6379, 2379"
 BASE=(-p writeallfields=true -p debug.pprof=127.0.0.1:0 -p maxscanlength=100 -p finishoperations=true -p badger.retry=true -p silence=false --interval 100000)
 BASE_NOFINISH=("${BASE[@]/finishoperations=true/finishoperations=false}")
 BASE_NOFINISH=("${BASE_NOFINISH[@]/badger.retry=true/badger.retry=false}")
