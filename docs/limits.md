@@ -19,7 +19,7 @@ Each of these limits is a constant of the server.
 - A connection has 10 seconds from its accept to complete the first frame and read the reply, the TLS handshake included.
 - The server ends a connection 5 minutes after its last complete request frame. A reply that the client leaves unread for 5 minutes also ends the connection.
 - The first frame's body is at most 4,096 bytes, and a request frame's body is at most 64 MiB. The server compares a frame's length with the cap before it allocates memory for the body, and it allocates as the body's bytes arrive.
-- The entries of a scan's reply stop at the first entry that brings them to 8 MiB, and so do the answers of a multi-get's reply, so such a reply exceeds 8 MiB by at most one entry. A grouped count's reply holds every group.
+- The entries of a scan's or a range scan's reply stop at the first entry that brings them to 8 MiB, and so do the answers of a multi-get's reply, so such a reply exceeds 8 MiB by at most one entry. A grouped count's reply holds every group.
 
 ## Memory and Log Space
 

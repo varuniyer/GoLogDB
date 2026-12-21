@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"net"
 	"net/netip"
 	"slices"
@@ -195,4 +196,52 @@ func TestAnUnknownNameCostsAWrongPasswordsTime(t *testing.T) {
 			t.Errorf("a failed login of %s takes %v, and one of a project takes %v", name, taken, known)
 		}
 	}
+}
+
+// TestAProjectRangeStaysInsideItsPrefix scans random ranges for two projects whose names share a
+// prefix and whose keys hold 0xff bytes, and requires the ranges to list the project's own keys.
+func TestAProjectRangeStaysInsideItsPrefix(t *testing.T) {
+	_, address := startServer(t, nil, keepLimits)
+	keys := []string{"", "\x00", "k", "k\x00", "\xff", "\xff\xff", "\xff\xff\xff"}
+	bounds := append([]string{"\xff\xff\xff\xff", "\x01", "l"}, keys...)
+	projects := map[string]*testClient{}
+	for _, name := range []string{"a", "ab", "b"} {
+		projects[name] = newProject(t, address, nil, name)
+		for _, key := range keys {
+			projects[name].must(t, statusOK, putRequest(key, name))
+		}
+	}
+	random := rand.New(rand.NewPCG(7, 7))
+	for range 2000 {
+		name := []string{"a", "ab", "b"}[random.IntN(3)]
+		start, end := bounds[random.IntN(len(bounds))], ""
+		if random.IntN(3) > 0 {
+			end = bounds[random.IntN(len(bounds))]
+		}
+		flags := []byte{0, flagReverse, flagResume, flagResume | flagReverse}[random.IntN(4)]
+		after := bounds[random.IntN(len(bounds))]
+		if flags&flagResume == 0 {
+			after = ""
+		}
+		var expected []string
+		for _, key := range slices.Sorted(slices.Values(keys)) {
+			if key >= start && (end == "" || key < end) && (flags&flagResume == 0 || flags&flagReverse == 0 && key > after || flags&flagReverse != 0 && key < after) {
+				expected = append(expected, key)
+			}
+		}
+		if flags&flagReverse != 0 {
+			slices.Reverse(expected)
+		}
+		listed, _ := projects[name].rangeScan(t, start, end, flags, after, everything)
+		if !slices.Equal(listed.keys, expected) || listed.more {
+			t.Fatalf("the range scan of %s from %q to %q with flags %d after %q lists %q, and the project's keys give %q", name, start, end, flags, after, listed.keys, expected)
+		}
+		for _, value := range listed.values {
+			if value != name {
+				t.Fatalf("the range scan of %s lists the value %q of another project", name, value)
+			}
+		}
+	}
+	admin := login(t, address, nil, adminName, adminPassword)
+	admin.must(t, statusForbidden, rangeScanRequest("", "", 0, "", everything))
 }

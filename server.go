@@ -179,9 +179,9 @@ func (s *server) serveConnection(socket net.Conn) {
 			send([]byte{statusForbidden})
 		case administrative:
 			send(s.administer(r, from))
-		case r.operation < opPut:
+		case isRead(r.operation):
 			send(s.read(r, from))
-		default:
+		case isWrite(r.operation):
 			// The writes that are whole in the reader's buffer behind this one join its submission, up
 			// to the next frame of another type.
 			submitted := &submission{writes: []*write{{request: *r, from: from}}, size: next.size, done: make(chan struct{})}
@@ -191,7 +191,7 @@ func (s *server) serveConnection(socket net.Conn) {
 					break
 				}
 				held = readRequest(reader)
-				if held.err != nil || held.status != statusOK || held.request.operation < opPut || held.request.operation >= opSetCredential {
+				if held.err != nil || held.status != statusOK || !isWrite(held.request.operation) {
 					break
 				}
 				submitted.writes = append(submitted.writes, &write{request: held.request, from: from})
@@ -276,8 +276,19 @@ func (s *server) read(r *request, from *credential) (reply []byte) {
 			}
 			reply = append(reply, asByte(answered < len(r.keys)))
 			reply = append(binary.BigEndian.AppendUint32(reply, uint32(answered)), answers...)
-		case opScan:
-			selected := store.Range{Prefix: from.stored(r.key), Reverse: r.flags&flagReverse != 0, Resume: r.flags&flagResume != 0}
+		case opScan, opRangeScan:
+			selected := store.Range{Reverse: r.flags&flagReverse != 0, Resume: r.flags&flagResume != 0}
+			if r.operation == opScan {
+				selected.Prefix = from.stored(r.key)
+			} else {
+				// A project's prefix ends in a zero byte, so the prefix with that byte raised to 1 ends an empty end key
+				// above every key of the project.
+				selected.Start, selected.End, selected.HasEnd = from.stored(r.key), from.stored(r.end), true
+				if len(r.end) == 0 {
+					selected.End = append(slices.Clone(from.prefix[:len(from.prefix)-1]), 1)
+				}
+				reply = binary.BigEndian.AppendUint64(reply, reader.CommittedSequence())
+			}
 			if selected.Resume {
 				selected.After = from.stored(r.after)
 			}

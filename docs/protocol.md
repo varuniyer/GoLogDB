@@ -40,7 +40,7 @@ A key and a value are arbitrary bytes, and a key may be empty. Every key of a re
 
 Every write that changes the store takes a sequence number of its own, and the numbers rise from 1 in the order of the writes. A key's version is the sequence number of the write that last put it, so two values of one key have two versions. A reply to a write carries the write's sequence number.
 
-A request's body starts with the operation's byte. The sections below list the fields after it.
+A request's body starts with the operation's byte. The sections below list the fields after it. A server answers Malformed to an operation that it does not define.
 
 ## Get, Operation 1
 
@@ -73,6 +73,20 @@ The OK reply holds 1 byte that is 1 when the reply answers only the first keys o
 A scan covers the keys that start with the prefix, in the order of their bytes or, with flag 2, in the reverse order. With flag 4 it covers only the keys that come after the cursor in the scan's order.
 
 The OK reply holds 1 byte that is 1 when the scan's range holds a key behind the reply's last entry, then the number of entries in 4 bytes, then each entry: the key as bytes, the version in 8 bytes, and, unless flag 1 is set, the value as bytes. A reply ends at the limit or at its byte cap (see [Limits](limits.md)), whichever comes first. To continue, the client sends the scan again with flag 4 and the reply's last key as the cursor. One reply reads one state of the store, and the next reply reads the state at its own request.
+
+## Range Scan, Operation 9
+
+| Field | Content |
+| --- | --- |
+| bytes | the start key |
+| bytes | the end key, which is empty for a range without an upper bound |
+| 1 byte | the flags, as in Scan |
+| bytes | the cursor, as in Scan |
+| 4 bytes | the limit, as in Scan |
+
+A range scan covers the keys from the start key up to but not including the end key, in the order of their bytes or, with flag 2, in the reverse order. A start key above the end key covers no key, and the reply is OK. The start and end keys follow the range rule of the credential's project (see [Credentials](credentials.md)).
+
+The OK reply holds the store's sequence number at the state that the reply reads in 8 bytes, and then the fields of a Scan reply.
 
 ## Count, Operation 4
 

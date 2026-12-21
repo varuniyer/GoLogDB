@@ -15,6 +15,7 @@ const (
 	opDelete            = 6
 	opTransaction       = 7
 	opLease             = 8
+	opRangeScan         = 9
 	opSetCredential     = 16
 	opDeleteCredential  = 17
 	opListCredentials   = 18
@@ -52,6 +53,14 @@ const (
 	effectAdd    = 2
 )
 
+// isRead reports whether an operation reads the store and changes nothing.
+func isRead(operation byte) bool {
+	return operation >= opGet && operation <= opCount || operation == opRangeScan
+}
+
+// isWrite reports whether an operation joins a commit of the committer.
+func isWrite(operation byte) bool { return operation >= opPut && operation <= opLease }
+
 func appendBytes(to, content []byte) []byte {
 	return append(binary.BigEndian.AppendUint32(to, uint32(len(content))), content...)
 }
@@ -83,10 +92,11 @@ type effect struct {
 }
 
 // A request holds the fields of one request frame. Each operation uses the fields that the
-// protocol gives it, and key holds a scan's or a count's prefix and a credential's name.
+// protocol gives it, and key holds a scan's or a count's prefix, a range's start, and a credential's name.
 type request struct {
 	operation    byte
 	key          []byte
+	end          []byte
 	value        []byte
 	flags        byte
 	version      uint64
@@ -154,8 +164,12 @@ func decodeRequest(body []byte) (r request, defined bool) {
 			r.keys = append(r.keys, f.bytes())
 		}
 		defined = true
-	case opScan:
-		r.key, r.flags, r.after, r.limit = f.bytes(), f.byte(), f.bytes(), f.uint32()
+	case opScan, opRangeScan:
+		r.key = f.bytes()
+		if r.operation == opRangeScan {
+			r.end = f.bytes()
+		}
+		r.flags, r.after, r.limit = f.byte(), f.bytes(), f.uint32()
 		defined = r.flags <= flagKeysOnly|flagReverse|flagResume && (r.flags&flagResume != 0 || len(r.after) == 0)
 	case opCount:
 		r.key, r.grouping, r.parameter = f.bytes(), f.byte(), f.uint32()

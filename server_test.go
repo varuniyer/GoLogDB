@@ -82,6 +82,30 @@ func TestEachOperationOverTCPAndTLS(t *testing.T) {
 					t.Errorf("the scan %+v lists %q with more as %v", scanned, listed.keys, listed.more)
 				}
 			}
+			for _, ranged := range []struct {
+				start, end string
+				flags      byte
+				after      string
+				limit      uint32
+				keys       string
+				more       bool
+			}{
+				{"", "", 0, "", everything, "a/1 a/2 b/1", false},
+				{"a/2", "b/1", 0, "", everything, "a/2", false},
+				{"a/2", "b/1", flagReverse, "", everything, "a/2", false},
+				{"a/1", "", flagReverse, "", everything, "b/1 a/2 a/1", false},
+				{"a/", "b", 0, "", 1, "a/1", true},
+				{"a/", "b", flagResume, "a/1", 1, "a/2", false},
+				{"a/", "b", flagResume | flagReverse, "a/2", 1, "a/1", false},
+				{"b/1", "a/", 0, "", everything, "", false},
+				{"b/1", "b/1", 0, "", everything, "", false},
+				{"a/1", "b/1", 0, "", 0, "", true},
+			} {
+				listed, sequence := c.rangeScan(t, ranged.start, ranged.end, ranged.flags, ranged.after, ranged.limit)
+				if strings.Join(listed.keys, " ") != ranged.keys || listed.more != ranged.more || sequence != third {
+					t.Errorf("the range scan %+v lists %q with more as %v at the sequence %d", ranged, listed.keys, listed.more, sequence)
+				}
+			}
 			if listed := c.scan(t, "a/", 0, "", everything); !slices.Equal(listed.values, []string{"x", "yy"}) {
 				t.Errorf("the scan of a/ returns the values %q", listed.values)
 			}
@@ -100,6 +124,9 @@ func TestEachOperationOverTCPAndTLS(t *testing.T) {
 			fourth := c.must(t, statusOK, deleteRequest("b/1")).uint64()
 			if _, _, found := c.get(t, "b/1"); found || fourth != third+1 {
 				t.Fatalf("the delete takes the version %d and leaves the key as %v", fourth, found)
+			}
+			if _, sequence := c.rangeScan(t, "", "", flagKeysOnly, "", 0); sequence != fourth {
+				t.Fatalf("a range scan after the delete reports the sequence %d, and the delete took %d", sequence, fourth)
 			}
 			c.must(t, statusRefused, transactionRequest([]condition{{key: []byte("a/1"), version: second}}, []effect{{operation: effectDelete, key: []byte("a/1")}}))
 			c.must(t, statusRefused, transactionRequest([]condition{{key: []byte("a/1"), absent: true}}, []effect{{operation: effectDelete, key: []byte("a/1")}}))
@@ -181,6 +208,31 @@ func TestPipelinedWritesShareOneCommit(t *testing.T) {
 	// Leases in two commits take two readings of the clock.
 	if again := c.must(t, statusOK, leaseRequest("lease1", "me", 1000)).uint64(); again <= expiry {
 		t.Fatalf("a lease in a later commit expires at %d, and the earlier commit's at %d", again, expiry)
+	}
+}
+
+// TestARangeScanBetweenPipelinedWritesReadsTheStore sends a put, a range scan, and a put in one
+// segment. The scan ends the first put's submission and reads its commit.
+func TestARangeScanBetweenPipelinedWritesReadsTheStore(t *testing.T) {
+	_, address := startServer(t, nil, func(l *limits) { l.groupBytes = 0 })
+	c := newProject(t, address, nil, "one")
+	var frames []byte
+	for _, body := range [][]byte{putRequest("a", "1"), rangeScanRequest("", "", flagKeysOnly, "", everything), putRequest("b", "2")} {
+		frames = append(append(frames, uint32Bytes(uint32(len(body)))...), body...)
+	}
+	if _, err := c.socket.Write(frames); err != nil {
+		t.Fatal(err)
+	}
+	first, err := c.receive()
+	if err != nil || len(first) != 9 || first[0] != statusOK {
+		t.Fatalf("the first put answers %q, %v", first, err)
+	}
+	scanned, err := c.receive()
+	if err != nil || len(scanned) < 14 || scanned[0] != statusOK || !bytes.Equal(scanned[1:9], first[1:]) || scanned[9] != 0 || !bytes.Equal(scanned[10:14], []byte{0, 0, 0, 1}) {
+		t.Fatalf("the range scan answers %q, %v", scanned, err)
+	}
+	if second, err := c.receive(); err != nil || len(second) != 9 || binary.BigEndian.Uint64(second[1:]) != binary.BigEndian.Uint64(first[1:])+1 {
+		t.Fatalf("the second put answers %q, %v", second, err)
 	}
 }
 

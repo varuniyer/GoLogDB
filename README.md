@@ -88,7 +88,7 @@ The table compares gologdb with etcd v3.7.5, FoundationDB 8.0.1, and TiKV v8.5.8
 
 | Row | gologdb | etcd | FoundationDB | TiKV |
 | --- | --- | --- | --- | --- |
-| Range scan | ❌ | ✅ | ✅ | ✅ |
+| Range scan | ✅ | ✅ | ✅ | ✅ |
 | Scan without values | ✅ | ✅ | ❌ | ✅ |
 | Scan limit | ✅ | ✅ | ✅ | ✅ |
 | Reverse scan | ✅ | ✅ | ✅ | ✅ |

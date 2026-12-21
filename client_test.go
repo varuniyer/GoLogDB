@@ -182,7 +182,20 @@ type listing struct {
 
 func (c *testClient) scan(t testing.TB, prefix string, flags byte, after string, limit uint32) (listed listing) {
 	t.Helper()
-	f := c.must(t, statusOK, scanRequest(prefix, flags, after, limit))
+	return readListing(t, c.must(t, statusOK, scanRequest(prefix, flags, after, limit)), flags)
+}
+
+// rangeScan returns a range scan's listing and the sequence number that its reply carries.
+func (c *testClient) rangeScan(t testing.TB, start, end string, flags byte, after string, limit uint32) (listed listing, sequence uint64) {
+	t.Helper()
+	f := c.must(t, statusOK, rangeScanRequest(start, end, flags, after, limit))
+	sequence = f.uint64()
+	return readListing(t, f, flags), sequence
+}
+
+// readListing reads the more byte and the entries of a scan reply's fields.
+func readListing(t testing.TB, f *fields, flags byte) (listed listing) {
+	t.Helper()
 	listed.more = f.byte() == 1
 	for count := f.uint32(); count > 0; count-- {
 		listed.keys = append(listed.keys, string(f.bytes()))

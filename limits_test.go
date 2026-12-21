@@ -134,6 +134,34 @@ func TestTheServerCapsTheBytesOfAReply(t *testing.T) {
 	}
 }
 
+// TestTheServerCapsTheBytesOfARangeScanReply pages through 20 values of a mebibyte by range scans
+// that start after each page's last key, and requires the pages to list every key once.
+func TestTheServerCapsTheBytesOfARangeScanReply(t *testing.T) {
+	_, address := startServer(t, nil, keepLimits)
+	c := newProject(t, address, nil, "one")
+	var names []string
+	megabyte := strings.Repeat("v", 1<<20)
+	for i := range 20 {
+		names = append(names, fmt.Sprintf("k%02d", i))
+		c.must(t, statusOK, putRequest(names[i], megabyte))
+	}
+	for _, flags := range []byte{0, flagReverse} {
+		var listed []string
+		after, resume, pages := "", byte(0), 0
+		for more := true; more; pages++ {
+			page, _ := c.rangeScan(t, "k03", "k18", flags|resume, after, everything)
+			listed, more = append(listed, page.keys...), page.more
+			after, resume = page.keys[len(page.keys)-1], flagResume
+		}
+		if flags == flagReverse {
+			slices.Reverse(listed)
+		}
+		if !slices.Equal(listed, names[3:18]) || pages != 2 {
+			t.Fatalf("%d pages list %q", pages, listed)
+		}
+	}
+}
+
 func TestTheServerEndsAConnectionAtAMalformedFrame(t *testing.T) {
 	_, address := startServer(t, nil, keepLimits)
 	newProject(t, address, nil, "one")

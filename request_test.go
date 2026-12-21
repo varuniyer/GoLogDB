@@ -21,6 +21,8 @@ func encodeRequest(r request) []byte {
 		return body
 	case opScan:
 		return scanRequest(string(r.key), r.flags, string(r.after), r.limit)
+	case opRangeScan:
+		return rangeScanRequest(string(r.key), string(r.end), r.flags, string(r.after), r.limit)
 	case opCount:
 		return countRequest(string(r.key), r.grouping, r.parameter)
 	case opPut:
@@ -44,6 +46,8 @@ var definedRequests = [][]byte{
 	{opMultiGet, 0, 0, 0, 2, 0, 0, 0, 1, 'a', 0, 0, 0, 0},
 	scanRequest("p", flagKeysOnly|flagReverse|flagResume, "p1", 7),
 	scanRequest("", 0, "", 0),
+	rangeScanRequest("a", "z", flagKeysOnly|flagReverse|flagResume, "m", 7),
+	rangeScanRequest("", "", 0, "", 0),
 	countRequest("p", groupingNone, 0),
 	countRequest("p", groupingByDelimiter, '/'),
 	countRequest("p", groupingByLength, 1<<20),
@@ -64,7 +68,7 @@ var definedRequests = [][]byte{
 var malformedRequests = map[string][]byte{
 	"an empty body":                              {},
 	"the operation 0":                            {0},
-	"the operation 9":                            {9},
+	"the operation 11":                           {11},
 	"the operation 20":                           {20},
 	"a get with a byte after its version":        append(getRequest("k"), 0),
 	"a get without its version":                  getRequest("k")[:6],
@@ -75,6 +79,10 @@ var malformedRequests = map[string][]byte{
 	"a multi-get with a count of 4 billion":      {opMultiGet, 0xff, 0xff, 0xff, 0xff},
 	"a scan with the flag 8":                     scanRequest("p", 8, "", 0),
 	"a scan with a cursor and without resume":    scanRequest("p", 0, "p1", 0),
+	"a range scan with the flag 8":               rangeScanRequest("a", "z", 8, "", 0),
+	"a range scan with a cursor, no resume":      rangeScanRequest("a", "z", 0, "m", 0),
+	"a range scan without its cursor":            rangeScanRequest("a", "z", 0, "", 0)[:12],
+	"a range scan with a byte after its limit":   append(rangeScanRequest("a", "z", 0, "", 0), 0),
 	"a count with the grouping 3":                countRequest("p", 3, 0),
 	"a count with a parameter and no grouping":   countRequest("p", groupingNone, 1),
 	"a count with a delimiter of 256":            countRequest("p", groupingByDelimiter, 256),
@@ -141,6 +149,11 @@ func scanRequest(prefix string, flags byte, after string, limit uint32) []byte {
 	return binary.BigEndian.AppendUint32(appendBytes(body, []byte(after)), limit)
 }
 
+func rangeScanRequest(start, end string, flags byte, after string, limit uint32) []byte {
+	body := append(appendBytes(appendBytes([]byte{opRangeScan}, []byte(start)), []byte(end)), flags)
+	return binary.BigEndian.AppendUint32(appendBytes(body, []byte(after)), limit)
+}
+
 func countRequest(prefix string, grouping byte, parameter uint32) []byte {
 	return binary.BigEndian.AppendUint32(append(appendBytes([]byte{opCount}, []byte(prefix)), grouping), parameter)
 }
@@ -173,3 +186,20 @@ func transactionRequest(conditions []condition, effects []effect) []byte {
 }
 
 func uint32Bytes(number uint32) []byte { return binary.BigEndian.AppendUint32(nil, number) }
+
+// TestEachDefinedOperationHasOneType requires that every operation of the defined requests is of
+// exactly one type: a read, a write that joins a commit, or an administrative operation.
+func TestEachDefinedOperationHasOneType(t *testing.T) {
+	for _, body := range definedRequests {
+		operation := body[0]
+		types := 0
+		for _, is := range []bool{isRead(operation), isWrite(operation), operation >= opSetCredential} {
+			if is {
+				types++
+			}
+		}
+		if types != 1 {
+			t.Errorf("the operation %d is of %d types", operation, types)
+		}
+	}
+}

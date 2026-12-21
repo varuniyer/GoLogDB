@@ -70,7 +70,7 @@ The languages are the primary languages that GitHub reports for each repository.
 | Row | Cell | Source |
 | --- | --- | --- |
 | Version with a read | ✅ | [Protocol](protocol.md), Get, Operation 1, the version in the reply |
-| Range scan | ❌ | [Protocol](protocol.md), Scan, which takes a prefix |
+| Range scan | ✅ | [Protocol](protocol.md), Range Scan, Operation 9, the start and end keys |
 | Scan without values | ✅ | [Protocol](protocol.md), Scan, flag 1 |
 | Scan limit | ✅ | [Protocol](protocol.md), Scan, the limit field |
 | Reverse scan | ✅ | [Protocol](protocol.md), Scan, flag 2 |
