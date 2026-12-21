@@ -14,6 +14,7 @@ gologdb -data /var/lib/gologdb -admin-password-hash admin-password-hash -certifi
 | `-listen` | The address that the server listens on. The default is `127.0.0.1:7001`. |
 | `-certificate` and `-key` | The files that hold the TLS certificate chain and its private key in PEM. |
 | `-follow`, `-follow-name`, `-follow-password-file`, and `-follow-ca` | The server follows the primary at the host and port that `-follow` names, which `-follow-password-file` and `-follow-name` log in to, trusting the certificates in `-follow-ca` (see [Replication](replication.md)). |
+| `-follow-synchronous` | The follower sends operation 21 in place of operation 20, which tells the primary the sequence number of the log that the follower has synced, so the primary counts the follower for the writes that wait for followers (see [Replication](replication.md)). It needs `-follow`. |
 | `-replication-password-hash` and `-replication-networks` | The file that holds the replication credential's password hash, and the networks from which it logs in, as prefixes with commas between them. The default is `127.0.0.0/8,::1/128`. A server admits followers only when it has the hash (see [Replication](replication.md)). |
 
 With `-certificate` and `-key`, every connection is TLS under Go's default settings for a server, which accept TLS 1.2 and TLS 1.3. The server reads the two files once, at its start.

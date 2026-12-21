@@ -114,10 +114,11 @@ func main() {
 	followName := flag.String("follow-name", replicationName, "The follower logs in to the primary with this credential name.")
 	followPasswordFile := flag.String("follow-password-file", "", "This file holds the follower's password in its first line, and its mode grants access to its owner alone.")
 	followCA := flag.String("follow-ca", "", "This file holds the certificates in PEM that the follower trusts for the primary, in place of the system's.")
+	followSynchronous := flag.Bool("follow-synchronous", false, "The follower tells the primary which sequence number it has synced, so the primary counts it for the writes that wait for followers.")
 	flag.Parse()
 	following := *follow != ""
 	if *data == "" || *adminHashFile == "" || (*certificateFile == "") != (*keyFile == "") || following != (*followPasswordFile != "") ||
-		!following && (*followCA != "" || *followName != replicationName) || following && *replicationHashFile != "" {
+		!following && (*followCA != "" || *followName != replicationName || *followSynchronous) || following && *replicationHashFile != "" {
 		flag.Usage()
 		os.Exit(2)
 	}
@@ -207,6 +208,15 @@ func main() {
 		f, err := newFollower(s, opened, *follow, *followName, password, *followCA)
 		if err != nil {
 			log.Fatal(err)
+		}
+		if *followSynchronous {
+			f.synchronous, f.directory = true, *data
+			if f.identity, err = loadIdentity(*data); err != nil {
+				log.Fatal(err)
+			}
+			if f.reported, f.recorded, err = readSynchronousState(*data); err != nil {
+				log.Fatal(err)
+			}
 		}
 		go func() { log.Fatal(f.run(context.Background())) }()
 	}

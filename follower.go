@@ -101,6 +101,7 @@ func readPasswordFile(name string) (string, error) {
 
 // A follower copies a primary's log into its store. Its encryption is nil for a plain connection, which only a
 // loopback address may carry, and primarySequence and primarySize record the primary's last stream reply.
+// A synchronous follower sends operation 21 and records the state that the primary reports in its data directory.
 type follower struct {
 	server                       *server
 	store                        *store.Store
@@ -109,6 +110,11 @@ type follower struct {
 	password                     string
 	encryption                   *tls.Config
 	primarySequence, primarySize atomic.Uint64
+	synchronous                  bool
+	identity                     []byte
+	directory                    string
+	reported                     synchronousState
+	recorded                     bool
 }
 
 // newFollower makes the follower of a primary at address. A host outside the loopback addresses needs TLS, and
@@ -247,18 +253,30 @@ func (f *follower) connect(ctx context.Context) error {
 	return nil
 }
 
-// An answer is a stream reply.
+// An answer is a stream reply. A reply to operation 21 also holds the synchronous state that the primary reports.
 type answer struct {
-	state    byte
-	segment  uint32
-	size     uint64
-	sequence uint64
-	data     []byte
+	state       byte
+	segment     uint32
+	size        uint64
+	sequence    uint64
+	data        []byte
+	synchronous synchronousState
 }
 
 // ask sends a stream request and reads the answer, and it records the primary's sequence and size.
 func (f *follower) ask(call func([]byte, uint32) ([]byte, error), segment uint32, offset uint64, tail []byte) (answer, error) {
-	reply, err := call(streamRequest(segment, offset, tail), maxStreamReplyBytes)
+	body := streamRequest(segment, offset, tail)
+	var stored uint64
+	if f.synchronous {
+		// The stored log stays the old segment's until a replacement finishes, so a replacement's offsets claim nothing.
+		position, err := f.store.LogPosition()
+		if err != nil {
+			return answer{}, fatalError{err}
+		}
+		stored = position.Sequence
+		body = synchronousStreamRequest(segment, offset, tail, f.identity, stored)
+	}
+	reply, err := call(body, maxStreamReplyBytes)
 	if err != nil {
 		return answer{}, err
 	}
@@ -267,12 +285,32 @@ func (f *follower) ask(call func([]byte, uint32) ([]byte, error), segment uint32
 	}
 	parsed := fields{rest: reply[1:], whole: true}
 	received := answer{state: parsed.byte(), segment: parsed.uint32(), size: parsed.uint64(), sequence: parsed.uint64()}
-	if received.data = parsed.bytes(); !parsed.whole || len(parsed.rest) > 0 || received.state > store.LogDiverged {
+	received.data = parsed.bytes()
+	if f.synchronous {
+		received.synchronous = synchronousState{state: parsed.byte(), required: parsed.uint32(), counted: parsed.uint32(), sequence: stored}
+	}
+	if !parsed.whole || len(parsed.rest) > 0 || received.state > store.LogDiverged || received.synchronous.state > store.InSync {
 		return answer{}, errors.New("the primary sent a stream reply of another shape than the protocol's")
+	}
+	if f.synchronous {
+		f.record(received.synchronous)
 	}
 	f.primarySequence.Store(received.sequence)
 	f.primarySize.Store(received.size)
 	return received, nil
+}
+
+// record writes the state that the primary reported to the synchronous state file when it differs from the file's.
+// A failed write is logged, because the file only informs a later promotion.
+func (f *follower) record(state synchronousState) {
+	if f.recorded && state.state == f.reported.state && state.required == f.reported.required && state.counted == f.reported.counted {
+		return
+	}
+	if err := writeSynchronousState(f.directory, state); err != nil {
+		log.Print("The follower failed to write ", synchronousStateFile, ": ", err)
+		return
+	}
+	f.reported, f.recorded = state, true
 }
 
 // replace receives the primary's segment from its start into a replacement and swaps it in at the first

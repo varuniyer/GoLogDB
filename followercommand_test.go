@@ -111,6 +111,7 @@ func TestTheBinaryFollowsRestartsAndPromotes(t *testing.T) {
 		{"-data", empty, "-admin-password-hash", adminFile, "-follow-password-file", passwordFile},
 		{"-data", empty, "-admin-password-hash", adminFile, "-follow", primaryAddress, "-follow-password-file", passwordFile, "-replication-password-hash", replicationFile},
 		{"-data", empty, "-admin-password-hash", adminFile, "-follow-ca", certificate},
+		{"-data", empty, "-admin-password-hash", adminFile, "-follow-synchronous"},
 	} {
 		if _, _, status := run(t, built, arguments...); status != 2 {
 			t.Errorf("the flags %v ended with status %d, and the test expects 2", arguments, status)

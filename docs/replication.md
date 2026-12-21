@@ -22,6 +22,8 @@ The follower runs on an empty directory that exists before it starts, and it rea
 gologdb -data /var/lib/gologdb-follower -admin-password-hash admin-password-hash -follow 192.0.2.1:7001 -follow-password-file replication-password -follow-ca certificate.pem -listen 192.0.2.2:7001
 ```
 
+With `-follow-synchronous` the follower sends operation 21 in place of operation 20, and it reads the state that the primary reports into `synchronous-state`.
+
 The follower connects over TLS and checks the primary's certificate against the host in `-follow`. A loopback address takes plain TCP unless `-follow-ca` is set. The project credentials of the follower are the primary's, which the follower loads from the stream.
 
 ## What the Stream Exposes
