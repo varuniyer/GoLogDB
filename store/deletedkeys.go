@@ -22,10 +22,14 @@ type deletedKeys struct {
 func newDeletedKeys() *deletedKeys { return &deletedKeys{keys: newIndex()} }
 
 // record adds the deletes among the changes of a commit that ends at a sequence number. Each takes the
-// commit's last sequence number, which a replay of the log gives it too.
+// commit's last sequence number, which a replay of the log gives it too, and a key that the commit deletes
+// again takes no second queue entry, so each key's entries have distinct sequence numbers.
 func (d *deletedKeys) record(changes []change, sequence uint64) {
 	for _, c := range changes {
-		if c.isDelete {
+		if !c.isDelete {
+			continue
+		}
+		if node, found := d.keys.find(c.key); !found || node.version != sequence {
 			d.keys.set(c.key, 0, 0, sequence)
 			d.queue = append(d.queue, deletion{c.key, sequence})
 		}

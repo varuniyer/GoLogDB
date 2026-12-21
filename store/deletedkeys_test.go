@@ -6,6 +6,7 @@ import (
 	"io"
 	"maps"
 	"math/rand/v2"
+	"slices"
 	"testing"
 )
 
@@ -44,9 +45,12 @@ func deletionsInLog(s *Store) (held map[string]uint64, minimum uint64, err error
 			minimum = r.sequence
 		}
 		first = false
+		firstOfRecord := len(list)
 		for _, c := range r.changes {
 			if c.isDelete {
-				list = append(list, deletion{c.key, r.sequence})
+				if !slices.Contains(list[firstOfRecord:], deletion{c.key, r.sequence}) {
+					list = append(list, deletion{c.key, r.sequence})
+				}
 			}
 		}
 		return nil
@@ -249,5 +253,44 @@ func TestFollowerTablesEqualTheirOwnLogs(t *testing.T) {
 	}
 	if follower.segment != 1 {
 		t.Fatalf("the follower stayed at segment %d, so no replacement ran", follower.segment)
+	}
+}
+
+// TestTwoDeletesOfAKeyInOneCommitCountOnce deletes one key twice in a commit under a cap of 2 and requires the
+// eviction of the first delete to leave the table equal to the one its log gives, before and after an open.
+func TestTwoDeletesOfAKeyInOneCommitCountOnce(t *testing.T) {
+	withDeletedKeysCap(t, 2)
+	memory := newMemFS(nil)
+	s, err := openOn(memory, "d")
+	if err != nil {
+		t.Fatal(err)
+	}
+	putKeys(t, s, "a", "b", "c")
+	if err := s.Update(func(tx *Transaction) error {
+		tx.Delete([]byte("a"))
+		tx.Delete([]byte("a"))
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	deleteKeys(t, s, "b")
+	if err := checkDeletedKeys(s); err != nil {
+		t.Fatal(err)
+	}
+	if held, minimum := heldDeletions(s.deleted); !maps.Equal(held, map[string]uint64{"a": 2, "b": 3}) || minimum != 0 {
+		t.Fatalf("the table holds %v with the minimum %d, not a at 2 and b at 3 with 0", held, minimum)
+	}
+	requireRange(t, s, "a", "b", 1, false, "the delete of a")
+	requireRange(t, s, "a", "b", 2, true, "the sequence of the delete of a")
+	reopened, err := openOn(newMemFS(memory.volatile()), "d")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := checkDeletedKeys(reopened); err != nil {
+		t.Fatal(err)
+	}
+	live, liveMinimum := heldDeletions(s.deleted)
+	if held, minimum := heldDeletions(reopened.deleted); !maps.Equal(held, live) || minimum != liveMinimum {
+		t.Fatalf("the reopened table holds %v with the minimum %d, and the live one %v with %d", held, minimum, live, liveMinimum)
 	}
 }
