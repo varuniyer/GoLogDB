@@ -51,7 +51,7 @@ class Lease(NamedTuple):
 
 
 class ServerError(Exception):
-    """A reply whose status is another one than OK or Refused."""
+    """A reply whose status is another one than OK or Refused, such as 9 from a follower."""
 
     status: int
 
