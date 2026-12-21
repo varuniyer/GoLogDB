@@ -1,0 +1,133 @@
+diff --git a/cmd/go-ycsb/main.go b/cmd/go-ycsb/main.go
+index 32ec423..7c9fc0d 100644
+--- a/cmd/go-ycsb/main.go
++++ b/cmd/go-ycsb/main.go
+@@ -27,7 +27,6 @@ import (
+ 
+ 	"github.com/magiconair/properties"
+ 
+-	// Register workload
+ 
+ 	"github.com/spf13/cobra"
+ 
+@@ -38,46 +37,17 @@ import (
+ 	_ "github.com/pingcap/go-ycsb/pkg/workload"
+ 	"github.com/pingcap/go-ycsb/pkg/ycsb"
+ 
+-	// Register basic database
+-	_ "github.com/pingcap/go-ycsb/db/basic"
+-	// Register MySQL database
+-	_ "github.com/pingcap/go-ycsb/db/mysql"
+-	// Register TiKV database
+-	_ "github.com/pingcap/go-ycsb/db/tikv"
+ 	// Register PostgreSQL database
+ 	_ "github.com/pingcap/go-ycsb/db/pg"
+-	// Register Aerospike database
+-	_ "github.com/pingcap/go-ycsb/db/aerospike"
++	_ "gologdb/benchmark/ycsb/gologdb"
+ 	// Register Badger database
+ 	_ "github.com/pingcap/go-ycsb/db/badger"
+-	// Register FoundationDB database
+-	_ "github.com/pingcap/go-ycsb/db/foundationdb"
+-	// Register RocksDB database
+-	_ "github.com/pingcap/go-ycsb/db/rocksdb"
+-	// Register Spanner database
+-	_ "github.com/pingcap/go-ycsb/db/spanner"
+-	// Register pegasus database
+-	_ "github.com/pingcap/go-ycsb/db/pegasus"
+-	// Register sqlite database
+-	_ "github.com/pingcap/go-ycsb/db/sqlite"
+-	// Register cassandra database
+-	_ "github.com/pingcap/go-ycsb/db/cassandra"
+-	// Register mongodb database
+-	_ "github.com/pingcap/go-ycsb/db/mongodb"
+ 	// Register redis database
+ 	_ "github.com/pingcap/go-ycsb/db/redis"
+ 	// Register boltdb database
+ 	_ "github.com/pingcap/go-ycsb/db/boltdb"
+-	// Register minio
+-	_ "github.com/pingcap/go-ycsb/db/minio"
+-	// Register elastic
+-	_ "github.com/pingcap/go-ycsb/db/elasticsearch"
+ 	// Register etcd
+ 	_ "github.com/pingcap/go-ycsb/db/etcd"
+-	// Register dynamodb
+-	_ "github.com/pingcap/go-ycsb/db/dynamodb"
+-	// Register s3 database
+-	_ "github.com/pingcap/go-ycsb/db/s3"
+ )
+ 
+ var (
+diff --git a/db/badger/db.go b/db/badger/db.go
+index 6599141..2185840 100644
+--- a/db/badger/db.go
++++ b/db/badger/db.go
+@@ -195,7 +195,18 @@ func (db *badgerDB) Scan(ctx context.Context, table string, startKey string, cou
+ 	return res, err
+ }
+ 
++// Update reads the record and sets it in one optimistic transaction, which Badger fails with ErrConflict
++// when a commit changed the record since the read. With badger.retry the update starts again until it commits.
+ func (db *badgerDB) Update(ctx context.Context, table string, key string, values map[string][]byte) error {
++	for {
++		err := db.updateOnce(table, key, values)
++		if err != badger.ErrConflict || !db.p.GetBool("badger.retry", false) {
++			return err
++		}
++	}
++}
++
++func (db *badgerDB) updateOnce(table string, key string, values map[string][]byte) error {
+ 	err := db.db.Update(func(txn *badger.Txn) error {
+ 		rowKey := db.getRowKey(table, key)
+ 		item, err := txn.Get(rowKey)
+diff --git a/db/etcd/db.go b/db/etcd/db.go
+index 1255f5a..5d4b78d 100644
+--- a/db/etcd/db.go
++++ b/db/etcd/db.go
+@@ -130,7 +130,7 @@ func (db *etcdDB) Scan(ctx context.Context, table string, startKey string, count
+ 		return nil, err
+ 	}
+ 
+-	if values.Count != int64(count) {
++	if len(values.Kvs) == 0 {
+ 		return nil, fmt.Errorf("unexpected number of result for key [%s], expected %d but was %d", rkey, count, values.Count)
+ 	}
+ 
+diff --git a/pkg/client/client.go b/pkg/client/client.go
+index 7537ce0..7351a51 100644
+--- a/pkg/client/client.go
++++ b/pkg/client/client.go
+@@ -118,22 +118,28 @@ func (w *worker) run(ctx context.Context) {
+ 
+ 	startTime := time.Now()
+ 
++	// With finishoperations, an operation that is under way when the run ends finishes, so the end of a run
++	// leaves no error.
++	opCtx := ctx
++	if w.p.GetBool("finishoperations", false) {
++		opCtx = context.WithoutCancel(ctx)
++	}
+ 	for w.opCount == 0 || w.opsDone < w.opCount {
+ 		var err error
+ 		opsCount := 1
+ 		if w.doTransactions {
+ 			if w.doBatch {
+-				err = w.workload.DoBatchTransaction(ctx, w.batchSize, w.workDB)
++				err = w.workload.DoBatchTransaction(opCtx, w.batchSize, w.workDB)
+ 				opsCount = w.batchSize
+ 			} else {
+-				err = w.workload.DoTransaction(ctx, w.workDB)
++				err = w.workload.DoTransaction(opCtx, w.workDB)
+ 			}
+ 		} else {
+ 			if w.doBatch {
+-				err = w.workload.DoBatchInsert(ctx, w.batchSize, w.workDB)
++				err = w.workload.DoBatchInsert(opCtx, w.batchSize, w.workDB)
+ 				opsCount = w.batchSize
+ 			} else {
+-				err = w.workload.DoInsert(ctx, w.workDB)
++				err = w.workload.DoInsert(opCtx, w.workDB)
+ 			}
+ 		}
+ 

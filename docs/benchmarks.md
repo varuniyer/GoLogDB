@@ -98,7 +98,7 @@ Three runs gave these rates in operations per second. The spread is the differen
 
 ## Rerunning
 
-Rerunning these results requires the benchmark's scripts and go-ycsb binding, which live outside the repository. The repository holds the server and its protocol (see [Protocol](protocol.md) and [Credentials](credentials.md)).
+The go-ycsb binding for gologdb is in `benchmark/ycsb/gologdb`, and `benchmark/go-ycsb.patch` holds the changes to go-ycsb that the runs used. The server and its protocol are documented in [Protocol](protocol.md) and [Credentials](credentials.md).
 
 ## Scope
 
