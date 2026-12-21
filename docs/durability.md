@@ -25,7 +25,7 @@ The tests replace the file system with one in memory that records every operatio
 
 ## Fuzz targets
 
-A second reading of the format, written apart from the store's replay, says for any bytes whether they are a valid log, a log with an interrupted commit at its end, or a damaged log, and what a valid log holds. `FuzzReplay` gives the store arbitrary bytes, `FuzzReplayFramed` gives it arbitrary payloads under valid headers, and `FuzzMutatedLog` flips bits of a valid log, truncates it, and copies, exchanges, and removes its records. `FuzzVerify` gives `Verify` arbitrary bytes, and it must accept exactly the logs that the second reading finds whole and ending at a marker. The store must agree with the second reading on every input, and it must allocate memory in proportion to the log's size. The workflow runs each target for 60 seconds.
+A second reading of the format, written apart from the store's replay, says for any bytes whether they are a valid log, a log with an interrupted commit at its end, or a damaged log, and what a valid log holds. `FuzzReplay` gives the store arbitrary bytes, `FuzzReplayFramed` gives it arbitrary payloads under valid headers, and `FuzzMutatedLog` flips bits of a valid log, truncates it, and copies, exchanges, and removes its records. `FuzzVerify` gives `Verify` arbitrary bytes, and it must accept exactly the logs that the second reading finds whole and ending at a marker. `FuzzBackupMutatedLog` gives a backup the mutated logs that `FuzzMutatedLog` makes. The store must agree with the second reading on every input, and it must allocate memory in proportion to the log's size. The workflow runs each target for 60 seconds.
 
 ## Tests on real file systems
 

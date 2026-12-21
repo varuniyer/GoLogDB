@@ -9,55 +9,61 @@ import (
 	"testing"
 )
 
-// FuzzMutatedLog applies up to four changes to the valid log, which the script chooses: a flipped
-// bit, a truncation, a copied record, two records exchanged, or a record removed. The store must
-// refuse the log or hold the contents after some prefix of the valid log's records.
+// mutatedLog applies up to four changes to the valid log, which the script chooses: a flipped bit, a
+// truncation, a copied record, two records exchanged, or a record removed. It returns the log, a
+// description of the changes, and the models after each prefix of the valid log's records.
+func mutatedLog(script []byte) (log []byte, description string, models []map[string]string) {
+	valid := validLog()
+	models, ends, _ := referenceReplay(valid)
+	var records [][]byte
+	for i := 1; i < len(ends); i++ {
+		records = append(records, valid[ends[i-1]:ends[i]])
+	}
+	var flips, cuts []int
+	for n := 0; n < 4 && len(script) >= 4; n++ {
+		a, b := int(binary.BigEndian.Uint16(script[1:])), int(script[3])
+		switch script[0] % 5 {
+		case 0:
+			flips = append(flips, a<<3|b&7)
+			description += fmt.Sprintf("flip bit %d of byte %d (modulo the length), ", b&7, a)
+		case 1:
+			cuts = append(cuts, a)
+			description += fmt.Sprintf("truncate to %d bytes (modulo the length), ", a)
+		case 2:
+			i, j := a%len(records), b%(len(records)+1)
+			records = append(records[:j:j], append([][]byte{records[i]}, records[j:]...)...)
+			description += fmt.Sprintf("copy record %d to place %d, ", i, j)
+		case 3:
+			i, j := a%len(records), b%len(records)
+			records[i], records[j] = records[j], records[i]
+			description += fmt.Sprintf("exchange records %d and %d, ", i, j)
+		case 4:
+			i := a % len(records)
+			records = append(records[:i:i], records[i+1:]...)
+			description += fmt.Sprintf("remove record %d, ", i)
+		}
+		script = script[4:]
+	}
+	log = bytes.Join(records, nil)
+	for _, flip := range flips {
+		if len(log) > 0 {
+			log[(flip>>3)%len(log)] ^= 1 << (flip & 7)
+		}
+	}
+	for _, cut := range cuts {
+		log = log[:cut%(len(log)+1)]
+	}
+	return log, description, models
+}
+
+// FuzzMutatedLog gives the store the valid log under the changes of mutatedLog. The store must refuse the
+// log or hold the contents after some prefix of the valid log's records.
 func FuzzMutatedLog(f *testing.F) {
 	f.Add([]byte{0, 0, 40, 3})
 	f.Add([]byte{1, 0, 99, 0})
 	f.Add([]byte{2, 0, 3, 3, 3, 0, 1, 5, 4, 0, 2, 0})
 	f.Fuzz(func(t *testing.T, script []byte) {
-		valid := validLog()
-		models, ends, _ := referenceReplay(valid)
-		var records [][]byte
-		for i := 1; i < len(ends); i++ {
-			records = append(records, valid[ends[i-1]:ends[i]])
-		}
-		var flips, cuts []int
-		description := ""
-		for n := 0; n < 4 && len(script) >= 4; n++ {
-			a, b := int(binary.BigEndian.Uint16(script[1:])), int(script[3])
-			switch script[0] % 5 {
-			case 0:
-				flips = append(flips, a<<3|b&7)
-				description += fmt.Sprintf("flip bit %d of byte %d (modulo the length), ", b&7, a)
-			case 1:
-				cuts = append(cuts, a)
-				description += fmt.Sprintf("truncate to %d bytes (modulo the length), ", a)
-			case 2:
-				i, j := a%len(records), b%(len(records)+1)
-				records = append(records[:j:j], append([][]byte{records[i]}, records[j:]...)...)
-				description += fmt.Sprintf("copy record %d to place %d, ", i, j)
-			case 3:
-				i, j := a%len(records), b%len(records)
-				records[i], records[j] = records[j], records[i]
-				description += fmt.Sprintf("exchange records %d and %d, ", i, j)
-			case 4:
-				i := a % len(records)
-				records = append(records[:i:i], records[i+1:]...)
-				description += fmt.Sprintf("remove record %d, ", i)
-			}
-			script = script[4:]
-		}
-		log := bytes.Join(records, nil)
-		for _, flip := range flips {
-			if len(log) > 0 {
-				log[(flip>>3)%len(log)] ^= 1 << (flip & 7)
-			}
-		}
-		for _, cut := range cuts {
-			log = log[:cut%(len(log)+1)]
-		}
+		log, description, models := mutatedLog(script)
 		found, err := replayed(t, log)
 		if err == nil && !slices.ContainsFunc(models, equalTo(found)) {
 			t.Fatalf("after [%s] the store opens and holds %s, which no prefix of the valid log holds", description, short(found))

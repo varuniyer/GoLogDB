@@ -2,6 +2,7 @@ package store
 
 import (
 	"crypto/sha256"
+	"slices"
 	"testing"
 )
 
@@ -26,6 +27,42 @@ func FuzzVerify(f *testing.F) {
 		}
 		if err == nil && (summary.Sequence != sequence || summary.Size != int64(len(log)) || summary.SHA256 != sha256.Sum256(log)) {
 			t.Fatalf("verify returned %v and the reference reading gives sequence %d", summary, sequence)
+		}
+	})
+}
+
+// FuzzBackupMutatedLog gives a backup the valid log under the changes of mutatedLog. The backup must fail
+// exactly when the log is damaged, and otherwise leave one file that verifies and holds a prefix of the valid
+// log's records.
+func FuzzBackupMutatedLog(f *testing.F) {
+	// This truncation removes the last marker, so the log ends in a commit that awaits its marker.
+	unmarked := len(validLog()) - headerBytes
+	f.Add([]byte{1, byte(unmarked >> 8), byte(unmarked), 0})
+	f.Add([]byte{0, 0, 40, 3})
+	f.Add([]byte{1, 0, 99, 0})
+	f.Add([]byte{2, 0, 3, 3, 3, 0, 1, 5, 4, 0, 2, 0})
+	f.Fuzz(func(t *testing.T, script []byte) {
+		log, description, models := mutatedLog(script)
+		_, _, tail := referenceReplay(log)
+		summary, files, err := backedUp(0, log)
+		if (err == nil) != tail {
+			t.Fatalf("after [%s] the log is undamaged: %v, and the backup returned %v", description, tail, err)
+		}
+		if err != nil {
+			if len(files) > 0 {
+				t.Fatalf("after [%s] the backup failed with %v and left %d files", description, err, len(files))
+			}
+			return
+		}
+		if verified, err := verifyOn(newMemFS(files), "b"); err != nil || verified != summary {
+			t.Fatalf("after [%s] the backup is %v and its file verifies as %v, %v", description, summary, verified, err)
+		}
+		restored, err := openGuarded(newMemFS(files), "b")
+		if err != nil {
+			t.Fatalf("after [%s] the backup does not open: %v", description, err)
+		}
+		if found, err := contents(restored); err != nil || !slices.ContainsFunc(models, equalTo(found)) {
+			t.Fatalf("after [%s] the backup holds %s, %v, which no prefix of the valid log holds", description, short(found), err)
 		}
 	})
 }
