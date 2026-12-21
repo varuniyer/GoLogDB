@@ -22,13 +22,46 @@ The follower runs on an empty directory that exists before it starts, and it rea
 gologdb -data /var/lib/gologdb-follower -admin-password-hash admin-password-hash -follow 192.0.2.1:7001 -follow-password-file replication-password -follow-ca certificate.pem -listen 192.0.2.2:7001
 ```
 
-With `-follow-synchronous` the follower sends operation 21 in place of operation 20, and it reads the state that the primary reports into `synchronous-state`.
+With `-follow-synchronous` the follower sends operation 21 in place of operation 20, and it writes the state that the primary reports to `synchronous-state`.
 
 The follower connects over TLS and checks the primary's certificate against the host in `-follow`. A loopback address takes plain TCP unless `-follow-ca` is set. The project credentials of the follower are the primary's, which the follower loads from the stream.
 
 ## What the Stream Exposes
 
 The stream holds the whole log, so a holder of the replication password reads every project's keys, values, and password hashes. The TLS connection keeps the stream from other readers of the network.
+
+## Synchronous Mode
+
+The primary answers a write after at least N followers hold it when it runs with `-synchronous-followers N`. A follower holds a write once its append returned, which means that the follower synced the commit's record and the marker after it. The follower reports that position in each stream request under operation 21 (see [Protocol](protocol.md)), which a follower sends under `-follow-synchronous`. Followers that send operation 20 are copies that writes ignore.
+
+```
+gologdb -data /var/lib/gologdb -admin-password-hash admin-password-hash -replication-password-hash replication-password-hash -synchronous-followers 1 -certificate certificate.pem -key key.pem -listen 192.0.2.1:7001
+gologdb -data /var/lib/gologdb-follower -admin-password-hash admin-password-hash -follow 192.0.2.1:7001 -follow-password-file replication-password -follow-ca certificate.pem -follow-synchronous -listen 192.0.2.2:7001
+```
+
+The guarantee covers acknowledged writes: every write that the primary answered with OK is on at least N followers when the answer leaves, and each follower holds it durably. A read on the primary returns the primary's committed state, which includes commits that the followers have yet to confirm, and a failover keeps the acknowledged writes.
+
+### Counting Followers
+
+The primary counts distinct follower identities, so a follower that reconnects before its old connection times out counts once. A follower is in sync after it reported the primary's sequence number on its current connection, and it stays in sync while its requests arrive within 10 seconds of each other, twice the stream wait. Each report replaces the follower's earlier number, so a follower with a replaced disk counts only the commits that it holds again. A primary that starts in this mode has no followers in sync and answers status 10 to every write until N followers caught up. `-synchronous-followers` refuses a follower's command line (see [Server](server.md) for its other requirement). The number changes only by restarting the primary.
+
+The primary logs once a minute how many followers are in sync and the sequence number that each reported.
+
+### Statuses
+
+A write with status 11 (see [Protocol](protocol.md)) is on the primary and may be on a follower, so the client reads the key, or the primary's sequence number, before it sends the write again. A write that the primary refuses, such as a transaction whose conditions fail, answers at once, because it has nothing to confirm. Each administrative write follows the same rules.
+
+An operator who prefers availability restarts the primary without `-synchronous-followers`.
+
+### Choosing a Follower After the Primary Fails
+
+With F followers, the follower with the highest sequence number among any F - N + 1 of them holds every acknowledged write. With F equal to N, any one follower holds them. With 2 followers and N equal to 1, the operator reads both followers' sequence numbers and promotes the higher one. The operator stops the old primary before promoting, and builds it again as a follower on an empty directory.
+
+### Restarts and Compactions
+
+A follower that restarts leaves the count when its connection ends, and it counts again after it caught up, so writes get status 10 meanwhile when it is the only follower. The writes that the primary acknowledged before a restart are on the followers already.
+
+A compaction of the primary writes a new segment, which a follower receives into a temporary file. The follower's stored log stays the old segment until the replacement finishes, so its reported sequence number stays where it was and each write that arrives meanwhile waits. Writes get status 11 when the replacement takes longer than `-synchronous-timeout`. The replacement transfers the live data once, so it takes about the live bytes over the link's rate plus the sync of the temporary file. An operator sets `-synchronous-timeout` above that time for the store's size.
 
 ## The Role File
 

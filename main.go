@@ -114,11 +114,18 @@ func main() {
 	followName := flag.String("follow-name", replicationName, "The follower logs in to the primary with this credential name.")
 	followPasswordFile := flag.String("follow-password-file", "", "This file holds the follower's password in its first line, and its mode grants access to its owner alone.")
 	followCA := flag.String("follow-ca", "", "This file holds the certificates in PEM that the follower trusts for the primary, in place of the system's.")
+	synchronousFollowers := flag.Int("synchronous-followers", 0, "The primary answers a write only after this many followers hold it, at least 1, and it answers the status Too Few Followers while fewer are in sync.")
+	synchronousTimeout := flag.Duration("synchronous-timeout", defaultSynchronousTimeout, "The primary answers the status Unconfirmed to a committed write when fewer than the required followers confirm it within this time.")
 	followSynchronous := flag.Bool("follow-synchronous", false, "The follower tells the primary which sequence number it has synced, so the primary counts it for the writes that wait for followers.")
 	flag.Parse()
 	following := *follow != ""
+	waiting, timeoutSet := false, false
+	flag.Visit(func(set *flag.Flag) {
+		waiting, timeoutSet = waiting || set.Name == "synchronous-followers", timeoutSet || set.Name == "synchronous-timeout"
+	})
 	if *data == "" || *adminHashFile == "" || (*certificateFile == "") != (*keyFile == "") || following != (*followPasswordFile != "") ||
-		!following && (*followCA != "" || *followName != replicationName || *followSynchronous) || following && *replicationHashFile != "" {
+		!following && (*followCA != "" || *followName != replicationName || *followSynchronous) || following && *replicationHashFile != "" ||
+		waiting && *synchronousFollowers < 1 || waiting && (following || *replicationHashFile == "") || timeoutSet && (!waiting || *synchronousTimeout <= 0) {
 		flag.Usage()
 		os.Exit(2)
 	}
@@ -191,6 +198,11 @@ func main() {
 		if err := s.admitReplication(replication, networksOf(*replicationNetworkList)); err != nil {
 			log.Fatal(err)
 		}
+	}
+	if waiting {
+		s.limits.synchronousTimeout = *synchronousTimeout
+		s.waitForFollowers(*synchronousFollowers)
+		go s.logFollowers()
 	}
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGTERM, syscall.SIGINT)

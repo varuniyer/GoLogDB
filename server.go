@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
+	"log"
 	"maps"
 	"math"
 	"net"
@@ -142,6 +143,15 @@ func (s *server) committed() (sequence uint64, err error) {
 // waitForFollowers makes the server answer a write only after required followers hold it.
 func (s *server) waitForFollowers(required int) {
 	s.acknowledgments.Store(store.NewAcknowledgments(required, s.limits.followerLiveness, time.Now))
+}
+
+// logFollowers logs the followers that the primary counts once a minute, beside the follower's own lag line.
+func (s *server) logFollowers() {
+	for range time.Tick(time.Minute) {
+		acknowledgments := s.acknowledgments.Load()
+		log.Printf("%d of the %d followers that writes wait for are in sync, and the followers reported the sequence numbers %v.",
+			acknowledgments.CountInSync(), acknowledgments.Required(), acknowledgments.Sequences())
+	}
 }
 
 // submit queues a submission and waits for its commit, and with synchronous followers it answers the status Too Few

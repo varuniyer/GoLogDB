@@ -29,6 +29,8 @@ Each of these limits is a constant of the server.
 - A project that deletes many keys moves the minimum accepted sequence for every project, because the deleted-key table is the store's.
 - The entries of a scan's or a range scan's reply stop at the first entry that brings them to 8 MiB, and so do the answers of a multi-get's reply, so such a reply exceeds 8 MiB by at most one entry. A grouped count's reply holds every group.
 
+A primary that waits for followers holds one write's connection for each waiting write, so the waiting writes number at most the connections (see [Replication](replication.md#synchronous-mode)).
+
 ## Memory and Log Space
 
 The server leaves the Go runtime's memory limit at its default, which is unlimited, and the numbers here come from one set of measurements. They ran on one processor with a plain loopback server whose data directory was on memory-backed storage, under go-ycsb's workloads A to F over 500,000 records of 1 KB. The server held 64 to 256 concurrent connections in the heavy phases.

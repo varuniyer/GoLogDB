@@ -22,7 +22,7 @@ A reply's body starts with a status byte:
 | 7 | Invalid | The request's fields are well formed and name something outside what the operation works on. The rest of the body is a sentence in UTF-8. Nothing changed. | stays open |
 | 8 | Failed | The store failed, and the server's log holds the error. A failed write is in the store or absent from it. | stays open |
 | 9 | Follower | The server follows another server, and the request is a write or an administrative operation. Nothing changed. | stays open |
-| 10 | Too Few Followers | The server waits for followers before it answers a write (see [Replication](replication.md)), and fewer than that many are in sync. Nothing changed, so the client may send the write again. | stays open |
+| 10 | Too Few Followers | The server waits for followers before it answers a write (see [Replication](replication.md#synchronous-mode)), and fewer than that many are in sync. Nothing changed, so the client may send the write again. | stays open |
 | 11 | Unconfirmed | The write is committed on the server, and the server's timeout passed before the followers that it waits for confirmed it. The rest of the body is the sequence number of the commit in 8 bytes. The write may be present or absent after a failover. | stays open |
 
 After a reply whose row says that the connection ends, the server closes the connection, and the frames behind that one stay unanswered.
@@ -214,7 +214,7 @@ The server holds a request that would carry an empty data field for at most 5 se
 
 ## Synchronous Stream, Operation 21
 
-A follower that the primary counts for its writes sends this operation in place of operation 20 (see [Credentials](credentials.md) and [Replication](replication.md)).
+A follower that the primary counts for its writes sends this operation in place of operation 20 (see [Credentials](credentials.md) and [Replication](replication.md#synchronous-mode)).
 
 | Field | Content |
 | --- | --- |
