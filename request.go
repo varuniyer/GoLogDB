@@ -8,22 +8,24 @@ const protocolVersion = 1
 // These are a request's operations. The administrative ones run from 16 to 19, and the
 // replication credential's one is 20.
 const (
-	opGet               = 1
-	opMultiGet          = 2
-	opScan              = 3
-	opCount             = 4
-	opPut               = 5
-	opDelete            = 6
-	opTransaction       = 7
-	opLease             = 8
-	opRangeScan         = 9
-	opRangeDelete       = 10
-	opSequence          = 11
-	opSetCredential     = 16
-	opDeleteCredential  = 17
-	opListCredentials   = 18
-	opDeleteProjectKeys = 19
-	opStream            = 20
+	opGet                     = 1
+	opMultiGet                = 2
+	opScan                    = 3
+	opCount                   = 4
+	opPut                     = 5
+	opDelete                  = 6
+	opTransaction             = 7
+	opLease                   = 8
+	opRangeScan               = 9
+	opRangeDelete             = 10
+	opSequence                = 11
+	opPutReturningPrevious    = 12
+	opDeleteReturningPrevious = 13
+	opSetCredential           = 16
+	opDeleteCredential        = 17
+	opListCredentials         = 18
+	opDeleteProjectKeys       = 19
+	opStream                  = 20
 )
 
 // These are the first byte of a reply.
@@ -73,7 +75,7 @@ func isRead(operation byte) bool {
 
 // isWrite reports whether an operation joins a commit of the committer.
 func isWrite(operation byte) bool {
-	return operation >= opPut && operation <= opLease || operation == opRangeDelete
+	return operation >= opPut && operation <= opLease || operation == opRangeDelete || operation == opPutReturningPrevious || operation == opDeleteReturningPrevious
 }
 
 func appendBytes(to, content []byte) []byte {
@@ -207,10 +209,10 @@ func decodeRequest(body []byte) (r request, defined bool) {
 	case opCount:
 		r.key, r.grouping, r.parameter = f.bytes(), f.byte(), f.uint32()
 		defined = r.grouping == groupingNone && r.parameter == 0 || r.grouping == groupingByDelimiter && r.parameter < 256 || r.grouping == groupingByLength
-	case opPut:
+	case opPut, opPutReturningPrevious:
 		r.key, r.value = f.bytes(), f.bytes()
 		defined = true
-	case opDelete, opDeleteCredential, opDeleteProjectKeys:
+	case opDelete, opDeleteReturningPrevious, opDeleteCredential, opDeleteProjectKeys:
 		r.key = f.bytes()
 		defined = true
 	case opTransaction:

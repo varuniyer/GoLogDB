@@ -15,8 +15,8 @@ import (
 	"github.com/anishathalye/porcupine"
 )
 
-// A kvInput is one request of the history: a get, a put, a delete, or a put under the condition that the key is at a
-// version, or with onValue that it holds the value expectedValue.
+// A kvInput is one request of the history: a get, a put, a delete, a put or a delete that returns the previous value, or
+// a put under the condition that the key is at a version, or with onValue that it holds the value expectedValue.
 type kvInput struct {
 	operation     byte
 	key           string
@@ -26,11 +26,13 @@ type kvInput struct {
 	expectedValue string
 }
 
-// A kvOutput is what the server answered. applied is false for a refused condition.
+// A kvOutput is what the server answered. applied is false for a refused condition, and previous is the entry
+// that a put or a delete that returns the previous value reports.
 type kvOutput struct {
 	found, applied bool
 	value          string
 	version        uint64
+	previous       kvState
 }
 
 // A kvState is the model's state of one key. latest is the version of the key's last change,
@@ -64,6 +66,14 @@ var kvModel = porcupine.Model{
 			return o.version > held.latest, kvState{true, c.value, o.version}
 		case opDelete:
 			return o.version > held.latest, kvState{false, "", o.version}
+		case opPutReturningPrevious, opDeleteReturningPrevious:
+			if o.previous.found != held.found || o.previous.found && (o.previous.value != held.value || o.previous.latest != held.latest) {
+				return false, held
+			}
+			if c.operation == opDeleteReturningPrevious {
+				return o.version > held.latest, kvState{false, "", o.version}
+			}
+			return o.version > held.latest, kvState{true, c.value, o.version}
 		}
 		if !held.found || c.onValue && held.value != c.expectedValue || !c.onValue && held.latest != c.expected {
 			return !o.applied, held
@@ -89,7 +99,7 @@ func TestConcurrentClientsSeeALinearizableHistory(t *testing.T) {
 				running.Go(func() {
 					seen, seenValue := map[string]uint64{}, map[string]string{}
 					for i := range requestsOfEach {
-						called := kvInput{operation: []byte{opGet, opPut, opDelete, opTransaction, opTransaction, opPut}[random.IntN(6)], key: fmt.Sprint("k", random.IntN(4))}
+						called := kvInput{operation: []byte{opGet, opPut, opDelete, opTransaction, opTransaction, opTransaction, opTransaction, opPut, opPutReturningPrevious, opDeleteReturningPrevious}[random.IntN(10)], key: fmt.Sprint("k", random.IntN(4))}
 						var body []byte
 						switch called.operation {
 						case opGet:
@@ -97,6 +107,11 @@ func TestConcurrentClientsSeeALinearizableHistory(t *testing.T) {
 						case opPut:
 							called.value = fmt.Sprint(client, "-", i)
 							body = putRequest(called.key, called.value)
+						case opPutReturningPrevious:
+							called.value = fmt.Sprint(client, "-", i)
+							body = putReturningPreviousRequest(called.key, called.value)
+						case opDeleteReturningPrevious:
+							body = deleteReturningPreviousRequest(called.key)
 						case opDelete:
 							body = deleteRequest(called.key)
 						case opTransaction:
@@ -121,6 +136,11 @@ func TestConcurrentClientsSeeALinearizableHistory(t *testing.T) {
 						switch {
 						case called.operation != opGet && answered.applied:
 							answered.version = f.uint64()
+							if called.operation == opPutReturningPrevious || called.operation == opDeleteReturningPrevious {
+								if answered.previous.found = f.byte() == 1; answered.previous.found {
+									answered.previous.latest, answered.previous.value = f.uint64(), string(f.bytes())
+								}
+							}
 						case called.operation == opGet && f.byte() == 1:
 							answered.found, answered.version = true, f.uint64()
 							f.byte()
@@ -132,7 +152,7 @@ func TestConcurrentClientsSeeALinearizableHistory(t *testing.T) {
 						switch {
 						case called.operation == opGet && answered.found:
 							seenValue[called.key] = answered.value
-						case called.operation == opPut || called.operation == opTransaction && answered.applied:
+						case called.operation == opPut || called.operation == opPutReturningPrevious || called.operation == opTransaction && answered.applied:
 							seenValue[called.key] = called.value
 						}
 						recording.Lock()
@@ -167,6 +187,27 @@ func TestConcurrentClientsSeeALinearizableHistory(t *testing.T) {
 			}
 			if porcupine.CheckOperations(kvModel, history) {
 				t.Fatal("the model accepts a history in which a get returns the version after the one that its key holds")
+			}
+			// Restore the get, and change the previous value of one write that returns it.
+			for i, entry := range history {
+				if answered := entry.Output.(kvOutput); entry.Input.(kvInput).operation == opGet && answered.found {
+					answered.version--
+					history[i].Output = answered
+					break
+				}
+			}
+			returning, changed := 0, false
+			for i, entry := range history {
+				answered := entry.Output.(kvOutput)
+				if operation := entry.Input.(kvInput).operation; operation == opPutReturningPrevious || operation == opDeleteReturningPrevious {
+					if returning++; answered.previous.found && !changed {
+						answered.previous.value += "x"
+						history[i].Output, changed = answered, true
+					}
+				}
+			}
+			if returning < 20 || porcupine.CheckOperations(kvModel, history) {
+				t.Fatalf("the model accepts a history in which a write returns another previous value, and the history holds %d such writes", returning)
 			}
 		})
 	}

@@ -25,6 +25,7 @@ Each of these limits is a constant of the server.
 - A range delete removes at most 100,000 keys, and its reply says whether the range holds more.
 - A transaction names at most 10,000 conditions for keys and at most 16 conditions for ranges, and the reply is Invalid for more. The reply is Invalid too when its range conditions scan more keys than the store's scan limit, and Refused when a condition finds a change before the limit.
 - A condition for a value counts toward the 10,000 conditions for keys.
+- The previous values that the writes of operations 12 and 13 return in one commit hold at most 16 MiB together. A write that would take the commit past that is Invalid and changes nothing, except the first write of a commit that returns a value, which always succeeds. A client that receives Invalid sends the write again, and operation 13 returns its Invalid on the same terms as operation 12.
 - A project that deletes many keys moves the minimum accepted sequence for every project, because the deleted-key table is the store's.
 - The entries of a scan's or a range scan's reply stop at the first entry that brings them to 8 MiB, and so do the answers of a multi-get's reply, so such a reply exceeds 8 MiB by at most one entry. A grouped count's reply holds every group.
 

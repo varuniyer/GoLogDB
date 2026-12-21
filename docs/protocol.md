@@ -167,6 +167,18 @@ The OK reply holds the write's sequence number in 8 bytes, the number of deleted
 
 The request holds no field after the operation's byte. The OK reply holds the sequence number of the last commit that the state it reads includes, in 8 bytes, which is 0 for a store without a commit. A client reads it before a count and conditions a later transaction on it (see [Transaction](#transaction-operation-7)). A follower answers with the sequence number of its own state.
 
+## Put Returning Previous, Operation 12
+
+The request holds the fields of Put. The write is the one that Put makes.
+
+The OK reply starts with the key's new version in 8 bytes, as Put's does. Then 1 byte is 1 when the key held a value just before this write. For such a key, the previous value's version follows in 8 bytes, and then its bytes. "Just before" is in commit order, so a write earlier in the same commit counts. The reply is Invalid when the commit's returned previous values pass the limit of [Limits](limits.md).
+
+## Delete Returning Previous, Operation 13
+
+The request holds the fields of Delete. The write is the one that Delete makes, so a key that the project lacks still takes a sequence number and leaves a deleted key.
+
+The OK reply holds the write's sequence number in 8 bytes, as Delete's does, then the previous value as Put Returning Previous states it.
+
 ## Administrative Operations
 
 The administrative credential alone may send these four, and they are all that it may send (see [Credentials](credentials.md)).

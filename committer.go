@@ -13,6 +13,9 @@ import (
 // groupBytes is the size of collected requests at which the committer stops collecting for one commit.
 const groupBytes = 16 << 20
 
+// returnedBytes is the size of the previous values that the replies of one commit hold at most.
+const returnedBytes = 16 << 20
+
 // A write is a request that changes the store, from a connection of a credential. An
 // administrative write names stored keys.
 type write struct {
@@ -50,15 +53,18 @@ func (s *server) commitGroups() {
 		// Every lease of the group takes its expiry from this one reading of the clock.
 		now := time.Now()
 		err := s.store.Update(func(tx *store.Transaction) error {
-			first := group[0].writes[0]
+			first, returned := group[0].writes[0], 0
 			for _, submitted := range group {
 				for _, queued := range submitted.writes {
 					// Each write takes a sequence number of its own, so a version names one write's value.
 					if queued != first {
 						tx.Advance()
 					}
-					queued.reply = apply(tx, queued, now)
+					queued.reply = apply(tx, queued, now, &returned, s.limits.returnedBytes)
 				}
+			}
+			if s.limits.failCommit != nil && s.limits.failCommit() {
+				return errors.New("a test makes the commit fail")
 			}
 			return nil
 		})
@@ -80,8 +86,8 @@ func (s *server) commitGroups() {
 }
 
 // apply stages one write in the commit and returns its reply. A write that the store refuses
-// leaves the commit as it was before the write.
-func apply(tx *store.Transaction, queued *write, now time.Time) []byte {
+// leaves the commit as it was before the write. returned counts the previous values' bytes that the commit's replies hold, and the commit may return returnedBytes of them.
+func apply(tx *store.Transaction, queued *write, now time.Time, returned *int, returnedBytes int) []byte {
 	if queued.from.revoked.Load() {
 		return []byte{statusForbidden}
 	}
@@ -92,6 +98,25 @@ func apply(tx *store.Transaction, queued *write, now time.Time) []byte {
 		tx.Put(stored(r.key), r.value)
 	case opDelete, opDeleteCredential:
 		tx.Delete(stored(r.key))
+	case opPutReturningPrevious, opDeleteReturningPrevious:
+		previous, version, found, err := tx.Get(stored(r.key))
+		if err != nil {
+			return refusal(err)
+		}
+		if *returned > 0 && *returned+len(previous) > returnedBytes {
+			return append([]byte{statusInvalid}, "The commit's earlier writes return as many previous bytes as one commit may, so send this write again."...)
+		}
+		*returned += len(previous)
+		if r.operation == opPutReturningPrevious {
+			tx.Put(stored(r.key), r.value)
+		} else {
+			tx.Delete(stored(r.key))
+		}
+		committed = append(committed, asByte(found))
+		if found {
+			committed = appendBytes(binary.BigEndian.AppendUint64(committed, version), previous)
+		}
+		return committed
 	case opRangeDelete, opDeleteProjectKeys:
 		selected, limit := store.Range{Prefix: projectPrefix(string(r.key))}, deletedKeysPerCommit
 		if r.operation == opRangeDelete {

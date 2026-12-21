@@ -43,8 +43,10 @@ type limits struct {
 	authenticationDeadline time.Duration
 	idleTimeout            time.Duration
 	groupBytes             int
+	returnedBytes          int
 	streamChunkBytes       int
 	streamWait             time.Duration
+	failCommit             func() bool
 }
 
 // A server serves one store. administering serializes the administrative requests, so the
@@ -70,7 +72,7 @@ func newServer(opened *store.Store, admin *passwordCheck, adminNetworks []netip.
 	if err != nil {
 		return nil, err
 	}
-	s := &server{limits: limits{maxConnections, authenticationDeadline, idleTimeout, groupBytes, streamChunkBytes, streamWait}, store: opened,
+	s := &server{limits: limits{maxConnections, authenticationDeadline, idleTimeout, groupBytes, returnedBytes, streamChunkBytes, streamWait, nil}, store: opened,
 		pending: make(chan *submission, maxConnections), administering: make(chan struct{}, 1), streamReads: make(chan struct{}, concurrentStreamReads),
 		credentials: credentials{projects: map[string]*credential{}, admin: newCredential(nil, admin, ""), adminNetworks: adminNetworks, unknown: unknownCheck}}
 	return s, s.reloadCredentials()
