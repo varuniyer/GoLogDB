@@ -101,12 +101,17 @@ func applyStep(model map[string]string, st step) bool {
 		}
 	}
 	if d := st.deletion; d != nil {
-		inRange := slices.DeleteFunc(slices.Sorted(maps.Keys(model)), func(key string) bool { return key < d.start || d.hasEnd && key >= d.end })
-		for _, key := range inRange[:min(d.limit, len(inRange))] {
+		for _, key := range firstKeysInRange(model, d.start, d.end, d.hasEnd, d.limit) {
 			delete(model, key)
 		}
 	}
 	return true
+}
+
+// firstKeysInRange returns the first limit keys of a model in [start, end), in key order, or from start on without an end.
+func firstKeysInRange(model map[string]string, start, end string, hasEnd bool, limit int) []string {
+	inRange := slices.DeleteFunc(slices.Sorted(maps.Keys(model)), func(key string) bool { return key < start || hasEnd && key >= end })
+	return inRange[:min(limit, len(inRange))]
 }
 
 // contents reads every key through a scan and checks each against a get.
