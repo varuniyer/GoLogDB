@@ -12,12 +12,13 @@ import (
 const GroupWindow = 2 * time.Millisecond
 
 // A Transaction collects the changes of one commit and reads them back. latest maps each changed key
-// to the place of its last change.
+// to the place of its last change. changedKeys holds the same keys in order once a range check needs them.
 type Transaction struct {
-	store    *Store
-	sequence uint64
-	changes  []change
-	latest   map[string]int
+	store       *Store
+	sequence    uint64
+	changes     []change
+	latest      map[string]int
+	changedKeys *index
 }
 
 // Get returns what Reader.Get returns once the transaction's changes so far are committed.
@@ -39,12 +40,18 @@ func (t *Transaction) Advance() { t.sequence++ }
 // Put sets a key's value in the commit.
 func (t *Transaction) Put(key, value []byte) {
 	t.latest[string(key)] = len(t.changes)
+	if t.changedKeys != nil {
+		t.changedKeys.set(string(key), 0, 0, 0)
+	}
 	t.changes = append(t.changes, change{key: string(key), value: bytes.Clone(value), version: t.sequence})
 }
 
 // Delete removes a key in the commit.
 func (t *Transaction) Delete(key []byte) {
 	t.latest[string(key)] = len(t.changes)
+	if t.changedKeys != nil {
+		t.changedKeys.set(string(key), 0, 0, 0)
+	}
 	t.changes = append(t.changes, change{key: string(key), isDelete: true})
 }
 

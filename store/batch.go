@@ -7,11 +7,17 @@ import (
 	"strconv"
 )
 
-// A Condition holds when the store holds Key at Version, or with Absent when it lacks Key.
+// A Condition holds when the store holds Key at Version, or with Absent when it lacks Key. With OnRange it holds
+// when the keys from Key up to End, or to the last key without HasEnd, are as they were at Since (see
+// Conditions on a Range in docs/operations.md).
 type Condition struct {
 	Key     []byte
 	Absent  bool
 	Version uint64
+	OnRange bool
+	End     []byte
+	HasEnd  bool
+	Since   uint64
 }
 
 // Add wraps ErrCounter in each error that the caller's request causes.
@@ -40,7 +46,15 @@ func (t *Transaction) Add(key []byte, amount int64) (sum int64, err error) {
 // Batch runs write when every condition holds in the commit so far, and reports whether it did. An
 // error from write removes the changes that write made and leaves the commit's earlier changes.
 func (t *Transaction) Batch(conditions []Condition, write func() error) (applied bool, err error) {
+	scanned := 0
 	for _, condition := range conditions {
+		if condition.OnRange {
+			changed, err := t.changedSince(string(condition.Key), string(condition.End), condition.HasEnd, condition.Since, &scanned)
+			if err != nil || changed {
+				return false, err
+			}
+			continue
+		}
 		_, version, found, err := t.Get(condition.Key)
 		if err != nil {
 			return false, err
@@ -53,6 +67,7 @@ func (t *Transaction) Batch(conditions []Condition, write func() error) (applied
 	if err := write(); err != nil {
 		t.changes = t.changes[:earlier]
 		clear(t.latest)
+		t.changedKeys = nil
 		for at, kept := range t.changes {
 			t.latest[kept.key] = at
 		}
