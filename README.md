@@ -112,7 +112,7 @@ The table compares gologdb with etcd v3.7.5, FoundationDB 8.0.1, TiKV v8.5.8, Am
 | Condition on a range | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ |
 | Delete in the batch | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Add in the batch | ✅ | ❌ | ✅ | ❌ | ✅ | ✅ |
-| Conflict check of reads | ❌ | ❌ | ✅ | ✅ | ❌ | ✅ |
+| Conflict check of reads | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ |
 | Delete of a range | ✅ | ✅ | ✅ | ✅ | ❌ | ❌ |
 
 ### Leases

@@ -7,7 +7,7 @@ This page holds the definitions, the sources, and the deployment facts behind th
 | Store | Version | What was read |
 | --- | --- | --- |
 | gologdb | this repository's `main` | the pages of docs/ named in the gologdb table |
-| etcd | v3.7.5 | `rpc.proto`, `kv.proto`, and `auth.proto` at that tag, and the quickstart and hardware pages of the v3.7 documentation at commit `d9d123f` of etcd-io/website |
+| etcd | v3.7.5 | `rpc.proto`, `kv.proto`, and `auth.proto` at that tag, `client/v3/concurrency/stm.go` at that tag, and the quickstart, hardware, and API pages of the v3.7 documentation at commit `d9d123f` of etcd-io/website |
 | FoundationDB | 8.0.1 | the documentation's source at that tag, which GitHub marks a prerelease |
 | TiKV | v8.5.8 | `etc/config-template.toml` and `README.md` at that tag, and kvproto at commit `07aa8c6`, the revision that `Cargo.lock` of that tag names |
 | Amazon DynamoDB | API version 2012-08-10 | the API reference and developer guide at docs.aws.amazon.com |
@@ -15,7 +15,7 @@ This page holds the definitions, the sources, and the deployment facts behind th
 
 ## Rows
 
-A row is one fact. A cell is ✅ only when a primary source documents the fact as a feature of the store's API, which means a field, a call, an option, or a transaction idiom that the documentation names for that purpose. A cell is ❌ when the store's whole documented API offers no such feature. Every Valkey cell reads "key" as a key of Valkey's keyspace, so the members of a sorted set and the paths of a path hash are entries of their own kinds. Every cell counts each store's core server, and Valkey documents search as the separate module valkey-search, with commands such as `FT.CREATE` and `FT.SEARCH` in valkey-doc. A row that this rule leaves open for any of the stores in the table is left out of the table.
+A row is one fact. A cell is ✅ only when a primary source documents the fact as a feature of the store's API, which means a field, a call, an option, or a transaction idiom that the documentation names for that purpose. A cell is ❌ when the store's whole documented API offers no such feature. Every Valkey cell reads "key" as a key of Valkey's keyspace, so the members of a sorted set and the paths of a path hash are entries of their own kinds. Every cell counts each store's core server, and Valkey documents search as the separate module valkey-search, with commands such as `FT.CREATE` and `FT.SEARCH` in valkey-doc. The store's own client package is the one that the store's repository publishes at the same tag, and a condition that the caller assembles by hand from values it carries counts as the caller's own assertion, not as a read that the store recorded. A row that this rule leaves open for any of the stores in the table is left out of the table.
 
 ### Reads
 
@@ -43,7 +43,7 @@ A row is one fact. A cell is ✅ only when a primary source documents the fact a
 - Condition on a range means that a write names a range of keys and a version or revision, and fails when a key in the range changed after it.
 - Delete in the batch means that a delete is one of the writes that apply together.
 - Add in the batch means that an addition to a counter is one of the writes that apply together.
-- Conflict check of reads means that a commit fails when another write changed a key that the transaction read.
+- Conflict check of reads means that a call of the store's API or of the store's own client package records what a transaction reads, and the store refuses the commit when a recorded key changed after it was read.
 - Delete of a range means that one request deletes the keys of a range or prefix that the caller names.
 
 ### Leases
@@ -90,7 +90,7 @@ The languages are the primary languages that GitHub reports for each repository.
 | Condition on a range | ✅ | [Protocol](protocol.md), Transaction, Operation 7, a condition for a range, and [Sequence](protocol.md#sequence-operation-11) for the number that it names |
 | Delete in the batch | ✅ | [Protocol](protocol.md), Transaction, Operation 7, effect type 1 |
 | Add in the batch | ✅ | [Protocol](protocol.md), Transaction, Operation 7, effect type 2 |
-| Conflict check of reads | ❌ | [Operations](operations.md), Writes, where `Batch` conditions name a key and a version, or a range and a sequence number |
+| Conflict check of reads | ✅ | [Python Client](python-client.md), Read Set, where the exit sends one transaction request that applies the writes only while every recorded read still holds, for keys and ranges |
 | Delete of a range | ✅ | [Protocol](protocol.md), Range Delete, Operation 10, the start and end keys, and one request deletes at most the cap of [Limits](limits.md) |
 | Put with a time to live | ✅ | [Protocol](protocol.md), Lease, Operation 8, the duration |
 | Expiry instant in the reply | ✅ | [Protocol](protocol.md), Lease, Operation 8, the OK reply |
@@ -115,7 +115,7 @@ The languages are the primary languages that GitHub reports for each repository.
 | Condition on a range | ✅ | [rpc.proto L642](https://github.com/etcd-io/etcd/blob/v3.7.5/api/etcdserverpb/rpc.proto#L642) | "range_end compares the given target to all keys in the range [key, range_end)", with the target `MOD` |
 | Delete in the batch | ✅ | [rpc.proto L579](https://github.com/etcd-io/etcd/blob/v3.7.5/api/etcdserverpb/rpc.proto#L579) | `request_delete_range` |
 | Add in the batch | ❌ | [rpc.proto L579](https://github.com/etcd-io/etcd/blob/v3.7.5/api/etcdserverpb/rpc.proto#L579) | `RequestOp` holds range, put, delete range, and txn requests |
-| Conflict check of reads | ❌ | [rpc.proto L602](https://github.com/etcd-io/etcd/blob/v3.7.5/api/etcdserverpb/rpc.proto#L602) and [rpc.proto L642](https://github.com/etcd-io/etcd/blob/v3.7.5/api/etcdserverpb/rpc.proto#L642) | `Compare` names the key, or with `range_end` the range, that the request tests, and each name is a key or a range that the caller lists |
+| Conflict check of reads | ✅ | [stm.go L26](https://github.com/etcd-io/etcd/blob/v3.7.5/client/v3/concurrency/stm.go#L26) and [api.md L93](https://github.com/etcd-io/website/blob/d9d123fa7a4fb356e453f317f498d17bf22634f5/content/en/docs/v3.7/learning/api.md?plain=1#L93) | `concurrency.NewSTM` with "inserts the key in the txn's read set", and "the modification revision is used for detecting software transactional memory read set conflicts" |
 | Delete of a range | ✅ | [rpc.proto L552](https://github.com/etcd-io/etcd/blob/v3.7.5/api/etcdserverpb/rpc.proto#L552) | `DeleteRangeRequest` with `range_end` |
 | Put with a time to live | ❌ | [rpc.proto L527](https://github.com/etcd-io/etcd/blob/v3.7.5/api/etcdserverpb/rpc.proto#L527) | `PutRequest.lease` names a lease ID that an earlier call grants |
 | Expiry instant in the reply | ❌ | [rpc.proto L869](https://github.com/etcd-io/etcd/blob/v3.7.5/api/etcdserverpb/rpc.proto#L869) | `LeaseGrantRequest` returns a TTL in seconds |
@@ -165,7 +165,7 @@ The languages are the primary languages that GitHub reports for each repository.
 | Condition on a range | ❌ | [kvrpcpb.proto L1353](https://github.com/pingcap/kvproto/blob/07aa8c6a46fab0a4cd577119c249c9c8e718c553/proto/kvrpcpb.proto#L1353) | `Mutation` holds one `key`, and `PrewriteRequest` holds a list of mutations and one `start_version` |
 | Delete in the batch | ✅ | [kvrpcpb.proto L1322](https://github.com/pingcap/kvproto/blob/07aa8c6a46fab0a4cd577119c249c9c8e718c553/proto/kvrpcpb.proto#L1322) | `Op` with `Del` |
 | Add in the batch | ❌ | [kvrpcpb.proto L1322](https://github.com/pingcap/kvproto/blob/07aa8c6a46fab0a4cd577119c249c9c8e718c553/proto/kvrpcpb.proto#L1322) | `Op` holds put, delete, lock, rollback, insert, and check-not-exists |
-| Conflict check of reads | ✅ | [transactions page L86](https://github.com/tikv/website/blob/1578bc39bd256d4e894ce341a108be1647b9e14d/content/docs/dev/concepts/explore-tikv-features/distributed-transaction.md?plain=1#L86) | "conflicting changes are detected as part of a transaction commit" |
+| Conflict check of reads | ❌ | [transactions page L28](https://github.com/tikv/website/blob/1578bc39bd256d4e894ce341a108be1647b9e14d/content/docs/dev/concepts/explore-tikv-features/distributed-transaction.md?plain=1#L28), [L86](https://github.com/tikv/website/blob/1578bc39bd256d4e894ce341a108be1647b9e14d/content/docs/dev/concepts/explore-tikv-features/distributed-transaction.md?plain=1#L86), and [kvrpcpb.proto](https://github.com/pingcap/kvproto/blob/07aa8c6/proto/kvrpcpb.proto#L1051) | "conflicting changes are detected as part of a transaction commit", and the `WriteConflict` error, so the documented check covers the updates that the transaction made |
 | Delete of a range | ✅ | [kvrpcpb.proto L686](https://github.com/pingcap/kvproto/blob/07aa8c6a46fab0a4cd577119c249c9c8e718c553/proto/kvrpcpb.proto#L686) | `RawDeleteRangeRequest` |
 | Put with a time to live | ✅ | [TTL page L10](https://github.com/tikv/website/blob/1578bc39bd256d4e894ce341a108be1647b9e14d/content/docs/dev/concepts/explore-tikv-features/ttl.md?plain=1#L10) and [kvrpcpb.proto L613](https://github.com/pingcap/kvproto/blob/07aa8c6a46fab0a4cd577119c249c9c8e718c553/proto/kvrpcpb.proto#L613) | "TTL is a data clearing mechanism", and `RawPutRequest.ttl` |
 | Expiry instant in the reply | ❌ | [kvrpcpb.proto L1459](https://github.com/pingcap/kvproto/blob/07aa8c6a46fab0a4cd577119c249c9c8e718c553/proto/kvrpcpb.proto#L1459) | `RawGetKeyTTLResponse` returns a remaining `ttl` |
@@ -190,7 +190,7 @@ The languages are the primary languages that GitHub reports for each repository.
 | Condition on a range | ❌ | [ConditionCheck](https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_ConditionCheck.html#DDB-Type-ConditionCheck-Key) | `ConditionCheck` holds one item's primary key |
 | Delete in the batch | ✅ | [TransactWriteItem](https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_TransactWriteItem.html) | `Delete` |
 | Add in the batch | ✅ | [UpdateItem](https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_UpdateItem.html#DDB-UpdateItem-request-UpdateExpression) | `Update` with the `ADD` action, which adds a number to the attribute |
-| Conflict check of reads | ❌ | [TransactWriteItem](https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_TransactWriteItem.html) | `ConditionCheck` and each `ConditionExpression` test the current attributes of an item that the caller lists, and a read is a separate `TransactGetItems` call |
+| Conflict check of reads | ❌ | [TransactWriteItem](https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_TransactWriteItem.html) | `ConditionCheck` and each `ConditionExpression` test the current attributes of an item that the caller lists, and a read is a separate `TransactGetItems` call. The [optimistic locking page](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/DynamoDBMapper.OptimisticLocking.html) states that "the application records the version number of that item" |
 | Delete of a range | ❌ | [DeleteItem](https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_DeleteItem.html#DDB-DeleteItem-request-Key) | `DeleteItem` takes "all of the key attributes" of one item |
 | Put with a time to live | ✅ | [TTL page](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/howitworks-ttl.html) | "Each time an item is created or updated, you can compute the expiration time and save it in the TTL attribute." |
 | Expiry instant in the reply | ❌ | [PutItem](https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_PutItem.html#DDB-PutItem-request-ReturnValues) | `ReturnValues` returns the old attributes alone |
@@ -215,7 +215,7 @@ The languages are the primary languages that GitHub reports for each repository.
 | Condition on a range | ❌ | [watch.json L3](https://github.com/valkey-io/valkey/blob/9.2.2/src/commands/watch.json#L3) | `WATCH` names keys alone |
 | Delete in the batch | ✅ | [transactions.md L11](https://github.com/valkey-io/valkey-doc/blob/e7ffe74fc67ff8c02e3985dcdc984cf44022b209/topics/transactions.md?plain=1#L11) | "All the commands in a transaction are serialized and executed sequentially", with `DEL` among them |
 | Add in the batch | ✅ | [transactions.md L50](https://github.com/valkey-io/valkey-doc/blob/e7ffe74fc67ff8c02e3985dcdc984cf44022b209/topics/transactions.md?plain=1#L50) | "The following example increments keys `foo` and `bar` atomically." |
-| Conflict check of reads | ✅ | [transactions.md L202](https://github.com/valkey-io/valkey-doc/blob/e7ffe74fc67ff8c02e3985dcdc984cf44022b209/topics/transactions.md?plain=1#L202) | "If at least one watched key is modified before the `EXEC` command, the whole transaction aborts" |
+| Conflict check of reads | ✅ | [transactions.md L202](https://github.com/valkey-io/valkey-doc/blob/e7ffe74fc67ff8c02e3985dcdc984cf44022b209/topics/transactions.md?plain=1#L202) | "If at least one watched key is modified before the `EXEC` command, the whole transaction aborts", under the heading "Optimistic locking using check-and-set" |
 | Delete of a range | ❌ | [del.json L3](https://github.com/valkey-io/valkey/blob/9.2.2/src/commands/del.json#L3) | `DEL` takes keys |
 | Put with a time to live | ✅ | [set.md L9](https://github.com/valkey-io/valkey-doc/blob/e7ffe74fc67ff8c02e3985dcdc984cf44022b209/commands/set.md?plain=1#L9) | `EX` seconds and `PX` milliseconds |
 | Expiry instant in the reply | ❌ | [set.md L22](https://github.com/valkey-io/valkey-doc/blob/e7ffe74fc67ff8c02e3985dcdc984cf44022b209/commands/set.md?plain=1#L22) | the reply is `OK`, the old value, or null |
