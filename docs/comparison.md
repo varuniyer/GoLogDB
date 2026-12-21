@@ -50,7 +50,7 @@ A row is one fact. A cell is ✅ only when a primary source documents the fact a
 
 ### Servers
 
-- Replication means that the server copies its data to other servers.
+- Replication means that the server copies its data to other servers, whether or not a write waits for the copy. A copy that a write leaves unawaited may lag the primary by the commits it has yet to receive.
 
 ## Deployment
 
@@ -87,7 +87,7 @@ The languages are the primary languages that GitHub reports for each repository.
 | Delete of a range | ✅ | [Protocol](protocol.md), Range Delete, Operation 10, the start and end keys, and one request deletes at most the cap of [Limits](limits.md) |
 | Put with a time to live | ✅ | [Protocol](protocol.md), Lease, Operation 8, the duration |
 | Expiry instant in the reply | ✅ | [Protocol](protocol.md), Lease, Operation 8, the OK reply |
-| Replication | ❌ | [Server](server.md), a server serves one store's directory |
+| Replication | ✅ | [Replication](replication.md), a follower copies the primary's log and may lag it |
 
 ## etcd
 

@@ -125,7 +125,7 @@ The table compares gologdb with etcd v3.7.5, FoundationDB 8.0.1, and TiKV v8.5.8
 
 | Row | gologdb | etcd | FoundationDB | TiKV |
 | --- | --- | --- | --- | --- |
-| Replication | ❌ | ✅ | ✅ | ✅ |
+| Replication | ✅ | ✅ | ✅ | ✅ |
 
 Among etcd, FoundationDB, and TiKV at the versions listed, only gologdb has ✅ in the rows for count grouped by a delimiter, count grouped by a length, and expiry instant in the reply.
 
@@ -150,6 +150,7 @@ Workload E, the scan workload, reached 1,920 for gologdb and 50 for etcd, and go
 - [Operations](docs/operations.md) lists the reads and writes of the package and states what a version is.
 - [Log Format and Replay](docs/format.md) states the bytes of the log and what the store does with a segment when it opens.
 - [Durability](docs/durability.md) states the store's durability claim and the tests behind it.
+- [Replication](docs/replication.md) states what a follower is, how to start and promote one, and what the stream exposes.
 - [Backup](docs/backup.md) states what a backup of the store is and which functions write and verify one.
 - [Limits](docs/limits.md) states what the store costs in memory, at its start, and at each commit, and the server's limits on connections and frames.
 - [System Call Lists](docs/system-calls.md) covers the lists of the system calls that the server reaches and the commands that write them.
