@@ -136,11 +136,11 @@ go-ycsb ran workloads A to F with 64 threads over 500,000 records of 1 KB agains
 
 | Store | A | B | C | D | F |
 | --- | --- | --- | --- | --- | --- |
-| gologdb | 10,848 | 30,676 | 53,254 | 32,906 | 11,922 |
-| etcd | 4,235 | 6,447 | 14,049 | 8,240 | 4,670 |
-| Valkey | 10,231 | 12,891 | 54,855 | 12,970 | 10,066 |
+| gologdb | 10,223 | 31,211 | 53,254 | 32,906 | 11,922 |
+| etcd | 3,025 | 5,705 | 10,122 | 7,196 | 3,831 |
+| Valkey | 10,133 | 12,650 | 52,031 | 12,762 | 9,972 |
 
-Workload E, the scan workload, reached 1,920 for gologdb and 48 for etcd, and go-ycsb's Redis binding returns an error for scans. At 64 threads gologdb's rate was the highest of the three on workloads A, B, D, and F, and Valkey's was 54,855 against gologdb's 53,254 on workload C. At one thread gologdb's workload A rate of 222 was the lowest of the three. The benchmark page holds the 1-thread and 64-thread runs, the in-process stores, the four-processor runs, and the bytes that each tier 2 operation saves (see [Benchmarks](docs/benchmarks.md)).
+Workload E, the scan workload, reached 1,920 for gologdb and 50 for etcd, and go-ycsb's Redis binding returns an error for scans. At 64 threads gologdb's rate was the highest of the three on workloads A to D and F. At one thread gologdb's workload A rate of 214 was the lowest of the three. The benchmark page holds the 1-thread and 64-thread runs, the in-process stores, the four-processor runs, and the bytes that each tier 2 operation saves (see [Benchmarks](docs/benchmarks.md)).
 
 ## Documentation
 

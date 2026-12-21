@@ -20,41 +20,41 @@ The workload E results list gologdb and etcd, because go-ycsb's Redis binding re
 
 | Store | A | B | C | D | F |
 | --- | --- | --- | --- | --- | --- |
-| gologdb | 222 | 946 | 2,135 | 740 | 288 |
-| etcd | 466 | 742 | 817 | 762 | 558 |
-| Valkey | 426 | 883 | 1,005 | 878 | 520 |
+| gologdb | 214 | 732 | 979 | 740 | 288 |
+| etcd | 452 | 680 | 761 | 698 | 524 |
+| Valkey | 416 | 834 | 942 | 827 | 505 |
 
-Workload E reached 516 for gologdb and 40 for etcd. The first round of gologdb's workloads B and C measured a median latency near 135 microseconds, and rounds 2 to 5 measured one near 1 millisecond. Those two latencies coincide with the spreads of 118.6 and 271.0 percent in the spread table.
+Workload E reached 516 for gologdb and 41 for etcd.
 
 ### 64 Threads
 
 | Store | A | B | C | D | F |
 | --- | --- | --- | --- | --- | --- |
-| gologdb | 10,848 | 30,676 | 53,254 | 32,906 | 11,922 |
-| etcd | 4,235 | 6,447 | 14,049 | 8,240 | 4,670 |
-| Valkey | 10,231 | 12,891 | 54,855 | 12,970 | 10,066 |
+| gologdb | 10,223 | 31,211 | 53,254 | 32,906 | 11,922 |
+| etcd | 3,025 | 5,705 | 10,122 | 7,196 | 3,831 |
+| Valkey | 10,133 | 12,650 | 52,031 | 12,762 | 9,972 |
 
-Workload E reached 1,920 for gologdb and 48 for etcd.
+Workload E reached 1,920 for gologdb and 50 for etcd.
 
 ### Spread
 
 | Store | Threads | A | B | C | D | F |
 | --- | --- | --- | --- | --- | --- | --- |
-| gologdb | 1 | 19.4% | 118.6% | 271.0% | 7.2% | 1.9% |
-| etcd | 1 | 16.1% | 27.4% | 26.0% | 22.5% | 17.3% |
-| Valkey | 1 | 7.4% | 15.5% | 15.4% | 15.5% | 9.7% |
-| gologdb | 64 | 31.7% | 30.5% | 6.6% | 6.1% | 6.6% |
-| etcd | 64 | 93.1% | 76.7% | 134.2% | 44.4% | 66.2% |
-| Valkey | 64 | 2.8% | 5.0% | 14.0% | 4.3% | 24.4% |
+| gologdb | 1 | 5.5% | 7.5% | 2.1% | 7.2% | 1.9% |
+| etcd | 1 | 1.9% | 6.0% | 10.3% | 1.4% | 4.7% |
+| Valkey | 1 | 3.4% | 6.3% | 3.4% | 1.4% | 2.8% |
+| gologdb | 64 | 3.1% | 30.0% | 6.6% | 6.1% | 6.6% |
+| etcd | 64 | 34.4% | 36.9% | 51.8% | 5.7% | 25.2% |
+| Valkey | 64 | 0.6% | 0.6% | 1.1% | 0.6% | 22.3% |
 
-Workload E's spread was 21.9 percent at 1 thread and 8.3 percent at 64 threads for gologdb, and 31.7 and 32.8 percent for etcd. The five rounds of gologdb's workload A at 64 threads gave 13,485, 10,227, 10,259, 10,217, and 10,050.
+Workload E's spread was 21.9 percent at 1 thread and 8.3 percent at 64 threads for gologdb, and 33.1 and 39.2 percent for etcd.
 
 ### Load Speed
 
 | Store | Inserts per second |
 | --- | --- |
-| gologdb | 7,090 |
-| etcd | 2,000 |
+| gologdb | 6,628 |
+| etcd | 2,135 |
 | Valkey | 9,545 |
 
 ### Four Processors
@@ -131,7 +131,7 @@ The in-process row runs go-ycsb on the server's one processor, and the TLS row r
 | Path | A | B | C | D | E | F |
 | --- | --- | --- | --- | --- | --- | --- |
 | In-process | 13,905 | 41,924 | 146,929 | 54,579 | 3,946 | 19,734 |
-| Over TLS | 10,848 | 30,676 | 53,254 | 32,906 | 1,920 | 11,922 |
+| Over TLS | 10,223 | 31,211 | 53,254 | 32,906 | 1,920 | 11,922 |
 
 ## Syncs per Acknowledged Update
 
