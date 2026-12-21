@@ -28,12 +28,14 @@ type creator struct{}
 type connKey struct{}
 
 func (creator) Create(p *properties.Properties) (ycsb.DB, error) {
-	cfg, err := client.TLSConfig(p.GetString("gologdb.ca", ""))
-	if err != nil {
-		return nil, err
-	}
 	d := &db{addr: p.GetString("gologdb.addr", "127.0.0.1:7001"), name: p.GetString("gologdb.name", "ycsb"),
-		tls: cfg, fieldCount: int(p.GetInt64(prop.FieldCount, prop.FieldCountDefault)), r: util.NewRowCodec(p)}
+		fieldCount: int(p.GetInt64(prop.FieldCount, prop.FieldCountDefault)), r: util.NewRowCodec(p)}
+	if ca := p.GetString("gologdb.ca", ""); ca != "" {
+		var err error
+		if d.tls, err = client.TLSConfig(ca); err != nil {
+			return nil, err
+		}
+	}
 	if file := p.GetString("gologdb.password_file", ""); file != "" {
 		password, err := os.ReadFile(file)
 		if err != nil {

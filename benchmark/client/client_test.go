@@ -94,3 +94,66 @@ func TestGetPutScanDelete(t *testing.T) {
 		t.Fatalf("Get(a/2) after Delete = %v %v", found, err)
 	}
 }
+
+func TestMultiGetCountTransactionLease(t *testing.T) {
+	var counts Counts
+	c, err := DialCounting(startServer(t), nil, "test", "the project's password", &counts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	for _, k := range []string{"t/a/1", "t/a/2", "t/b/1", "t/b/2", "t/b/3"} {
+		if err := c.Put([]byte(k), []byte("v"+k)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var found []string
+	answered, err := c.MultiGet([][]byte{[]byte("t/a/1"), []byte("nothing"), []byte("t/b/3")}, func(i int, _ uint64, value []byte) {
+		found = append(found, string(value))
+	})
+	if err != nil || answered != 3 || strings.Join(found, ",") != "vt/a/1,vt/b/3" {
+		t.Fatalf("MultiGet = %d %v %v", answered, found, err)
+	}
+	if n, err := c.Count([]byte("t/b/")); err != nil || n != 3 {
+		t.Fatalf("Count(t/b/) = %d %v", n, err)
+	}
+	if groups, err := c.CountByDelimiter([]byte("t/"), '/'); err != nil || groups != 2 {
+		t.Fatalf("CountByDelimiter(t/) = %d %v", groups, err)
+	}
+	var reversed []string
+	if _, _, _, err := c.Scan([]byte("t/b/"), FlagReverse|FlagKeysOnly, nil, 2, func(key []byte, _ uint64, value []byte) {
+		reversed = append(reversed, string(key))
+		if value != nil {
+			t.Errorf("a keys-only scan returned a value for %s", key)
+		}
+	}); err != nil || strings.Join(reversed, ",") != "t/b/3,t/b/2" {
+		t.Fatalf("reverse scan = %v %v", reversed, err)
+	}
+	_, version, _, _, err := c.Get([]byte("t/a/1"), FlagKeysOnly, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if found, again, _, hasValue, err := c.Get([]byte("t/a/1"), 0, version); err != nil || !found || again != version || hasValue {
+		t.Fatalf("Get at the held version = %v %d %v %v", found, again, hasValue, err)
+	}
+	applied, err := c.Transaction([]Condition{{Key: []byte("t/a/1"), Version: version}},
+		[]Effect{{Type: 0, Key: []byte("t/a/1"), Value: []byte("new")}, {Type: 2, Key: []byte("counter"), Amount: 5}})
+	if err != nil || !applied {
+		t.Fatalf("Transaction at the version = %v %v", applied, err)
+	}
+	if applied, err := c.Transaction([]Condition{{Key: []byte("t/a/1"), Version: version}}, nil); err != nil || applied {
+		t.Fatalf("Transaction at the old version = %v %v", applied, err)
+	}
+	if _, _, value, _, err := c.Get([]byte("counter"), 0, 0); err != nil || string(value) != "5" {
+		t.Fatalf("counter = %q %v", value, err)
+	}
+	if taken, err := c.Lease([]byte("lease"), []byte("one"), 60000); err != nil || !taken {
+		t.Fatalf("first lease = %v %v", taken, err)
+	}
+	if taken, err := c.Lease([]byte("lease"), []byte("two"), 60000); err != nil || taken {
+		t.Fatalf("lease of another owner = %v %v", taken, err)
+	}
+	if counts.Sent.Load() == 0 || counts.Received.Load() == 0 {
+		t.Fatalf("the counts hold %d and %d bytes", counts.Sent.Load(), counts.Received.Load())
+	}
+}
