@@ -157,7 +157,8 @@ func TestConcurrentClientsSeeALinearizableHistory(t *testing.T) {
 }
 
 // A rangeInput is one request of a history over the keys k0 to k7: a get, a put, a delete, a range
-// scan, or a range delete. A range with hasEnd false has no end key.
+// scan, a range delete, a sequence, or a transaction that puts the key value under a range condition at
+// since. A range with hasEnd false has no end key.
 type rangeInput struct {
 	operation  byte
 	key, value string
@@ -166,11 +167,20 @@ type rangeInput struct {
 	hasEnd     bool
 	flags      byte
 	limit      uint32
+	since      uint64
 }
 
-// A rangeOutput is what the server answered. keys, values, and versions list a scan's entries, and
-// deleted and last describe a range delete. version is a get's key version, and sequence is the
-// number that a put, a delete, a scan, or a range delete returned.
+// endKey returns the end key that a request sends, which is empty for a range without one.
+func (c rangeInput) endKey() string {
+	if c.hasEnd {
+		return c.end
+	}
+	return ""
+}
+
+// A rangeOutput is what the server answered. keys, values, and versions list a scan's entries, deleted and
+// last describe a range delete, and version is a get's key version. sequence is the number of any other reply,
+// and applied is true for a transaction whose conditions held.
 type rangeOutput struct {
 	found, more  bool
 	value        string
@@ -180,6 +190,7 @@ type rangeOutput struct {
 	sequence     uint64
 	deleted      uint64
 	last         string
+	applied      bool
 }
 
 // A rangeState holds each key of the universe. A key's latest is the sequence number of its last change.
@@ -228,6 +239,23 @@ var rangeModel = porcupine.Model{
 			ok := o.sequence > held[number].latest
 			held[number] = kvState{false, "", o.sequence}
 			return ok, held
+		case opSequence:
+			return o.sequence >= newest, held
+		case opTransaction:
+			changed := false
+			for number, key := range rangeKeys {
+				changed = changed || key >= c.key && (!c.hasEnd || key < c.end) && held[number].latest > c.since
+			}
+			if o.applied == changed {
+				return false, held
+			}
+			if !o.applied {
+				return true, held
+			}
+			number := keyNumber(c.value[:2])
+			ok := o.sequence > held[number].latest
+			held[number] = kvState{true, c.value[2:], o.sequence}
+			return ok, held
 		case opRangeScan:
 			numbers := held.inRange(c, c.cursor)
 			shown := numbers[:min(int(c.limit), len(numbers))]
@@ -257,10 +285,7 @@ func rangeRequest(random *rand.Rand, client, i int) (rangeInput, []byte) {
 	ends := []string{"k1", "k3", "k5", "k8", "k0"}
 	called.end, called.hasEnd = ends[random.IntN(len(ends))], random.IntN(3) > 0
 	called.limit = []uint32{1, 2, 3, 100}[random.IntN(4)]
-	end := ""
-	if called.hasEnd {
-		end = called.end
-	}
+	end := called.endKey()
 	switch called.operation {
 	case opGet:
 		return called, getRequest(called.key)
@@ -288,7 +313,7 @@ func readRangeAnswer(called rangeInput, f *fields) (answered rangeOutput) {
 			f.byte()
 			answered.value = string(f.bytes())
 		}
-	case opPut, opDelete:
+	case opPut, opDelete, opSequence, opTransaction:
 		answered.sequence = f.uint64()
 	case opRangeScan:
 		answered.sequence, answered.more = f.uint64(), f.byte() == 1
@@ -454,4 +479,79 @@ func TestAFollowerReadsPrefixesOfThePrimarysHistory(t *testing.T) {
 		t.Fatalf("the scans saw %d states of the primary, which is too few to show that they are prefixes", len(distinct))
 	}
 	t.Logf("%d scans of the follower saw %d different states, and each was a prefix of the primary's history.", len(snapshots), len(distinct))
+}
+
+// TestConcurrentRangeConditionsSeeALinearizableHistory adds the sequence operation and a transaction under a range
+// condition to the range operations. Each condition names the sequence number that its client's preceding
+// sequence request or range scan returned, so the model decides it from each key's last change.
+func TestConcurrentRangeConditionsSeeALinearizableHistory(t *testing.T) {
+	const clients, requestsOfEach = 8, 250
+	_, address := startServer(t, nil, keepLimits)
+	newProject(t, address, nil, "one")
+	var history []porcupine.Operation
+	var recording sync.Mutex
+	var running sync.WaitGroup
+	start := time.Now()
+	for client := range clients {
+		c := login(t, address, nil, "one", "one password")
+		random := rand.New(rand.NewPCG(uint64(client), 13))
+		running.Go(func() {
+			var read uint64
+			for i := range requestsOfEach {
+				called, body := rangeRequest(random, client, i)
+				if random.IntN(3) == 0 {
+					called = rangeInput{operation: opSequence}
+					body = []byte{opSequence}
+				} else if called.operation == opGet && read > 0 {
+					called.operation, called.since = opTransaction, read
+					called.value = fmt.Sprint(rangeKeys[random.IntN(8)], client, "-", i)
+					body = transactionRequest([]condition{{key: []byte(called.key), end: []byte(called.endKey()), onRange: true, since: read}},
+						[]effect{{operation: effectPut, key: []byte(called.value[:2]), value: []byte(called.value[2:])}})
+				}
+				sent := time.Since(start).Nanoseconds()
+				reply, err := c.call(body)
+				returned := time.Since(start).Nanoseconds()
+				if err != nil || len(reply) == 0 || reply[0] > statusRefused {
+					t.Errorf("the request %q answers %q, %v", body, reply, err)
+					return
+				}
+				answered := readRangeAnswer(called, &fields{rest: reply[1:], whole: true})
+				answered.applied = reply[0] == statusOK
+				if called.operation == opSequence || called.operation == opRangeScan {
+					read = max(read, answered.sequence)
+				}
+				recording.Lock()
+				history = append(history, porcupine.Operation{ClientId: client, Input: called, Call: sent, Output: answered, Return: returned})
+				recording.Unlock()
+			}
+		})
+	}
+	running.Wait()
+	applied, refused := 0, 0
+	for _, entry := range history {
+		if entry.Input.(rangeInput).operation == opTransaction {
+			if entry.Output.(rangeOutput).applied {
+				applied++
+			} else {
+				refused++
+			}
+		}
+	}
+	if len(history) != clients*requestsOfEach || applied < 10 || refused < 10 {
+		t.Fatalf("the history holds %d operations, %d applied conditions, and %d refused", len(history), applied, refused)
+	}
+	if result := porcupine.CheckOperationsTimeout(rangeModel, history, 2*time.Minute); result != porcupine.Ok {
+		t.Fatalf("the model's verdict on the history of the clients is %v", result)
+	}
+	// A history in which one condition's answer is the opposite must fail, which shows that the model can refuse.
+	for i, entry := range history {
+		if answered := entry.Output.(rangeOutput); entry.Input.(rangeInput).operation == opTransaction && !answered.applied {
+			answered.applied = true
+			history[i].Output = answered
+			break
+		}
+	}
+	if porcupine.CheckOperationsTimeout(rangeModel, history, 2*time.Minute) == porcupine.Ok {
+		t.Fatal("the model accepts a history in which a refused range condition applied")
+	}
 }
