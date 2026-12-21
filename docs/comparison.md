@@ -1,6 +1,6 @@
 # Comparison
 
-This page holds the sources of the README's comparison table (see [README](../README.md)). The marks in each cell are defined under the README's table. Every source below was read on 2026-12-20.
+This page holds the sources of the README's comparison table (see [README](../README.md)). The marks in each cell are defined under the README's table, and a ⚠️ cell names the number of the README's footnote that states it. Every source below was read on 2026-12-20.
 
 ## Versions
 
@@ -51,15 +51,15 @@ Each row names what a cell tests.
 
 | Row | Cell | Source | Words or API name |
 | --- | --- | --- | --- |
-| Multi-get | ⚠️ Txn of Range requests | [rpc.proto L579](https://github.com/etcd-io/etcd/blob/v3.7.5/api/etcdserverpb/rpc.proto#L579) | `RequestOp` holds `request_range`, and `TxnRequest` takes a list of them |
+| Multi-get | ⚠️ footnote 1 | [rpc.proto L579](https://github.com/etcd-io/etcd/blob/v3.7.5/api/etcdserverpb/rpc.proto#L579) | `RequestOp` holds `request_range`, and `TxnRequest` takes a list of them |
 | Keys-only prefix scan | ✅ | [rpc.proto L450](https://github.com/etcd-io/etcd/blob/v3.7.5/api/etcdserverpb/rpc.proto#L450) and [L482](https://github.com/etcd-io/etcd/blob/v3.7.5/api/etcdserverpb/rpc.proto#L482) | `range_end` as "all keys prefixed with key", and `keys_only` |
 | Scan limit, reverse, resume | ✅ | [rpc.proto L462](https://github.com/etcd-io/etcd/blob/v3.7.5/api/etcdserverpb/rpc.proto#L462) and [L469](https://github.com/etcd-io/etcd/blob/v3.7.5/api/etcdserverpb/rpc.proto#L469) | `limit`, `sort_order` with `DESCEND`, and the range's first key |
 | Count | ✅ | [rpc.proto L485](https://github.com/etcd-io/etcd/blob/v3.7.5/api/etcdserverpb/rpc.proto#L485) | "returns only the count of the keys in the range" |
 | Grouped count | ❌ | [rpc.proto L33](https://github.com/etcd-io/etcd/blob/v3.7.5/api/etcdserverpb/rpc.proto#L33) | the RPC lists of the KV, Watch, Lease, Cluster, Maintenance, and Auth services hold no grouped count |
-| Get that skips an unchanged value | ⚠️ built from Txn | [rpc.proto L602](https://github.com/etcd-io/etcd/blob/v3.7.5/api/etcdserverpb/rpc.proto#L602) | `Compare` with `NOT_EQUAL` on `VERSION`, and a `Range` in `success` |
+| Get that skips an unchanged value | ⚠️ footnote 4 | [rpc.proto L602](https://github.com/etcd-io/etcd/blob/v3.7.5/api/etcdserverpb/rpc.proto#L602) | `Compare` with `NOT_EQUAL` on `VERSION`, and a `Range` in `success` |
 | Atomic batch | ✅ | [rpc.proto L663](https://github.com/etcd-io/etcd/blob/v3.7.5/api/etcdserverpb/rpc.proto#L663) and [kv.proto L13](https://github.com/etcd-io/etcd/blob/v3.7.5/api/mvccpb/kv.proto#L13) | "A MultiOp is applied atomically", and a deletion "resets the version to zero" |
 | Atomic add | ❌ | [rpc.proto L579](https://github.com/etcd-io/etcd/blob/v3.7.5/api/etcdserverpb/rpc.proto#L579) | `RequestOp` holds range, put, delete range, and txn requests |
-| Lease | ⚠️ separate lease objects | [rpc.proto L869](https://github.com/etcd-io/etcd/blob/v3.7.5/api/etcdserverpb/rpc.proto#L869) and [L527](https://github.com/etcd-io/etcd/blob/v3.7.5/api/etcdserverpb/rpc.proto#L527) | `LeaseGrantRequest` with a TTL in seconds, and `PutRequest.lease` |
+| Lease | ⚠️ footnote 8 | [rpc.proto L869](https://github.com/etcd-io/etcd/blob/v3.7.5/api/etcdserverpb/rpc.proto#L869) and [L527](https://github.com/etcd-io/etcd/blob/v3.7.5/api/etcdserverpb/rpc.proto#L527) | `LeaseGrantRequest` with a TTL in seconds, and `PutRequest.lease` |
 | Credentials confined to a key prefix | ✅ | [auth.proto L19](https://github.com/etcd-io/etcd/blob/v3.7.5/api/authpb/auth.proto#L19) and [rpc.proto L1312](https://github.com/etcd-io/etcd/blob/v3.7.5/api/etcdserverpb/rpc.proto#L1312) | `Permission` with `key` and `range_end`, and `AuthRoleGrantPermissionRequest` |
 | Server in one program | ✅ | [quickstart](https://github.com/etcd-io/website/blob/main/content/en/docs/v3.7/quickstart.md?plain=1#L7) | "single-member cluster of etcd" started by `$ etcd` |
 | Language | Go | [repository](https://github.com/etcd-io/etcd) | GitHub's primary language |
@@ -75,11 +75,11 @@ Each row names what a cell tests.
 | Count | ❌ | [api-python.rst](https://github.com/apple/foundationdb/blob/8.0.1/documentation/sphinx/source/api-python.rst) | no call counts keys. `get_estimated_range_size_bytes` returns bytes |
 | Grouped count | ❌ | [api-python.rst](https://github.com/apple/foundationdb/blob/8.0.1/documentation/sphinx/source/api-python.rst) | the same list |
 | Get that skips an unchanged value | ❌ | [api-python.rst](https://github.com/apple/foundationdb/blob/8.0.1/documentation/sphinx/source/api-python.rst) | the list holds no per-key version |
-| Atomic batch | ⚠️ conflict checks, no versions | [api-python.rst L1093](https://github.com/apple/foundationdb/blob/8.0.1/documentation/sphinx/source/api-python.rst#L1093) | `add_read_conflict_range`, and the list holds no per-key version |
+| Atomic batch | ⚠️ footnote 5 | [api-python.rst L1093](https://github.com/apple/foundationdb/blob/8.0.1/documentation/sphinx/source/api-python.rst#L1093) | `add_read_conflict_range`, and the list holds no per-key version |
 | Atomic add | ✅ | [api-python.rst L968](https://github.com/apple/foundationdb/blob/8.0.1/documentation/sphinx/source/api-python.rst#L968) | `Transaction.add` |
 | Lease | ❌ | [api-python.rst](https://github.com/apple/foundationdb/blob/8.0.1/documentation/sphinx/source/api-python.rst) and [api-c.rst](https://github.com/apple/foundationdb/blob/8.0.1/documentation/sphinx/source/api-c.rst) | neither list holds a lease or a time to live |
 | Credentials confined to a key prefix | ❌ | [release-notes-800.rst L52](https://github.com/apple/foundationdb/blob/8.0.1/documentation/sphinx/source/release-notes/release-notes-800.rst#L52) | "Removed the experimental multitenancy and metacluster features". The [7.4.8 tenants page](https://apple.github.io/foundationdb/tenants.html) calls tenants experimental |
-| Server in one program | ⚠️ fdbmonitor runs fdbserver | [configuration.rst L183](https://github.com/apple/foundationdb/blob/8.0.1/documentation/sphinx/source/configuration.rst#L183) | "run and monitored on each server by the fdbmonitor daemon" |
+| Server in one program | ⚠️ footnote 12 | [configuration.rst L183](https://github.com/apple/foundationdb/blob/8.0.1/documentation/sphinx/source/configuration.rst#L183) | "run and monitored on each server by the fdbmonitor daemon" |
 | Language | C++ | [repository](https://github.com/apple/foundationdb) | GitHub's primary language |
 | Replication | ✅ | [configuration.rst L416](https://github.com/apple/foundationdb/blob/8.0.1/documentation/sphinx/source/configuration.rst#L416) | "FoundationDB replicates data to three machines" in `triple` mode |
 
@@ -88,15 +88,15 @@ Each row names what a cell tests.
 | Row | Cell | Source | Words or API name |
 | --- | --- | --- | --- |
 | Multi-get | ❌ | [kv.go L95](https://github.com/nats-io/nats.go/blob/v1.56.0/jetstream/kv.go#L95) and [ADR-8](https://github.com/nats-io/nats-architecture-and-design/blob/main/adr/ADR-8.md?plain=1#L112) | the `KeyValue` and `KV` interfaces hold `Get` of one key |
-| Keys-only prefix scan | ⚠️ subject filters, not byte prefixes | [kv.go L191](https://github.com/nats-io/nats.go/blob/v1.56.0/jetstream/kv.go#L191) and [key rules](https://github.com/nats-io/nats.docs/blob/master/nats-concepts/jetstream/key-value-store/README.md?plain=1#L46) | `ListKeysFiltered`, and keys of letters, digits, and a few symbols as "a dot-separated list of tokens" |
+| Keys-only prefix scan | ⚠️ footnote 2 | [kv.go L191](https://github.com/nats-io/nats.go/blob/v1.56.0/jetstream/kv.go#L191) and [key rules](https://github.com/nats-io/nats.docs/blob/master/nats-concepts/jetstream/key-value-store/README.md?plain=1#L46) | `ListKeysFiltered`, and keys of letters, digits, and a few symbols as "a dot-separated list of tokens" |
 | Scan limit, reverse, resume | ❌ | [kv.go L180](https://github.com/nats-io/nats.go/blob/v1.56.0/jetstream/kv.go#L180) | `Keys` and `ListKeys` take no limit, order, or starting key |
 | Count | ❌ | [kv.go L316](https://github.com/nats-io/nats.go/blob/v1.56.0/jetstream/kv.go#L316) | `Values` counts "how many messages are in the bucket" |
 | Grouped count | ❌ | [kv.go L95](https://github.com/nats-io/nats.go/blob/v1.56.0/jetstream/kv.go#L95) | the interface holds no grouped count |
 | Get that skips an unchanged value | ❌ | [kv.go L95](https://github.com/nats-io/nats.go/blob/v1.56.0/jetstream/kv.go#L95) | `Get` and `GetRevision` return the value |
-| Atomic batch | ⚠️ one key per call | [kv.go L123](https://github.com/nats-io/nats.go/blob/v1.56.0/jetstream/kv.go#L123) | `Create` fails when the key exists, and `Update` takes the expected revision |
+| Atomic batch | ⚠️ footnote 6 | [kv.go L123](https://github.com/nats-io/nats.go/blob/v1.56.0/jetstream/kv.go#L123) | `Create` fails when the key exists, and `Update` takes the expected revision |
 | Atomic add | ❌ | [kv.go L95](https://github.com/nats-io/nats.go/blob/v1.56.0/jetstream/kv.go#L95) | the interface holds no add |
-| Lease | ⚠️ per-key TTL, no owner | [kv.go L1063](https://github.com/nats-io/nats.go/blob/v1.56.0/jetstream/kv.go#L1063) and [ADR-8 L436](https://github.com/nats-io/nats-architecture-and-design/blob/main/adr/ADR-8.md?plain=1#L436) | `Create` with a TTL option, and "per-key TTL settings" |
-| Credentials confined to a key prefix | ⚠️ subject permissions per user | [authorization.md L3](https://github.com/nats-io/nats.docs/blob/master/running-a-nats-service/configuration/securing_nats/authorization.md?plain=1#L3) and [ADR-8 L311](https://github.com/nats-io/nats-architecture-and-design/blob/main/adr/ADR-8.md?plain=1#L311) | "subject-level permissions on a per-user basis", and a key sent to `$KV.<bucket>.<key>` |
+| Lease | ⚠️ footnote 9 | [kv.go L1063](https://github.com/nats-io/nats.go/blob/v1.56.0/jetstream/kv.go#L1063) and [ADR-8 L436](https://github.com/nats-io/nats-architecture-and-design/blob/main/adr/ADR-8.md?plain=1#L436) | `Create` with a TTL option, and "per-key TTL settings" |
+| Credentials confined to a key prefix | ⚠️ footnote 11 | [authorization.md L3](https://github.com/nats-io/nats.docs/blob/master/running-a-nats-service/configuration/securing_nats/authorization.md?plain=1#L3) and [ADR-8 L311](https://github.com/nats-io/nats-architecture-and-design/blob/main/adr/ADR-8.md?plain=1#L311) | "subject-level permissions on a per-user basis", and a key sent to `$KV.<bucket>.<key>` |
 | Server in one program | ✅ | [getting started L3](https://github.com/nats-io/nats.docs/blob/master/using-nats/jetstream/getting_started/README.md?plain=1#L3) | "a subsystem built into the NATS server", started with `nats-server -js` |
 | Language | Go | [repository](https://github.com/nats-io/nats-server) | GitHub's primary language |
 | Replication | ✅ | [JetStream concepts L5](https://github.com/nats-io/nats.docs/blob/master/nats-concepts/jetstream/README.md?plain=1#L5) | "you can enable data replication" |
@@ -108,12 +108,12 @@ Each row names what a cell tests.
 | Multi-get | ✅ | [kvrpcpb.proto L602](https://github.com/pingcap/kvproto/blob/07aa8c6a46fab0a4cd577119c249c9c8e718c553/proto/kvrpcpb.proto#L602) | `RawBatchGetRequest` |
 | Keys-only prefix scan | ✅ | [kvrpcpb.proto L669](https://github.com/pingcap/kvproto/blob/07aa8c6a46fab0a4cd577119c249c9c8e718c553/proto/kvrpcpb.proto#L669) | `RawScanRequest` with `key_only` and `end_key` |
 | Scan limit, reverse, resume | ✅ | [kvrpcpb.proto L669](https://github.com/pingcap/kvproto/blob/07aa8c6a46fab0a4cd577119c249c9c8e718c553/proto/kvrpcpb.proto#L669) | `limit`, `reverse`, and `start_key` |
-| Count | ⚠️ inside checksum call | [kvrpcpb.proto L1544](https://github.com/pingcap/kvproto/blob/07aa8c6a46fab0a4cd577119c249c9c8e718c553/proto/kvrpcpb.proto#L1544) | `RawChecksumResponse.total_kvs` |
+| Count | ⚠️ footnote 3 | [kvrpcpb.proto L1544](https://github.com/pingcap/kvproto/blob/07aa8c6a46fab0a4cd577119c249c9c8e718c553/proto/kvrpcpb.proto#L1544) | `RawChecksumResponse.total_kvs` |
 | Grouped count | ❌ | [tikvpb.proto L46](https://github.com/pingcap/kvproto/blob/07aa8c6a46fab0a4cd577119c249c9c8e718c553/proto/tikvpb.proto#L46) | the `Tikv` service's RPC list holds no grouped count. `RawCoprocessor` takes a plugin's name and opaque `data` |
 | Get that skips an unchanged value | ❌ | [kvrpcpb.proto L26](https://github.com/pingcap/kvproto/blob/07aa8c6a46fab0a4cd577119c249c9c8e718c553/proto/kvrpcpb.proto#L26) | `GetRequest` and `RawGetRequest` hold no version to compare |
-| Atomic batch | ⚠️ absence checks only | [kvrpcpb.proto L1338](https://github.com/pingcap/kvproto/blob/07aa8c6a46fab0a4cd577119c249c9c8e718c553/proto/kvrpcpb.proto#L1338) | `Assertion` with `NotExist`, and `Op` with `CheckNotExists` |
+| Atomic batch | ⚠️ footnote 7 | [kvrpcpb.proto L1338](https://github.com/pingcap/kvproto/blob/07aa8c6a46fab0a4cd577119c249c9c8e718c553/proto/kvrpcpb.proto#L1338) | `Assertion` with `NotExist`, and `Op` with `CheckNotExists` |
 | Atomic add | ❌ | [kvrpcpb.proto L1322](https://github.com/pingcap/kvproto/blob/07aa8c6a46fab0a4cd577119c249c9c8e718c553/proto/kvrpcpb.proto#L1322) | `Op` holds put, delete, lock, rollback, insert, and check-not-exists values |
-| Lease | ⚠️ TTL on puts, no owner | [kvrpcpb.proto L613](https://github.com/pingcap/kvproto/blob/07aa8c6a46fab0a4cd577119c249c9c8e718c553/proto/kvrpcpb.proto#L613) and [L1472](https://github.com/pingcap/kvproto/blob/07aa8c6a46fab0a4cd577119c249c9c8e718c553/proto/kvrpcpb.proto#L1472) | `RawPutRequest.ttl`, and `RawCASRequest` with `previous_value` |
+| Lease | ⚠️ footnote 10 | [kvrpcpb.proto L613](https://github.com/pingcap/kvproto/blob/07aa8c6a46fab0a4cd577119c249c9c8e718c553/proto/kvrpcpb.proto#L613) and [L1472](https://github.com/pingcap/kvproto/blob/07aa8c6a46fab0a4cd577119c249c9c8e718c553/proto/kvrpcpb.proto#L1472) | `RawPutRequest.ttl`, and `RawCASRequest` with `previous_value` |
 | Credentials confined to a key prefix | ❌ | [config-template.toml L1235](https://github.com/tikv/tikv/blob/v8.5.8/etc/config-template.toml#L1235) | the `[security]` section holds `ca-path`, `cert-path`, `key-path`, and `cert-allowed-cn` |
 | Server in one program | ❌ | [README L83](https://github.com/tikv/tikv/blob/v8.5.8/README.md?plain=1#L83) | "run separately with PD, which is the minimal deployment required" |
 | Language | Rust | [repository](https://github.com/tikv/tikv) | GitHub's primary language |

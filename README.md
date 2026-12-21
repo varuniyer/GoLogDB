@@ -80,19 +80,32 @@ The table compares gologdb with etcd v3.7.5, FoundationDB 8.0.1, NATS JetStream 
 
 | Row | gologdb | etcd | FoundationDB | NATS | TiKV |
 | --- | --- | --- | --- | --- | --- |
-| Multi-get | ✅ | ⚠️ Txn of Range requests | ❌ | ❌ | ✅ |
-| Keys-only prefix scan | ✅ | ✅ | ❌ | ⚠️ subject filters, not byte prefixes | ✅ |
+| Multi-get | ✅ | ⚠️¹ | ❌ | ❌ | ✅ |
+| Keys-only prefix scan | ✅ | ✅ | ❌ | ⚠️² | ✅ |
 | Scan limit, reverse, resume | ✅ | ✅ | ✅ | ❌ | ✅ |
-| Count | ✅ | ✅ | ❌ | ❌ | ⚠️ inside checksum call |
+| Count | ✅ | ✅ | ❌ | ❌ | ⚠️³ |
 | Grouped count | ✅ | ❌ | ❌ | ❌ | ❌ |
-| Get that skips an unchanged value | ✅ | ⚠️ built from Txn | ❌ | ❌ | ❌ |
-| Atomic batch | ✅ | ✅ | ⚠️ conflict checks, no versions | ⚠️ one key per call | ⚠️ absence checks only |
+| Get that skips an unchanged value | ✅ | ⚠️⁴ | ❌ | ❌ | ❌ |
+| Atomic batch | ✅ | ✅ | ⚠️⁵ | ⚠️⁶ | ⚠️⁷ |
 | Atomic add | ✅ | ❌ | ✅ | ❌ | ❌ |
-| Lease | ✅ | ⚠️ separate lease objects | ❌ | ⚠️ per-key TTL, no owner | ⚠️ TTL on puts, no owner |
-| Credentials confined to a key prefix | ✅ | ✅ | ❌ | ⚠️ subject permissions per user | ❌ |
-| Server in one program | ✅ | ✅ | ⚠️ fdbmonitor runs fdbserver | ✅ | ❌ |
+| Lease | ✅ | ⚠️⁸ | ❌ | ⚠️⁹ | ⚠️¹⁰ |
+| Credentials confined to a key prefix | ✅ | ✅ | ❌ | ⚠️¹¹ | ❌ |
+| Server in one program | ✅ | ✅ | ⚠️¹² | ✅ | ❌ |
 | Language | Go | Go | C++ | Go | Rust |
 | Replication | ❌ | ✅ | ✅ | ✅ | ✅ |
+
+1. etcd v3.7.5 reads several keys in one transaction that holds a Range request for each key.
+2. NATS with nats.go v1.56.0 lists key names through `ListKeysFiltered`, which takes subject filters in place of byte prefixes.
+3. TiKV v8.5.8 returns the number of keys in a range as the `total_kvs` field of its checksum call.
+4. etcd v3.7.5 compares a key's version in a transaction and returns a range when the comparison holds, which builds the read from the transaction.
+5. FoundationDB 8.0.1 checks the keys that a transaction reads for conflicts at commit.
+6. NATS with nats.go v1.56.0 creates a key only when it is absent and updates a key only at an expected revision, each for one key per call.
+7. TiKV v8.5.8 asserts in a transaction that a key is absent and offers that absence assertion for a key.
+8. etcd v3.7.5 grants a lease with a time to live in seconds and attaches keys to it by its identifier.
+9. NATS with nats.go v1.56.0 sets a time to live when it creates a key.
+10. TiKV v8.5.8 sets a time to live on a put and compares a key's previous value in a compare-and-swap.
+11. NATS with nats-server v2.15.4 grants permissions on subjects to each user, and a key becomes the subject `$KV.<bucket>.<key>`.
+12. FoundationDB 8.0.1 runs `fdbserver` under the `fdbmonitor` daemon.
 
 A ✅ means the store offers the feature, a ⚠️ means it offers the feature with the stated limit, and a ❌ means its operations lack the feature.
 
