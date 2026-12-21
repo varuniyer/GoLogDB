@@ -1,16 +1,8 @@
 diff --git a/cmd/go-ycsb/main.go b/cmd/go-ycsb/main.go
-index 32ec423..7c9fc0d 100644
+index 32ec423..aa40e7c 100644
 --- a/cmd/go-ycsb/main.go
 +++ b/cmd/go-ycsb/main.go
-@@ -27,7 +27,6 @@ import (
- 
- 	"github.com/magiconair/properties"
- 
--	// Register workload
- 
- 	"github.com/spf13/cobra"
- 
-@@ -38,46 +37,17 @@ import (
+@@ -38,46 +38,18 @@ import (
  	_ "github.com/pingcap/go-ycsb/pkg/workload"
  	"github.com/pingcap/go-ycsb/pkg/ycsb"
  
@@ -20,11 +12,12 @@ index 32ec423..7c9fc0d 100644
 -	_ "github.com/pingcap/go-ycsb/db/mysql"
 -	// Register TiKV database
 -	_ "github.com/pingcap/go-ycsb/db/tikv"
++	_ "gologdb/benchmark/ycsb/gologdb"
++	_ "gologdb/benchmark/ycsb/gologdbstore"
  	// Register PostgreSQL database
  	_ "github.com/pingcap/go-ycsb/db/pg"
 -	// Register Aerospike database
 -	_ "github.com/pingcap/go-ycsb/db/aerospike"
-+	_ "gologdb/benchmark/ycsb/gologdb"
  	// Register Badger database
  	_ "github.com/pingcap/go-ycsb/db/badger"
 -	// Register FoundationDB database
@@ -81,21 +74,54 @@ index 6599141..2185840 100644
  	err := db.db.Update(func(txn *badger.Txn) error {
  		rowKey := db.getRowKey(table, key)
  		item, err := txn.Get(rowKey)
+diff --git a/db/boltdb/db.go b/db/boltdb/db.go
+index 2782612..291c939 100644
+--- a/db/boltdb/db.go
++++ b/db/boltdb/db.go
+@@ -162,7 +162,7 @@ func (db *boltDB) Scan(ctx context.Context, table string, startKey string, count
+ }
+ 
+ func (db *boltDB) Update(ctx context.Context, table string, key string, values map[string][]byte) error {
+-	err := db.db.Update(func(tx *bolt.Tx) error {
++	err := db.db.Batch(func(tx *bolt.Tx) error {
+ 		bucket := tx.Bucket([]byte(table))
+ 		if bucket == nil {
+ 			return fmt.Errorf("table not found: %s", table)
+@@ -198,7 +198,7 @@ func (db *boltDB) Update(ctx context.Context, table string, key string, values m
+ }
+ 
+ func (db *boltDB) Insert(ctx context.Context, table string, key string, values map[string][]byte) error {
+-	err := db.db.Update(func(tx *bolt.Tx) error {
++	err := db.db.Batch(func(tx *bolt.Tx) error {
+ 		bucket, err := tx.CreateBucketIfNotExists([]byte(table))
+ 		if err != nil {
+ 			return err
+@@ -220,7 +220,7 @@ func (db *boltDB) Insert(ctx context.Context, table string, key string, values m
+ }
+ 
+ func (db *boltDB) Delete(ctx context.Context, table string, key string) error {
+-	err := db.db.Update(func(tx *bolt.Tx) error {
++	err := db.db.Batch(func(tx *bolt.Tx) error {
+ 		bucket := tx.Bucket([]byte(table))
+ 		if bucket == nil {
+ 			return nil
 diff --git a/db/etcd/db.go b/db/etcd/db.go
-index 1255f5a..5d4b78d 100644
+index 1255f5a..116316c 100644
 --- a/db/etcd/db.go
 +++ b/db/etcd/db.go
-@@ -130,7 +130,7 @@ func (db *etcdDB) Scan(ctx context.Context, table string, startKey string, count
+@@ -130,8 +130,8 @@ func (db *etcdDB) Scan(ctx context.Context, table string, startKey string, count
  		return nil, err
  	}
  
 -	if values.Count != int64(count) {
+-		return nil, fmt.Errorf("unexpected number of result for key [%s], expected %d but was %d", rkey, count, values.Count)
 +	if len(values.Kvs) == 0 {
- 		return nil, fmt.Errorf("unexpected number of result for key [%s], expected %d but was %d", rkey, count, values.Count)
++		return nil, fmt.Errorf("the scan from key [%s] found an empty range", rkey)
  	}
  
+ 	for _, v := range values.Kvs {
 diff --git a/pkg/client/client.go b/pkg/client/client.go
-index 7537ce0..7351a51 100644
+index 7537ce0..ec49384 100644
 --- a/pkg/client/client.go
 +++ b/pkg/client/client.go
 @@ -118,22 +118,28 @@ func (w *worker) run(ctx context.Context) {
@@ -103,7 +129,7 @@ index 7537ce0..7351a51 100644
  	startTime := time.Now()
  
 +	// With finishoperations, an operation that is under way when the run ends finishes, so the end of a run
-+	// leaves no error.
++	// leaves the operation's result intact.
 +	opCtx := ctx
 +	if w.p.GetBool("finishoperations", false) {
 +		opCtx = context.WithoutCancel(ctx)

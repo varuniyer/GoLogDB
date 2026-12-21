@@ -6,6 +6,7 @@ require (
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/magiconair/properties v1.8.0
 	github.com/pingcap/go-ycsb v1.0.3
+	gologdb v0.0.0
 )
 
 require (
@@ -17,3 +18,5 @@ require (
 	go.uber.org/atomic v1.9.0 // indirect
 	golang.org/x/text v0.41.0 // indirect
 )
+
+replace gologdb => ../

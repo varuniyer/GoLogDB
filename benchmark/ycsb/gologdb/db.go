@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
-	"fmt"
 	"os"
 
 	"github.com/magiconair/properties"
@@ -14,6 +13,7 @@ import (
 	"github.com/pingcap/go-ycsb/pkg/ycsb"
 
 	"gologdb/benchmark/client"
+	"gologdb/benchmark/ycsb/rows"
 )
 
 type db struct {
@@ -65,30 +65,24 @@ func (d *db) CleanupThread(ctx context.Context) {
 	ctx.Value(connKey{}).(*client.Conn).Close()
 }
 
-func rowKey(table, key string) []byte { return []byte(table + "/" + key) }
-
 func (d *db) Read(ctx context.Context, table string, key string, fields []string) (map[string][]byte, error) {
-	found, _, value, _, err := ctx.Value(connKey{}).(*client.Conn).Get(rowKey(table, key), 0, 0)
+	found, _, value, _, err := ctx.Value(connKey{}).(*client.Conn).Get(rows.Key(table, key), 0, 0)
 	if err != nil {
 		return nil, err
 	}
 	if !found {
-		return nil, fmt.Errorf("key not found: %s", key)
+		return nil, rows.NotFound(key)
 	}
 	return d.r.Decode(value, fields)
 }
 
-// Scan returns the count records from startKey on. The cursor is the greatest text below startKey
-// among keys whose bytes are all under 0xff, which the workload's keys are, so the scan includes startKey.
 func (d *db) Scan(ctx context.Context, table string, startKey string, count int, fields []string) ([]map[string][]byte, error) {
 	c := ctx.Value(connKey{}).(*client.Conn)
-	cursor := rowKey(table, startKey)
-	cursor[len(cursor)-1]--
-	cursor = append(cursor, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff)
+	cursor := rows.CursorBefore(table, startKey)
 	res := make([]map[string][]byte, 0, count)
 	var scanErr error
 	for count > 0 {
-		more, last, n, err := c.Scan([]byte(table+"/"), client.FlagResume, cursor, count, func(_ []byte, _ uint64, value []byte) {
+		more, last, n, err := c.Scan(rows.TablePrefix(table), client.FlagResume, cursor, count, func(_ []byte, _ uint64, value []byte) {
 			if scanErr != nil {
 				return
 			}
@@ -108,29 +102,13 @@ func (d *db) Scan(ctx context.Context, table string, startKey string, count int,
 	return res, nil
 }
 
-// Update puts the whole record when the values hold every field, and otherwise gets the record,
-// replaces the given fields, and puts it, without a condition on the version it read.
 func (d *db) Update(ctx context.Context, table string, key string, values map[string][]byte) error {
 	c := ctx.Value(connKey{}).(*client.Conn)
-	k := rowKey(table, key)
-	if len(values) < d.fieldCount {
+	k := rows.Key(table, key)
+	row, err := rows.UpdatedRow(d.r, d.fieldCount, key, values, func() ([]byte, bool, error) {
 		found, _, value, _, err := c.Get(k, 0, 0)
-		if err != nil {
-			return err
-		}
-		if !found {
-			return fmt.Errorf("key not found: %s", key)
-		}
-		data, err := d.r.Decode(value, nil)
-		if err != nil {
-			return err
-		}
-		for field, v := range values {
-			data[field] = v
-		}
-		values = data
-	}
-	row, err := d.r.Encode(nil, values)
+		return value, found, err
+	})
 	if err != nil {
 		return err
 	}
@@ -142,11 +120,11 @@ func (d *db) Insert(ctx context.Context, table string, key string, values map[st
 	if err != nil {
 		return err
 	}
-	return ctx.Value(connKey{}).(*client.Conn).Put(rowKey(table, key), row)
+	return ctx.Value(connKey{}).(*client.Conn).Put(rows.Key(table, key), row)
 }
 
 func (d *db) Delete(ctx context.Context, table string, key string) error {
-	return ctx.Value(connKey{}).(*client.Conn).Delete(rowKey(table, key))
+	return ctx.Value(connKey{}).(*client.Conn).Delete(rows.Key(table, key))
 }
 
 func init() {
