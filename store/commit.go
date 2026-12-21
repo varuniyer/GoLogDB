@@ -83,7 +83,7 @@ func (s *Store) Update(write func(*Transaction) error) error {
 		return err
 	}
 	s.reading.Lock()
-	s.apply(t.changes, offsets, s.size)
+	applyChanges(&s.keys, t.changes, offsets, s.size)
 	s.size, s.chain, s.sequence = s.size+int64(len(encoded))+headerBytes, chain, t.sequence
 	s.notify()
 	s.reading.Unlock()

@@ -156,20 +156,20 @@ func (s *Store) replay() (good int64, marked bool, err error) {
 			marked = true
 			return nil
 		}
-		s.apply(r.changes, r.offsets, r.start)
+		applyChanges(&s.keys, r.changes, r.offsets, r.start)
 		marked, s.chain, s.sequence = false, r.chain, r.sequence
 		return nil
 	})
 	return good, marked, err
 }
 
-// apply puts the changes of a record that starts at base in the log into the index.
-func (s *Store) apply(changes []change, offsets []int64, base int64) {
+// applyChanges puts the changes of a record that starts at base in the log into an index.
+func applyChanges(keys *index, changes []change, offsets []int64, base int64) {
 	for i, c := range changes {
 		if c.isDelete {
-			s.keys.remove(c.key)
+			keys.remove(c.key)
 		} else {
-			s.keys.set(c.key, base+offsets[i], uint32(len(c.value)), c.version)
+			keys.set(c.key, base+offsets[i], uint32(len(c.value)), c.version)
 		}
 	}
 }
