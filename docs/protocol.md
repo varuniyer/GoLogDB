@@ -121,11 +121,11 @@ The OK reply holds the write's sequence number in 8 bytes. The reply is the same
 | Field | Content |
 | --- | --- |
 | 4 bytes | the number of conditions |
-| repeated | each condition: the key as bytes, 1 byte that is 1 for absence and 0 for a version, and the version in 8 bytes, which is 0 with absence |
+| repeated | each condition: the key as bytes, 1 byte for its type, then 8 bytes that hold the version of a version condition, 0 for absence, and the sequence number of a range condition, then for the type 2 the end key as bytes |
 | 4 bytes | the number of effects |
 | repeated | each effect: 1 byte for its type, the key as bytes, and the type's field |
 
-A condition for a version holds when the project has the key at that version, and a condition for absence holds when the project lacks the key. The effect types are:
+A condition's type is 0 for a version, 1 for absence, and 2 for a range. A condition for a version holds when the project has the key at that version, and a condition for absence holds when the project lacks the key. A condition for a range holds as [Operations](operations.md#conditions-on-a-range) states over the range that Range Scan defines. The sequence number comes from a reply that reads the range, such as the Range Scan reply. The effect types are:
 
 | Type | Effect | Field after the key |
 | --- | --- | --- |
@@ -135,7 +135,7 @@ A condition for a version holds when the project has the key at that version, an
 
 A counter is a value that holds a signed 64-bit integer in decimal digits, and a key that the project lacks counts as 0. The server checks the conditions and applies the effects in order as one write, so every effect or none reaches the store, and each key that the transaction puts takes the write's sequence number as its version.
 
-The OK reply holds the write's sequence number in 8 bytes, then the number of additions in 4 bytes, then the sum of each addition in the effects' order, each in 8 bytes, signed. A transaction without effects changes nothing, and the number in its reply is free for the next write. The reply is Refused when a condition fails. It is Invalid when an addition's key holds another value than a counter or the sum leaves the 64-bit range.
+The OK reply holds the write's sequence number in 8 bytes, then the number of additions in 4 bytes, then the sum of each addition in the effects' order, each in 8 bytes, signed. A transaction without effects changes nothing, and the number in its reply is free for the next write. The reply is Refused when a condition fails, a range condition included. It is Invalid when an addition's key holds another value than a counter or the sum leaves the 64-bit range, when a range condition names a sequence number after the store's last commit, and when the transaction exceeds a cap on its conditions (see [Limits](limits.md)).
 
 ## Lease, Operation 8
 

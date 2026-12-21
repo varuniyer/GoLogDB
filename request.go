@@ -51,6 +51,13 @@ const (
 	groupingByLength    = 2
 )
 
+// These are the types of a condition, the byte after its key.
+const (
+	conditionVersion = 0
+	conditionAbsent  = 1
+	conditionRange   = 2
+)
+
 const (
 	effectPut    = 0
 	effectDelete = 1
@@ -82,11 +89,15 @@ func asByte(set bool) byte {
 // maxLeaseMilliseconds is 365 days, which keeps a lease's expiry inside a time.Duration.
 const maxLeaseMilliseconds = 365 * 24 * 60 * 60 * 1000
 
-// A condition requires its key at a version, or with absent set requires the key's absence.
+// A condition requires its key at a version, or with absent set requires the key's absence. With onRange it
+// requires that every key from key up to end is as it was at the sequence number since.
 type condition struct {
 	key     []byte
 	absent  bool
 	version uint64
+	onRange bool
+	end     []byte
+	since   uint64
 }
 
 // An effect is one of a transaction's changes, as its operation says.
@@ -202,9 +213,14 @@ func decodeRequest(body []byte) (r request, defined bool) {
 		defined = true
 		for count := f.uint32(); count > 0 && f.whole; count-- {
 			required := condition{key: f.bytes()}
-			absent := f.byte()
-			required.absent, required.version = absent == 1, f.uint64()
-			defined = defined && absent <= 1 && (absent == 0 || required.version == 0)
+			conditionByte := f.byte()
+			required.absent, required.onRange = conditionByte == conditionAbsent, conditionByte == conditionRange
+			if required.onRange {
+				required.since, required.end = f.uint64(), f.bytes()
+			} else {
+				required.version = f.uint64()
+			}
+			defined = defined && conditionByte <= conditionRange && (conditionByte != conditionAbsent || required.version == 0)
 			r.conditions = append(r.conditions, required)
 		}
 		for count := f.uint32(); count > 0 && f.whole; count-- {

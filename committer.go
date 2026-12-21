@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"log"
 	"time"
 
@@ -116,8 +117,18 @@ func apply(tx *store.Transaction, queued *write, now time.Time) []byte {
 		return binary.BigEndian.AppendUint64([]byte{status}, uint64(expiry.UnixNano()))
 	case opTransaction:
 		conditions := make([]store.Condition, len(r.conditions))
+		ranges := 0
 		for i, required := range r.conditions {
-			conditions[i] = store.Condition{Key: stored(required.key), Absent: required.absent, Version: required.version}
+			if !required.onRange {
+				conditions[i] = store.Condition{Key: stored(required.key), Absent: required.absent, Version: required.version}
+				continue
+			}
+			ranges++
+			conditions[i] = store.Condition{OnRange: true, HasEnd: true, Since: required.since}
+			conditions[i].Key, conditions[i].End = queued.from.storedRange(required.key, required.end)
+		}
+		if ranges > maxRangeConditions || len(conditions)-ranges > maxKeyConditions {
+			return append([]byte{statusInvalid}, fmt.Sprintf("A transaction names at most %d range conditions and %d key conditions.", maxRangeConditions, maxKeyConditions)...)
 		}
 		var sums []byte
 		applied, err := tx.Batch(conditions, func() error {
@@ -154,6 +165,12 @@ func apply(tx *store.Transaction, queued *write, now time.Time) []byte {
 func refusal(err error) []byte {
 	if errors.Is(err, store.ErrCounter) {
 		return append([]byte{statusInvalid}, "A counter holds a decimal 64-bit integer, and its sum stays in that range."...)
+	}
+	if errors.Is(err, store.ErrFutureSequence) {
+		return append([]byte{statusInvalid}, "A range condition names a sequence number after the store's last commit."...)
+	}
+	if errors.Is(err, store.ErrScanLimit) {
+		return append([]byte{statusInvalid}, "The range conditions of a transaction cover more keys than the store scans for one request."...)
 	}
 	if errors.Is(err, store.ErrLease) {
 		return append([]byte{statusInvalid}, "The key holds a value that is shorter than a lease."...)
