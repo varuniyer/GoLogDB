@@ -109,11 +109,13 @@ The table compares gologdb with etcd v3.7.5, FoundationDB 8.0.1, TiKV v8.5.8, Am
 | --- | --- | --- | --- | --- | --- | --- |
 | Multi-key writes apply together | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Condition on a key's version | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ |
+| Condition on a key's value | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Condition on a range | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ |
 | Delete in the batch | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Add in the batch | ✅ | ❌ | ✅ | ❌ | ✅ | ✅ |
 | Conflict check of reads | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ |
 | Delete of a range | ✅ | ✅ | ✅ | ✅ | ❌ | ❌ |
+| Write returns the previous value | ✅ | ✅ | ❌ | ✅ | ✅ | ✅ |
 
 ### Leases
 
