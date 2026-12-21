@@ -38,6 +38,10 @@ A follower's first start writes the file `role` into its data directory. A serve
 gologdb promote -data /var/lib/gologdb-follower
 ```
 
+## The Follower's Identity and State
+
+A follower that counts for the primary's writes (see [Protocol](protocol.md), operation 21) holds two more files in its data directory. `follower-identity` holds 32 hexadecimal digits and a line end, the 16 random bytes that the follower's first start made, and the primary counts followers by that identity. `synchronous-state` holds four decimal numbers on one line: the state that the primary last reported, the number of followers that its writes wait for, the number of followers that it counts, and the sequence number of the follower's log at that reply. The follower replaces each file by writing a temporary file, syncing it, renaming it, and syncing the directory. Both files sit outside the log, so the log format stays as [Log Format and Replay](format.md) states it, and the store ignores them.
+
 ## Promotion
 
 Promotion is manual. A promoted follower holds the primary's commits through its own sequence number, and every commit above that number is lost. The command prints that warning. A promoted server gives a lost commit's sequence number to another write, so a client's condition for a version can hold for a different value than the one it read, and a condition for a value holds only for the bytes that the client names.

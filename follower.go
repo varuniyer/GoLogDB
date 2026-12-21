@@ -53,25 +53,10 @@ func checkDirectoryRole(data string, following bool) error {
 	if len(entries) > 0 {
 		return fmt.Errorf("%s holds files and has no role file, so -follow takes an empty directory", data)
 	}
-	created, err := os.OpenFile(filepath.Join(data, roleFile), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-	if err != nil {
+	if err := writeSyncedFile(filepath.Join(data, roleFile), os.O_EXCL, []byte(roleText)); err != nil {
 		return err
 	}
-	_, err = created.WriteString(roleText)
-	if err == nil {
-		err = created.Sync()
-	}
-	if closed := created.Close(); err == nil {
-		err = closed
-	}
-	if err == nil {
-		var directory *os.File
-		if directory, err = os.Open(data); err == nil {
-			err = directory.Sync()
-			directory.Close()
-		}
-	}
-	return err
+	return syncDirectory(data)
 }
 
 // promoteCommand runs only while no server has the directory open, as the command's -data flag states.
