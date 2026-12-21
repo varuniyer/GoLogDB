@@ -5,15 +5,22 @@ import os
 import socket
 import ssl
 import struct
-from collections.abc import Collection, Iterator, Sequence
+from collections.abc import Callable, Collection, Iterator, Sequence
+from types import TracebackType
 from typing import Literal, NamedTuple, Self
 
 PROTOCOL_VERSION = 1
 
-_GET, _MULTI_GET, _SCAN, _COUNT, _PUT, _DELETE, _TRANSACTION, _LEASE, _RANGE_SCAN, _RANGE_DELETE = range(1, 11)
+_GET, _MULTI_GET, _SCAN, _COUNT, _PUT, _DELETE, _TRANSACTION, _LEASE, _RANGE_SCAN, _RANGE_DELETE, _SEQUENCE = range(
+    1, 12
+)
 _SET_CREDENTIAL, _DELETE_CREDENTIAL, _LIST_CREDENTIALS, _DELETE_PROJECT_KEYS = range(16, 20)
 _OK, _REFUSED = 0, 1
 _KEYS_ONLY, _REVERSE, _RESUME = 1, 2, 4
+_AT_VERSION, _ABSENT, _RANGE_CONDITION = 0, 1, 2
+# The most conditions of each kind that one transaction request may hold.
+MAX_RANGE_CONDITIONS = 16
+MAX_KEY_CONDITIONS = 10_000
 
 
 class Entry(NamedTuple):
@@ -29,6 +36,15 @@ class AtVersion(NamedTuple):
 
 class Absent(NamedTuple):
     key: bytes
+
+
+class RangeCondition(NamedTuple):
+    """Holds when no key from start up to but not including end, or without an upper bound when end is None, was put or
+    deleted after the sequence number."""
+
+    start: bytes
+    end: bytes | None
+    sequence: int
 
 
 class Put(NamedTuple):
@@ -48,6 +64,11 @@ class Add(NamedTuple):
 class Lease(NamedTuple):
     taken: bool
     expiry: int
+
+
+class ReadSetChanged(Exception):
+    """The server refused a read set's transaction, because a recorded read changed or its sequence number is below the
+    server's minimum accepted sequence."""
 
 
 class ServerError(Exception):
@@ -73,6 +94,26 @@ def prefix_end(prefix: bytes) -> bytes | None:
     prefix or of a prefix of 0xff bytes alone, which has no upper bound."""
     bound = prefix.rstrip(b"\xff")
     return bound[:-1] + bytes([bound[-1] + 1]) if bound else None
+
+
+def _count_body(prefix: bytes, grouping: int, parameter: int) -> bytes:
+    return bytes([_COUNT]) + _bytes(prefix) + bytes([grouping]) + struct.pack(">I", parameter)
+
+
+class _ScanRecord:
+    """What one range scan of a read set has read: the sequence number of its first reply, the key it read last, and
+    whether it read to the end of its range."""
+
+    start: bytes
+    end: bytes | None
+    reverse: bool
+    sequence: int | None
+    last: bytes | None
+    finished: bool
+
+    def __init__(self, start: bytes, end: bytes | None, reverse: bool) -> None:
+        self.start, self.end, self.reverse = start, end, reverse
+        self.sequence, self.last, self.finished = None, None, False
 
 
 class _Fields:
@@ -105,6 +146,14 @@ class _Fields:
 
     def bytes(self) -> bytes:
         return self.take(self.uint32())
+
+
+def _groups(f: _Fields) -> list[tuple[bytes, int]]:
+    groups: list[tuple[bytes, int]] = []
+    for _ in range(f.uint32()):
+        group = f.bytes()
+        groups.append((group, f.uint64()))
+    return groups
 
 
 class Client:
@@ -202,10 +251,17 @@ class Client:
         return entries
 
     def _entries(
-        self, opening: bytes, skipped: int, reverse: bool, keys_only: bool, limit: int | None
+        self,
+        opening: bytes,
+        skipped: int,
+        reverse: bool,
+        keys_only: bool,
+        limit: int | None,
+        record: _ScanRecord | None = None,
     ) -> Iterator[Entry]:
         """Yields a scan's entries a page at a time. The request's opening holds the operation and its range, and
-        skipped is the length of the reply's fields before the more byte."""
+        skipped is the length of the reply's fields before the more byte. A range scan's record takes the sequence
+        number of the first reply and the last key that the caller takes."""
         flags = (_KEYS_ONLY if keys_only else 0) | (_REVERSE if reverse else 0)
         after, more, yielded = b"", True, 0
         while more and yielded != limit:
@@ -215,13 +271,19 @@ class Client:
                 + _bytes(after)
                 + struct.pack(">I", 0xFFFFFFFF if limit is None else min(limit - yielded, 0xFFFFFFFF))
             )
-            _ = f.take(skipped)
+            sequence = f.take(skipped)
+            if record is not None and record.sequence is None:
+                record.sequence = int.from_bytes(sequence, "big")
             more = f.byte() == 1
             for _ in range(f.uint32()):
                 key = f.bytes()
                 version = f.uint64()
+                if record is not None:
+                    record.last = key
                 yield Entry(key, None if keys_only else f.bytes(), version)
                 after, yielded = key, yielded + 1
+            if record is not None and not more:
+                record.finished = True
             flags |= _RESUME
 
     def scan(
@@ -230,6 +292,17 @@ class Client:
         """Yields the entries whose keys start with prefix, in key order or its reverse, and at most limit of them
         when limit is set. A keys-only scan yields each value as None. Each page reads the store at its own request."""
         return self._entries(bytes([_SCAN]) + _bytes(prefix), 0, reverse, keys_only, limit)
+
+    def _range_entries(
+        self,
+        start: bytes,
+        end: bytes | None,
+        reverse: bool,
+        keys_only: bool,
+        limit: int | None,
+        record: _ScanRecord | None,
+    ) -> Iterator[Entry]:
+        return self._entries(bytes([_RANGE_SCAN]) + _range(start, end), 8, reverse, keys_only, limit, record)
 
     def scan_range(
         self,
@@ -241,19 +314,44 @@ class Client:
     ) -> Iterator[Entry]:
         """Yields the entries whose keys lie from start up to but not including end, where None leaves the range
         without an upper bound, and otherwise as scan does."""
-        return self._entries(bytes([_RANGE_SCAN]) + _range(start, end), 8, reverse, keys_only, limit)
+        return self._range_entries(start, end, reverse, keys_only, limit, None)
 
     def count(self, prefix: bytes = b"") -> int:
         """Returns the number of keys that start with prefix."""
-        return self._call(bytes([_COUNT]) + _bytes(prefix) + bytes([0]) + struct.pack(">I", 0)).uint64()
+        return self._call(_count_body(prefix, 0, 0)).uint64()
+
+    def sequence(self) -> int:
+        """Returns the sequence number of the state that the server holds now. A follower returns its own."""
+        return self._call(bytes([_SEQUENCE])).uint64()
+
+    def _sequence_and_call(self, body: bytes) -> tuple[int, _Fields]:
+        """Sends the Sequence request and the body's request together and returns the sequence number and the reply."""
+        self._socket.sendall(struct.pack(">I", 1) + bytes([_SEQUENCE]) + struct.pack(">I", len(body)) + body)
+        return self._receive().uint64(), self._receive()
+
+    def read_set_transaction(self) -> "ReadSetTransaction":
+        """Returns a ReadSetTransaction, a context manager over this connection."""
+        return ReadSetTransaction(self, self._range_entries, self._sequence_and_call)
+
+    def run_read_set_transaction[Result](
+        self, function: Callable[["ReadSetTransaction"], Result], attempts: int
+    ) -> Result:
+        """Calls the function with a new read set until its commit succeeds and returns the function's result. It
+        raises ReadSetChanged after attempts failed calls, and any other exception at once."""
+        if attempts < 1:
+            raise ValueError("attempts is at least 1.")
+        attempt = 0
+        while True:
+            attempt += 1
+            try:
+                with self.read_set_transaction() as read_set:
+                    return function(read_set)
+            except ReadSetChanged:
+                if attempt == attempts:
+                    raise
 
     def _grouped_count(self, prefix: bytes, grouping: Literal[1, 2], parameter: int) -> list[tuple[bytes, int]]:
-        f = self._call(bytes([_COUNT]) + _bytes(prefix) + bytes([grouping]) + struct.pack(">I", parameter))
-        groups: list[tuple[bytes, int]] = []
-        for _ in range(f.uint32()):
-            group = f.bytes()
-            groups.append((group, f.uint64()))
-        return groups
+        return _groups(self._call(_count_body(prefix, grouping, parameter)))
 
     def count_by_delimiter(self, prefix: bytes, delimiter: int) -> list[tuple[bytes, int]]:
         """Returns (group, count) pairs. A key's group is the key through the first delimiter byte after prefix."""
@@ -301,16 +399,19 @@ class Client:
         return deleted
 
     def transaction(
-        self, conditions: Sequence[AtVersion | Absent], effects: Sequence[Put | Delete | Add]
+        self, conditions: Sequence[AtVersion | Absent | RangeCondition], effects: Sequence[Put | Delete | Add]
     ) -> tuple[int, list[int]] | None:
-        """Applies the Put, Delete, and Add effects when every AtVersion and Absent condition holds. Returns None when
-        a condition fails, and otherwise the sequence number and the sum of each Add."""
+        """Applies the Put, Delete, and Add effects when every AtVersion, Absent, and RangeCondition holds.
+        Returns None when a condition fails, and otherwise the sequence number and the sum of each Add."""
         body = bytes([_TRANSACTION]) + struct.pack(">I", len(conditions))
         for condition in conditions:
             if isinstance(condition, Absent):
-                body += _bytes(condition.key) + bytes([1]) + struct.pack(">Q", 0)
+                body += _bytes(condition.key) + bytes([_ABSENT]) + struct.pack(">Q", 0)
+            elif isinstance(condition, RangeCondition):
+                body += _bytes(condition.start) + bytes([_RANGE_CONDITION]) + struct.pack(">Q", condition.sequence)
+                body += _bytes(b"" if condition.end is None else condition.end)
             else:
-                body += _bytes(condition.key) + bytes([0]) + struct.pack(">Q", condition.version)
+                body += _bytes(condition.key) + bytes([_AT_VERSION]) + struct.pack(">Q", condition.version)
         body += struct.pack(">I", len(effects))
         for effect in effects:
             if isinstance(effect, Put):
@@ -347,3 +448,184 @@ class Client:
     def delete_project_keys(self, name: str) -> int:
         """Deletes every key of a project whose credential is deleted, and returns their number."""
         return self._call(bytes([_DELETE_PROJECT_KEYS]) + _bytes(name.encode())).uint64()
+
+
+_RangeEntriesCall = Callable[[bytes, bytes | None, bool, bool, int | None, _ScanRecord | None], Iterator[Entry]]
+_SequenceCall = Callable[[bytes], tuple[int, _Fields]]
+
+
+class ReadSetTransaction:
+    """A read set records its reads and holds back its writes. Its commit applies the writes when no key that it read
+    changed and no scanned or counted range had a put or a delete since the read. A scan or a count reads the server's
+    committed state and leaves out the writes that the read set holds."""
+
+    result: tuple[int, list[int]] | None
+    _client: Client
+    _range_entries: _RangeEntriesCall
+    _sequence_and_call: _SequenceCall
+    _keys: dict[bytes, int | None]
+    _scans: list[_ScanRecord]
+    _effects: list[Put | Delete | Add]
+    _written: dict[bytes, Put | Delete | Add]
+    _committed: bool
+
+    def __init__(
+        self,
+        client: Client,
+        range_entries: _RangeEntriesCall,
+        sequence_and_call: _SequenceCall,
+    ) -> None:
+        self.result = None
+        self._client, self._range_entries, self._sequence_and_call = client, range_entries, sequence_and_call
+        self._keys, self._scans = {}, []
+        self._effects, self._written, self._committed = [], {}, False
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(
+        self, raised: type[BaseException] | None, value: BaseException | None, trace: TracebackType | None
+    ) -> None:
+        if raised is None and not self._committed:
+            self.commit()
+
+    def _record_key(self, key: bytes, version: int | None) -> None:
+        if self._keys.setdefault(key, version) != version:
+            raise ReadSetChanged("The key %r changed between two reads of the read set." % key)
+
+    @property
+    def read_sequence(self) -> int | None:
+        """Returns the lowest sequence number that a scan or a count of the read set read at, or None before the first."""
+        return min((scan.sequence for scan in self._scans if scan.sequence is not None), default=None)
+
+    def _held(self, key: bytes) -> tuple[bool, Entry | None]:
+        """Returns whether the read set holds a write of the key, and the Entry that reading the key would give, which
+        has version 0 because the write has no version before the commit."""
+        write = self._written.get(key)
+        if isinstance(write, Add):
+            raise ValueError("The key %r holds an add whose sum the server computes at the commit." % key)
+        return write is not None, Entry(key, write.value, 0) if isinstance(write, Put) else None
+
+    def get(self, key: bytes) -> Entry | None:
+        """Returns the key's Entry, as Client.get does, and records the key's version or its absence."""
+        held, entry = self._held(key)
+        if held:
+            return entry
+        entry = self._client.get(key)
+        self._record_key(key, None if entry is None else entry.version)
+        return entry
+
+    def version(self, key: bytes) -> int | None:
+        """Returns the key's version, as Client.version does, and records it."""
+        held, entry = self._held(key)
+        if held:
+            return None if entry is None else 0
+        version = self._client.version(key)
+        self._record_key(key, version)
+        return version
+
+    def multi_get(self, keys: Sequence[bytes]) -> list[Entry | None]:
+        """Returns one Entry or None for each key, as Client.multi_get does, and records each key."""
+        held = {key: self._held(key)[1] for key in keys if key in self._written}
+        fetched = iter(self._client.multi_get([key for key in keys if key not in held]))
+        entries: list[Entry | None] = []
+        for key in keys:
+            if key in held:
+                entries.append(held[key])
+                continue
+            entry = next(fetched)
+            self._record_key(key, None if entry is None else entry.version)
+            entries.append(entry)
+        return entries
+
+    def scan_range(
+        self,
+        start: bytes = b"",
+        end: bytes | None = None,
+        reverse: bool = False,
+        keys_only: bool = False,
+        limit: int | None = None,
+    ) -> Iterator[Entry]:
+        """Yields the entries of Client.scan_range. The range that the read set records ends at the last key that the
+        caller took, unless the caller took the scan to its end."""
+        record = _ScanRecord(start, end, reverse)
+        self._scans.append(record)
+        return self._range_entries(start, end, reverse, keys_only, limit, record)
+
+    def scan(
+        self, prefix: bytes = b"", reverse: bool = False, keys_only: bool = False, limit: int | None = None
+    ) -> Iterator[Entry]:
+        """Yields the entries of Client.scan, through a range scan that records the prefix's range as scan_range does."""
+        return self.scan_range(prefix, prefix_end(prefix), reverse, keys_only, limit)
+
+    def _counted(self, prefix: bytes, grouping: int, parameter: int) -> _Fields:
+        sequence, f = self._sequence_and_call(_count_body(prefix, grouping, parameter))
+        record = _ScanRecord(prefix, prefix_end(prefix), False)
+        record.sequence, record.finished = sequence, True
+        self._scans.append(record)
+        return f
+
+    def count(self, prefix: bytes = b"") -> int:
+        """Returns the number of keys that start with prefix and records the prefix's range."""
+        return self._counted(prefix, 0, 0).uint64()
+
+    def count_by_delimiter(self, prefix: bytes, delimiter: int) -> list[tuple[bytes, int]]:
+        """Returns the groups of Client.count_by_delimiter and records the prefix's range."""
+        return _groups(self._counted(prefix, 1, delimiter))
+
+    def count_by_length(self, prefix: bytes, length: int) -> list[tuple[bytes, int]]:
+        """Returns the groups of Client.count_by_length and records the prefix's range."""
+        return _groups(self._counted(prefix, 2, length))
+
+    def _write(self, effect: Put | Delete | Add) -> None:
+        self._effects.append(effect)
+        self._written[effect.key] = effect
+
+    def put(self, key: bytes, value: bytes) -> None:
+        """Holds back the put, like delete and add, until the commit, which applies the writes in the order of the calls."""
+        self._write(Put(key, value))
+
+    def delete(self, key: bytes) -> None:
+        self._write(Delete(key))
+
+    def add(self, key: bytes, amount: int) -> None:
+        self._write(Add(key, amount))
+
+    def conditions(self) -> list[AtVersion | Absent | RangeCondition]:
+        """Returns the conditions that the reads so far make, and raises ValueError when they pass the server's caps."""
+        keys: list[AtVersion | Absent | RangeCondition] = [
+            Absent(key) if version is None else AtVersion(key, version) for key, version in self._keys.items()
+        ]
+        ranges: dict[tuple[bytes, bytes | None], int] = {}
+        for scan in self._scans:
+            # A scan has seen its whole range once it read to the end, and otherwise the keys through the last one taken.
+            if scan.sequence is None or (scan.last is None and not scan.finished):
+                continue
+            if scan.finished or scan.last is None:
+                seen = scan.start, scan.end
+            else:
+                seen = (scan.last, scan.end) if scan.reverse else (scan.start, scan.last + b"\x00")
+            ranges[seen] = min(scan.sequence, ranges.get(seen, scan.sequence))
+        if len(keys) > MAX_KEY_CONDITIONS:
+            raise ValueError(
+                "The read set holds %d keys, and a transaction takes at most %d." % (len(keys), MAX_KEY_CONDITIONS)
+            )
+        if len(ranges) > MAX_RANGE_CONDITIONS:
+            raise ValueError(
+                "The read set holds %d ranges, and a transaction takes at most %d."
+                % (len(ranges), MAX_RANGE_CONDITIONS)
+            )
+        return keys + [RangeCondition(start, end, sequence) for (start, end), sequence in ranges.items()]
+
+    def commit(self, check_reads: bool = False) -> None:
+        """Sends the writes with the conditions of the reads, and raises ReadSetChanged when the server refuses them.
+        Without writes, it sends only when check_reads is True and the read set holds a read."""
+        if self._committed:
+            raise ValueError("The read set committed already.")
+        conditions = self.conditions()
+        self._committed = True
+        if not self._effects and not (check_reads and conditions):
+            return
+        self.result = self._client.transaction(conditions, self._effects)
+        if self.result is None:
+            raise ReadSetChanged("A key or range that the read set read changed, or the server cannot tell.")

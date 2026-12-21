@@ -84,7 +84,9 @@ jobs:
           clients/python/fetch-python.sh "$RUNNER_TEMP/python"
           "$RUNNER_TEMP/python/bin/python3" -m venv "$RUNNER_TEMP/environment"
           "$RUNNER_TEMP/environment/bin/pip" install ./clients/python
-          GOLOGDB_BINARY="$RUNNER_TEMP/gologdb" "$RUNNER_TEMP/environment/bin/python" -m unittest --verbose clients/python/test_gologdb.py
+          cd clients/python
+          GOLOGDB_BINARY="$RUNNER_TEMP/gologdb" "$RUNNER_TEMP/environment/bin/python" -m unittest --verbose test_gologdb test_read_set
+          cd ../..
           "$RUNNER_TEMP/environment/bin/pip" install basedpyright
           "$RUNNER_TEMP/environment/bin/basedpyright" --warnings --pythonpath "$RUNNER_TEMP/environment/bin/python" --project clients/python
       - name: Fail when the newest ruff's formatter would change one of the client's files.
