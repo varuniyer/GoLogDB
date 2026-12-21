@@ -92,7 +92,7 @@ type memFS struct {
 	fired      []call
 	cutting    bool
 	cutAt      int
-	dead       bool
+	stopped    bool
 	retried    []string
 }
 
@@ -113,7 +113,7 @@ func newMemFS(files map[string][]byte) *memFS {
 
 // begin counts a call and returns the fault that replaces it, if any. The caller holds mu.
 func (m *memFS) begin(name string, target *inode) *fault {
-	if m.dead {
+	if m.stopped {
 		return &fault{err: errPowerCut}
 	}
 	c := call{name: name, index: m.counts[name]}
@@ -137,7 +137,7 @@ func (m *memFS) begin(name string, target *inode) *fault {
 func (m *memFS) record(o op) {
 	m.operations = append(m.operations, o)
 	if m.cutting && len(m.operations) >= m.cutAt {
-		m.dead = true
+		m.stopped = true
 	}
 }
 
@@ -330,7 +330,7 @@ func (f *memFile) Write(from []byte) (int, error) {
 func (f *memFile) Seek(offset int64, whence int) (int64, error) {
 	f.m.mu.Lock()
 	defer f.m.mu.Unlock()
-	if f.m.dead {
+	if f.m.stopped {
 		return 0, errPowerCut
 	}
 	switch whence {

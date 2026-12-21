@@ -10,38 +10,38 @@ import (
 	"testing"
 )
 
-// A hooked file system calls before ahead of each call that reaches the disk through it, passing the call's
+// An observedFileSystem calls before ahead of each call that reaches the disk through it, passing the call's
 // name, or seek-end for a seek to the end of a file. A test steps a store there, between two calls of a backup.
-type hooked struct {
+type observedFileSystem struct {
 	fileSystem
 	before func(name string)
 }
 
-type hookedFile struct {
+type observedFile struct {
 	file
 	before func(name string)
 }
 
-func (h hooked) OpenFile(name string, flag int, mode os.FileMode) (file, error) {
+func (h observedFileSystem) OpenFile(name string, flag int, mode os.FileMode) (file, error) {
 	h.before("open")
 	opened, err := h.fileSystem.OpenFile(name, flag, mode)
 	if err != nil {
 		return nil, err
 	}
-	return hookedFile{opened, h.before}, nil
+	return observedFile{opened, h.before}, nil
 }
 
-func (h hooked) ReadDirectory(directory string) ([]string, error) {
+func (h observedFileSystem) ReadDirectory(directory string) ([]string, error) {
 	h.before("readdir")
 	return h.fileSystem.ReadDirectory(directory)
 }
 
-func (f hookedFile) Read(to []byte) (int, error) {
+func (f observedFile) Read(to []byte) (int, error) {
 	f.before("read")
 	return f.file.Read(to)
 }
 
-func (f hookedFile) Seek(offset int64, whence int) (int64, error) {
+func (f observedFile) Seek(offset int64, whence int) (int64, error) {
 	if whence == io.SeekEnd {
 		f.before("seek-end")
 	} else {
@@ -94,8 +94,8 @@ func TestBackupBetweenCalls(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
-				seen, captured, taken := 0, uint64(0), false
-				source := hooked{memory, func(name string) {
+				seen, sequenceAtSize, taken := 0, uint64(0), false
+				source := observedFileSystem{memory, func(name string) {
 					if seen == point {
 						s, _ = runStep(s, memory, st)
 					}
@@ -104,7 +104,7 @@ func TestBackupBetweenCalls(t *testing.T) {
 					if name == "readdir" {
 						taken = false
 					} else if name == "seek-end" && !taken {
-						captured, taken = s.sequence, true
+						sequenceAtSize, taken = s.sequence, true
 					}
 				}}
 				destination := newMemFS(nil)
@@ -122,8 +122,8 @@ func TestBackupBetweenCalls(t *testing.T) {
 					t.Fatalf("%s: %v", where, err)
 				}
 				found, err := entriesOf(restoredStore)
-				if err != nil || summary.Sequence != captured || restoredStore.sequence != captured || !reflect.DeepEqual(found, states[captured]) {
-					t.Fatalf("%s: the backup has sequence %d, the store had %d when the backup took its size, and the restored store holds %d entries at sequence %d against %d entries of that sequence, %v", where, summary.Sequence, captured, len(found), restoredStore.sequence, len(states[captured]), err)
+				if err != nil || summary.Sequence != sequenceAtSize || restoredStore.sequence != sequenceAtSize || !reflect.DeepEqual(found, states[sequenceAtSize]) {
+					t.Fatalf("%s: the backup has sequence %d, the store had %d when the backup took its size, and the restored store holds %d entries at sequence %d against %d entries of that sequence, %v", where, summary.Sequence, sequenceAtSize, len(found), restoredStore.sequence, len(states[sequenceAtSize]), err)
 				}
 			}
 		}

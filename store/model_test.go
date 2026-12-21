@@ -191,7 +191,7 @@ func runModel(seed uint64, operations int, directory string, onDisk bool) (resta
 			memory.mu.Lock()
 			memory.cutting = true
 			if memory.cutAt = len(memory.operations) + random.IntN(8); memory.cutAt == len(memory.operations) {
-				memory.dead = true
+				memory.stopped = true
 			}
 			memory.mu.Unlock()
 			var uncertain *step
@@ -212,9 +212,9 @@ func runModel(seed uint64, operations int, directory string, onDisk bool) (resta
 					return restarts, fmt.Errorf("%s: a commit whose condition holds was refused", when)
 				}
 				memory.mu.Lock()
-				dead := memory.dead
+				stopped := memory.stopped
 				memory.mu.Unlock()
-				if dead && uncertain == nil {
+				if stopped && uncertain == nil {
 					break
 				}
 			}

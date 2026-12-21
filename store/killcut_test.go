@@ -23,7 +23,7 @@ func TestKillThenPowerCut(t *testing.T) {
 				}
 			}
 		}
-		memory.cutting, memory.dead = false, false
+		memory.cutting, memory.stopped = false, false
 		memory.restarted()
 		if _, err := openGuarded(memory, "d"); err != nil {
 			t.Errorf("stopped after operation %d (%v): the restart fails: %v", n, whole.operations[n-1], err)
