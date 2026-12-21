@@ -128,7 +128,8 @@ The table compares gologdb with etcd v3.7.5, FoundationDB 8.0.1, TiKV v8.5.8, Am
 
 | Row | gologdb | etcd | FoundationDB | TiKV | Amazon DynamoDB | Valkey |
 | --- | --- | --- | --- | --- | --- | --- |
-| Replication | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| A copy that follows writes | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| A write waits for the copy | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 
 Among etcd, FoundationDB, TiKV, Amazon DynamoDB, and Valkey at the versions listed, only gologdb has ✅ in the rows for count grouped by a delimiter, count grouped by a length, and expiry instant in the reply.
 

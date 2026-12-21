@@ -9,7 +9,7 @@ This page holds the definitions, the sources, and the deployment facts behind th
 | gologdb | this repository's `main` | the pages of docs/ named in the gologdb table |
 | etcd | v3.7.5 | `rpc.proto`, `kv.proto`, and `auth.proto` at that tag, `client/v3/concurrency/stm.go` at that tag, and the quickstart, hardware, and API pages of the v3.7 documentation at commit `d9d123f` of etcd-io/website |
 | FoundationDB | 8.0.1 | the documentation's source at that tag, which GitHub marks a prerelease |
-| TiKV | v8.5.8 | `etc/config-template.toml` and `README.md` at that tag, and kvproto at commit `07aa8c6`, the revision that `Cargo.lock` of that tag names |
+| TiKV | v8.5.8 | `etc/config-template.toml` and `README.md` at that tag, kvproto at commit `07aa8c6`, the revision that `Cargo.lock` of that tag names, and the pages of tikv/website at commit `1578bc3` |
 | Amazon DynamoDB | API version 2012-08-10 | the API reference and developer guide at docs.aws.amazon.com |
 | Valkey | 9.2.2 | `src/commands/*.json` at the tag `9.2.2` of valkey-io/valkey, which GitHub marks the latest release, `README.md` at that tag, and the documentation of valkey-io/valkey-doc at commit `e7ffe74` |
 
@@ -55,7 +55,8 @@ A row is one fact. A cell is ✅ only when a primary source documents the fact a
 
 ### Servers
 
-- Replication means that the server copies its data to other servers, whether or not a write waits for the copy. A copy that a write leaves unawaited may lag the primary by the commits it has yet to receive.
+- A copy that follows writes means that the server copies its data to other servers, whether or not a write waits for the copy. A copy that a write leaves unawaited may lag the primary by the commits it has yet to receive.
+- A write waits for the copy means that a documented setting or call holds a write's reply until other servers hold the write. The cell names the writes that the setting covers, and it states a failover's effect on them only when the source does.
 
 ## Deployment
 
@@ -98,7 +99,8 @@ The languages are the primary languages that GitHub reports for each repository.
 | Write returns the previous value | ✅ | [Protocol](protocol.md), Put Returning Previous, Operation 12, and Delete Returning Previous, Operation 13, the previous value in the OK reply |
 | Put with a time to live | ✅ | [Protocol](protocol.md), Lease, Operation 8, the duration |
 | Expiry instant in the reply | ✅ | [Protocol](protocol.md), Lease, Operation 8, the OK reply |
-| Replication | ✅ | [Replication](replication.md), a follower copies the primary's log and may lag it |
+| A copy that follows writes | ✅ | [Replication](replication.md), a follower copies the primary's log and may lag it |
+| A write waits for the copy | ✅ | [Replication](replication.md#synchronous-mode), `-synchronous-followers`, which holds each write's reply until that many followers hold the write |
 
 ## etcd
 
@@ -125,7 +127,8 @@ The languages are the primary languages that GitHub reports for each repository.
 | Write returns the previous value | ✅ | [rpc.proto L531](https://github.com/etcd-io/etcd/blob/v3.7.5/api/etcdserverpb/rpc.proto#L531) and [L564](https://github.com/etcd-io/etcd/blob/v3.7.5/api/etcdserverpb/rpc.proto#L564) | `PutRequest.prev_kv` and `DeleteRangeRequest.prev_kv`, "The previous key-value pair will be returned in the put response." |
 | Put with a time to live | ❌ | [rpc.proto L527](https://github.com/etcd-io/etcd/blob/v3.7.5/api/etcdserverpb/rpc.proto#L527) | `PutRequest.lease` names a lease ID that an earlier call grants |
 | Expiry instant in the reply | ❌ | [rpc.proto L869](https://github.com/etcd-io/etcd/blob/v3.7.5/api/etcdserverpb/rpc.proto#L869) | `LeaseGrantRequest` returns a TTL in seconds |
-| Replication | ✅ | [hardware page](https://github.com/etcd-io/website/blob/d9d123fa7a4fb356e453f317f498d17bf22634f5/content/en/docs/v3.7/op-guide/hardware.md?plain=1#L24) | "a majority of etcd cluster members must write every request" |
+| A copy that follows writes | ✅ | [hardware page](https://github.com/etcd-io/website/blob/d9d123fa7a4fb356e453f317f498d17bf22634f5/content/en/docs/v3.7/op-guide/hardware.md?plain=1#L24) | "a majority of etcd cluster members must write every request" |
+| A write waits for the copy | ✅ | [faq.md L85](https://github.com/etcd-io/website/blob/d9d123fa7a4fb356e453f317f498d17bf22634f5/content/en/docs/v3.7/faq.md?plain=1#L85) and [api_guarantees.md L131](https://github.com/etcd-io/website/blob/d9d123fa7a4fb356e453f317f498d17bf22634f5/content/en/docs/v3.7/learning/api_guarantees.md?plain=1#L131) | "(n/2)+1 members, a majority, must agree on a proposal before it can be committed to the cluster", and an operation "is considered complete when it is committed through consensus" |
 
 ## FoundationDB
 
@@ -152,7 +155,8 @@ The languages are the primary languages that GitHub reports for each repository.
 | Write returns the previous value | ❌ | [api-python.rst L915](https://github.com/apple/foundationdb/blob/8.0.1/documentation/sphinx/source/api-python.rst#L915) and [L922](https://github.com/apple/foundationdb/blob/8.0.1/documentation/sphinx/source/api-python.rst#L922) | `Transaction.set` and `Transaction.clear` return immediately with no value |
 | Put with a time to live | ❌ | [api-python.rst L915](https://github.com/apple/foundationdb/blob/8.0.1/documentation/sphinx/source/api-python.rst#L915) | `Transaction.set` takes a key and a value |
 | Expiry instant in the reply | ❌ | [api-python.rst L915](https://github.com/apple/foundationdb/blob/8.0.1/documentation/sphinx/source/api-python.rst#L915) | `Transaction.set` takes a key and a value |
-| Replication | ✅ | [configuration.rst L416](https://github.com/apple/foundationdb/blob/8.0.1/documentation/sphinx/source/configuration.rst#L416) | "FoundationDB replicates data to three machines" |
+| A copy that follows writes | ✅ | [configuration.rst L416](https://github.com/apple/foundationdb/blob/8.0.1/documentation/sphinx/source/configuration.rst#L416) | "FoundationDB replicates data to three machines" |
+| A write waits for the copy | ✅ | [configuration.rst L461](https://github.com/apple/foundationdb/blob/8.0.1/documentation/sphinx/source/configuration.rst#L461) | "FoundationDB commits transactions to disk with the number of copies indicated by the redundancy mode before reporting them committed." |
 
 ## TiKV
 
@@ -179,7 +183,8 @@ The languages are the primary languages that GitHub reports for each repository.
 | Write returns the previous value | ✅ | [kvrpcpb.proto L1482](https://github.com/pingcap/kvproto/blob/07aa8c6a46fab0a4cd577119c249c9c8e718c553/proto/kvrpcpb.proto#L1482) and [L1486](https://github.com/pingcap/kvproto/blob/07aa8c6a46fab0a4cd577119c249c9c8e718c553/proto/kvrpcpb.proto#L1486) | The raw API's compare-and-swap alone: `RawCASResponse.previous_value`, "The previous value regardless of whether the comparison is succeed." `RawPutResponse` (L622) and `RawDeleteResponse` (L652) hold an error alone |
 | Put with a time to live | ✅ | [TTL page L10](https://github.com/tikv/website/blob/1578bc39bd256d4e894ce341a108be1647b9e14d/content/docs/dev/concepts/explore-tikv-features/ttl.md?plain=1#L10) and [kvrpcpb.proto L613](https://github.com/pingcap/kvproto/blob/07aa8c6a46fab0a4cd577119c249c9c8e718c553/proto/kvrpcpb.proto#L613) | "TTL is a data clearing mechanism", and `RawPutRequest.ttl` |
 | Expiry instant in the reply | ❌ | [kvrpcpb.proto L1459](https://github.com/pingcap/kvproto/blob/07aa8c6a46fab0a4cd577119c249c9c8e718c553/proto/kvrpcpb.proto#L1459) | `RawGetKeyTTLResponse` returns a remaining `ttl` |
-| Replication | ✅ | [README L22](https://github.com/tikv/tikv/blob/v8.5.8/README.md?plain=1#L22) | "the Raft consensus algorithm" |
+| A copy that follows writes | ✅ | [README L22](https://github.com/tikv/tikv/blob/v8.5.8/README.md?plain=1#L22) | "the Raft consensus algorithm" |
+| A write waits for the copy | ✅ | [raft page L16](https://github.com/tikv/website/blob/1578bc39bd256d4e894ce341a108be1647b9e14d/content/deep-dive/consensus-algorithm/raft.md?plain=1#L16) | "All requests are then replicated to a quorum before being acted on, then confirmed with the requester." |
 
 ## Amazon DynamoDB
 
@@ -206,7 +211,8 @@ The languages are the primary languages that GitHub reports for each repository.
 | Write returns the previous value | ✅ | [PutItem](https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_PutItem.html#DDB-PutItem-request-ReturnValues), [DeleteItem](https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_DeleteItem.html#DDB-DeleteItem-request-ReturnValues), and [UpdateItem](https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_UpdateItem.html#DDB-UpdateItem-request-ReturnValues) | `ReturnValues` with `ALL_OLD`: "If PutItem overwrote an attribute name-value pair, then the content of the old item is returned." |
 | Put with a time to live | ✅ | [TTL page](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/howitworks-ttl.html) | "Each time an item is created or updated, you can compute the expiration time and save it in the TTL attribute." |
 | Expiry instant in the reply | ❌ | [PutItem](https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_PutItem.html#DDB-PutItem-request-ReturnValues) | `ReturnValues` returns the old attributes alone |
-| Replication | ✅ | [Introduction](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/Introduction.html) | "DynamoDB automatically replicates your data across three Availability Zones" |
+| A copy that follows writes | ✅ | [Introduction](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/Introduction.html) | "DynamoDB automatically replicates your data across three Availability Zones" |
+| A write waits for the copy | ✅ | [Read consistency page](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/HowItWorks.ReadConsistency.html) | "With multi-Region strong consistency (MRSC), item changes are synchronously replicated to another Region before the write returns", which covers a global table that uses that mode |
 
 ## Valkey
 
@@ -233,4 +239,5 @@ The languages are the primary languages that GitHub reports for each repository.
 | Write returns the previous value | ✅ | [set.json L133](https://github.com/valkey-io/valkey/blob/9.2.2/src/commands/set.json#L133), [getdel.json L3](https://github.com/valkey-io/valkey/blob/9.2.2/src/commands/getdel.json#L3), and [getset.json L3](https://github.com/valkey-io/valkey/blob/9.2.2/src/commands/getset.json#L3) | `SET` with `GET` (since 6.2.0), `GETDEL`, and `GETSET` |
 | Put with a time to live | ✅ | [set.md L9](https://github.com/valkey-io/valkey-doc/blob/e7ffe74fc67ff8c02e3985dcdc984cf44022b209/commands/set.md?plain=1#L9) | `EX` seconds and `PX` milliseconds |
 | Expiry instant in the reply | ❌ | [set.md L22](https://github.com/valkey-io/valkey-doc/blob/e7ffe74fc67ff8c02e3985dcdc984cf44022b209/commands/set.md?plain=1#L22) | the reply is `OK`, the old value, or null |
-| Replication | ✅ | [replication.md L14](https://github.com/valkey-io/valkey-doc/blob/e7ffe74fc67ff8c02e3985dcdc984cf44022b209/topics/replication.md?plain=1#L14) | "Valkey uses asynchronous replication" |
+| A copy that follows writes | ✅ | [replication.md L14](https://github.com/valkey-io/valkey-doc/blob/e7ffe74fc67ff8c02e3985dcdc984cf44022b209/topics/replication.md?plain=1#L14) | "Valkey uses asynchronous replication" |
+| A write waits for the copy | ✅ | [wait.md L1](https://github.com/valkey-io/valkey-doc/blob/e7ffe74fc67ff8c02e3985dcdc984cf44022b209/commands/wait.md?plain=1#L1) and [replication.md L21](https://github.com/valkey-io/valkey-doc/blob/e7ffe74fc67ff8c02e3985dcdc984cf44022b209/topics/replication.md?plain=1#L21) | `WAIT` "blocks the current client until all the previous write commands are successfully transferred and acknowledged by at least the specified number of replicas". The call covers the writes of its own connection and returns the number of replicas reached, and "acknowledged writes can still be lost during a failover" |
