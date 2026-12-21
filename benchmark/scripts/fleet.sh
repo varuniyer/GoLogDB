@@ -2,6 +2,8 @@
 # fleet.sh creates, lists, and removes the EC2 resources of the benchmark. It takes its AWS credentials from the environment.
 # fleet.sh sg | loadgen COMMIT | server COMMIT LOADGEN_IP TYPE NAME TAG PLAN STORE | list | console ID | clean
 set -euo pipefail
+# One subnet holds every instance of a run, so the stores see one network path.
+: "${SUBNET:?SUBNET names the subnet of every instance.}"
 export AWS_DEFAULT_REGION=${AWS_DEFAULT_REGION:-us-east-2}
 AMI=${AMI:-ami-0995cb1f3be3dc6b0}
 PREFIX=${PREFIX:-gologdb-ycsb2}
@@ -36,7 +38,7 @@ runcmd:
 EOT
 	} > $STATE/userdata-$name.yaml
 	id=$(aws ec2 run-instances --image-id $AMI --instance-type $type --security-group-ids $(cat $STATE/sg.id) \
-		--user-data fileb://$STATE/userdata-$name.yaml --instance-initiated-shutdown-behavior terminate --metadata-options HttpTokens=required \
+		--subnet-id $SUBNET --user-data fileb://$STATE/userdata-$name.yaml --instance-initiated-shutdown-behavior terminate --metadata-options HttpTokens=required \
 		--block-device-mappings "DeviceName=/dev/sda1,Ebs={VolumeSize=$size,VolumeType=gp3,DeleteOnTermination=true}" \
 		--tag-specifications "$(tags instance $name)" "$(tags volume $name)" --query 'Instances[0].InstanceId' --output text)
 	echo "$id $type $(date +%s)" > $STATE/$name.id

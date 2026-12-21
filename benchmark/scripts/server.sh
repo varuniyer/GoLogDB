@@ -39,7 +39,7 @@ start)
 		install -o postgres -g postgres -m 0600 $B/server.key $D/server.key
 		cat $B/pg.conf >> $D/postgresql.conf
 		printf 'ssl = on\nssl_cert_file = '"'"'server.crt'"'"'\nssl_key_file = '"'"'server.key'"'"'\n' >> $D/postgresql.conf
-		echo 'hostssl all all samenet trust' >> $D/pg_hba.conf
+		echo 'hostssl all all 0.0.0.0/0 trust' >> $D/pg_hba.conf
 		launch "${PG[@]}" postgres -D $D
 		waitport 5432 || exit 1
 		for _ in $(seq 60); do psql -h /tmp -U postgres -qc 'select 1' > /dev/null 2>&1 && break; sleep 0.5; done
