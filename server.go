@@ -27,6 +27,7 @@ const (
 	streamChunkBytes       = 8 << 20
 	streamWait             = 5 * time.Second
 	concurrentStreamReads  = 4
+	maxStreamReplyBytes    = 128 << 20
 	scanPage               = 1024
 	deletedKeysPerCommit   = 4096
 	maxRangeDeleteKeys     = 100_000
@@ -51,6 +52,7 @@ type server struct {
 	pending       chan *submission
 	credentials   credentials
 	administering chan struct{}
+	follower      bool
 	streamReads   chan struct{}
 }
 
@@ -66,20 +68,44 @@ func newServer(opened *store.Store, admin *passwordCheck, adminNetworks []netip.
 	}
 	s := &server{limits: limits{maxConnections, authenticationDeadline, idleTimeout, groupBytes, streamChunkBytes, streamWait}, store: opened,
 		pending: make(chan *submission, maxConnections), administering: make(chan struct{}, 1), streamReads: make(chan struct{}, concurrentStreamReads),
-		credentials: credentials{projects: map[string]*credential{}, admin: newCredential(nil, admin), adminNetworks: adminNetworks, unknown: unknownCheck}}
-	err = opened.View(func(r store.Reader) error {
+		credentials: credentials{projects: map[string]*credential{}, admin: newCredential(nil, admin, ""), adminNetworks: adminNetworks, unknown: unknownCheck}}
+	return s, s.reloadCredentials()
+}
+
+// reloadCredentials makes the projects' credentials in memory equal the hashes that the store holds. A
+// credential whose hash is unchanged stays, with its connections.
+func (s *server) reloadCredentials() error {
+	var stored map[string]string
+	err := s.store.View(func(r store.Reader) error {
 		entries, _, err := r.Scan(store.Range{Prefix: []byte(credentialKeyStart)}, false, math.MaxInt)
+		stored = map[string]string{}
 		for _, entry := range entries {
-			name := string(entry.Key[len(credentialKeyStart):])
-			check, err := readPasswordHash(string(entry.Value))
-			if err != nil {
-				return fmt.Errorf("the stored credential of %s: %w", name, err)
-			}
-			s.credentials.projects[name] = newCredential(projectPrefix(name), check)
+			stored[string(entry.Key[len(credentialKeyStart):])] = string(entry.Value)
 		}
 		return err
 	})
-	return s, err
+	if err != nil {
+		return err
+	}
+	s.credentials.changing.Lock()
+	held := maps.Clone(s.credentials.projects)
+	s.credentials.changing.Unlock()
+	for name, hash := range stored {
+		if earlier, found := held[name]; found && earlier.hash == hash {
+			continue
+		}
+		check, err := readPasswordHash(hash)
+		if err != nil {
+			return fmt.Errorf("the stored credential of %s: %w", name, err)
+		}
+		s.credentials.replace(name, newCredential(projectPrefix(name), check, hash))
+	}
+	for name := range held {
+		if _, found := stored[name]; !found {
+			s.credentials.replace(name, nil)
+		}
+	}
+	return nil
 }
 
 // admitReplication makes the replication credential, which logs in from networks. It stops when a project
@@ -90,7 +116,7 @@ func (s *server) admitReplication(check *passwordCheck, networks []netip.Prefix)
 	if _, held := s.credentials.projects[replicationName]; held {
 		return fmt.Errorf("a project is named %s, which the replication credential takes, so delete the project's credential first", replicationName)
 	}
-	s.credentials.replication, s.credentials.replicationNetworks = newCredential(nil, check), networks
+	s.credentials.replication, s.credentials.replicationNetworks = newCredential(nil, check, ""), networks
 	return nil
 }
 
@@ -209,6 +235,8 @@ func (s *server) serveConnection(socket net.Conn) {
 			send(s.stream(r))
 		case r.operation == opStream || from == s.credentials.replication || administrative != (from == s.credentials.admin):
 			send([]byte{statusForbidden})
+		case s.follower && !isRead(r.operation):
+			send([]byte{statusFollower})
 		case administrative:
 			send(s.administer(r, from))
 		case isRead(r.operation):
@@ -413,7 +441,7 @@ func (s *server) administer(r *request, from *credential) []byte {
 		if reply := commit(request{operation: opSetCredential, key: []byte(credentialKeyStart + name), value: []byte(hash)}); reply[0] != statusOK {
 			return reply
 		}
-		s.credentials.replace(name, newCredential(projectPrefix(name), check))
+		s.credentials.replace(name, newCredential(projectPrefix(name), check, hash))
 	case opDeleteCredential:
 		if reply := commit(request{operation: opDeleteCredential, key: []byte(credentialKeyStart + name)}); reply[0] != statusOK {
 			return reply

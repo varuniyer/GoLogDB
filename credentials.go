@@ -15,17 +15,18 @@ const adminName, replicationName = "admin", "replication"
 // projectKeyStart starts a project's prefix.
 const credentialKeyStart, projectKeyStart = "c", "p"
 
-// A credential is a name's password check and the connections that
+// A credential is a name's password check, the hash text that the check came from, and the connections that
 // logged in with it. The administrative and replication credentials have a nil prefix.
 type credential struct {
 	prefix      []byte
 	check       *passwordCheck
+	hash        string
 	revoked     atomic.Bool
 	connections map[net.Conn]bool
 }
 
-func newCredential(prefix []byte, check *passwordCheck) *credential {
-	return &credential{prefix: prefix, check: check, connections: map[net.Conn]bool{}}
+func newCredential(prefix []byte, check *passwordCheck, hash string) *credential {
+	return &credential{prefix: prefix, check: check, hash: hash, connections: map[net.Conn]bool{}}
 }
 
 // credentials holds the administrative credential, the replication credential, which is nil while the server

@@ -21,6 +21,7 @@ A reply's body starts with a status byte:
 | 6 | Too large | The frame's length is over the cap for its place (see [Limits](limits.md)). The server sends this reply before the body arrives. | ends |
 | 7 | Invalid | The request's fields are well formed and name something outside what the operation works on. The rest of the body is a sentence in UTF-8. Nothing changed. | stays open |
 | 8 | Failed | The store failed, and the server's log holds the error. A failed write is in the store or absent from it. | stays open |
+| 9 | Follower | The server follows another server, and the request is a write or an administrative operation. Nothing changed. | stays open |
 
 After a reply whose row says that the connection ends, the server closes the connection, and the frames behind that one stay unanswered.
 

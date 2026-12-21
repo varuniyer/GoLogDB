@@ -1,10 +1,11 @@
-// Command gologdb serves a store's keys and values over TCP. "gologdb hash" prints the hash of a
-// password that it reads from a terminal whose echo it turns off, "gologdb backup" writes a backup of a
-// store's directory, and "gologdb verify" checks one.
+// Command gologdb serves a store's keys and values over TCP, or with -follow serves a copy of another
+// server's store. "gologdb hash" prints the hash of a password that it reads from a terminal whose echo it
+// turns off, "gologdb backup" writes a backup of a store's directory, and "gologdb verify" checks one.
 package main
 
 import (
 	"bufio"
+	"context"
 	"crypto/tls"
 	"flag"
 	"fmt"
@@ -105,8 +106,14 @@ func main() {
 	adminNetworkList := flag.String("admin-networks", "127.0.0.0/8,::1/128", "The administrative credential logs in from these networks, which commas separate.")
 	replicationHashFile := flag.String("replication-password-hash", "", "This file holds the line that \"gologdb hash\" printed for the password of the replication credential, which followers log in with.")
 	replicationNetworkList := flag.String("replication-networks", "127.0.0.0/8,::1/128", "The replication credential logs in from these networks, which commas separate.")
+	follow := flag.String("follow", "", "The server follows the primary at this host and port, and answers every write with the status Follower.")
+	followName := flag.String("follow-name", replicationName, "The follower logs in to the primary with this credential name.")
+	followPasswordFile := flag.String("follow-password-file", "", "This file holds the follower's password in its first line, and its mode grants access to its owner alone.")
+	followCA := flag.String("follow-ca", "", "This file holds the certificates in PEM that the follower trusts for the primary, in place of the system's.")
 	flag.Parse()
-	if *data == "" || *adminHashFile == "" || (*certificateFile == "") != (*keyFile == "") {
+	following := *follow != ""
+	if *data == "" || *adminHashFile == "" || (*certificateFile == "") != (*keyFile == "") || following != (*followPasswordFile != "") ||
+		!following && (*followCA != "" || *followName != replicationName) || following && *replicationHashFile != "" {
 		flag.Usage()
 		os.Exit(2)
 	}
@@ -150,6 +157,15 @@ func main() {
 			log.Fatal(err)
 		}
 	}
+	var password string
+	if following {
+		if password, err = readPasswordFile(*followPasswordFile); err != nil {
+			log.Fatal(err)
+		}
+	}
+	if err := checkDirectoryRole(*data, following); err != nil {
+		log.Fatal(err)
+	}
 	opened, err := store.Open(*data)
 	if err != nil {
 		log.Fatal(err)
@@ -182,5 +198,13 @@ func main() {
 		os.Exit(0)
 	}()
 	log.Printf("gologdb serves %s on %s.", *data, listener.Addr())
+	if following {
+		s.follower = true
+		f, err := newFollower(s, opened, *follow, *followName, password, *followCA)
+		if err != nil {
+			log.Fatal(err)
+		}
+		go func() { log.Fatal(f.run(context.Background())) }()
+	}
 	log.Fatal(s.serve(listener))
 }

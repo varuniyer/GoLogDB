@@ -3,8 +3,10 @@ package main
 import (
 	"crypto/tls"
 	"fmt"
+	"maps"
 	"math/rand/v2"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -355,4 +357,101 @@ func TestConcurrentRangeOperationsSeeALinearizableHistory(t *testing.T) {
 	if porcupine.CheckOperationsTimeout(rangeModel, history, 2*time.Minute) == porcupine.Ok {
 		t.Fatal("the model accepts a history in which a scan lists a key that only the test added")
 	}
+}
+
+// A snapshot is what one scan of a project on the follower returned: each key with its value and version.
+type snapshot map[string][2]string
+
+// TestAFollowerReadsPrefixesOfThePrimarysHistory has writers commit on the primary while readers scan a
+// follower. Each scan must equal the project's state after the commits up to its highest version, and the
+// highest version of the scans of one connection must never fall.
+func TestAFollowerReadsPrefixesOfThePrimarysHistory(t *testing.T) {
+	const writers, putsOfEach, readers = 6, 150, 3
+	_, address := startPrimary(t, nil, keepLimits)
+	newProject(t, address, nil, "one")
+	running := startFollower(t, t.TempDir(), address, "")
+	// The first commit holds the project's credential, which the readers' logins need.
+	running.waitFor(t, 1)
+	type put struct {
+		key, value string
+		version    uint64
+	}
+	var history []put
+	var recording sync.Mutex
+	var writing, reading sync.WaitGroup
+	for client := range writers {
+		c := login(t, address, nil, "one", "one password")
+		writing.Go(func() {
+			for i := range putsOfEach {
+				key, value := fmt.Sprint("k", (client+i)%5), fmt.Sprint(client, "-", i)
+				f := c.must(t, statusOK, putRequest(key, value))
+				recording.Lock()
+				history = append(history, put{key, value, f.uint64()})
+				recording.Unlock()
+			}
+		})
+	}
+	var snapshots []snapshot
+	finished := make(chan struct{})
+	for range readers {
+		c := login(t, running.address, nil, "one", "one password")
+		reading.Go(func() {
+			highest := uint64(0)
+			for {
+				listed := c.must(t, statusOK, scanRequest("", 0, "", everything))
+				listed.byte()
+				taken := snapshot{}
+				mostRecent := uint64(0)
+				for count := listed.uint32(); count > 0; count-- {
+					key, version := string(listed.bytes()), listed.uint64()
+					taken[key] = [2]string{string(listed.bytes()), fmt.Sprint(version)}
+					mostRecent = max(mostRecent, version)
+				}
+				if mostRecent < highest {
+					t.Errorf("a scan of the follower's highest version %d follows one of %d on the same connection", mostRecent, highest)
+					return
+				}
+				highest = mostRecent
+				recording.Lock()
+				snapshots = append(snapshots, taken)
+				recording.Unlock()
+				select {
+				case <-finished:
+					return
+				default:
+				}
+			}
+		})
+	}
+	writing.Wait()
+	slices.SortFunc(history, func(a, b put) int { return int(a.version) - int(b.version) })
+	running.waitFor(t, history[len(history)-1].version)
+	close(finished)
+	reading.Wait()
+	// stateAt is the project's state after the commits up to a version.
+	stateAt := func(version uint64) snapshot {
+		state := snapshot{}
+		for _, committed := range history {
+			if committed.version <= version {
+				state[committed.key] = [2]string{committed.value, fmt.Sprint(committed.version)}
+			}
+		}
+		return state
+	}
+	distinct := map[string]bool{}
+	for _, taken := range snapshots {
+		mostRecent := uint64(0)
+		for _, held := range taken {
+			version, _ := strconv.ParseUint(held[1], 10, 64)
+			mostRecent = max(mostRecent, version)
+		}
+		if expected := stateAt(mostRecent); !maps.Equal(taken, expected) {
+			t.Fatalf("a scan of the follower returned %v, and the primary's state at its highest version %d is %v", taken, mostRecent, expected)
+		}
+		distinct[fmt.Sprint(mostRecent)] = true
+	}
+	if len(distinct) < 10 {
+		t.Fatalf("the scans saw %d states of the primary, which is too few to show that they are prefixes", len(distinct))
+	}
+	t.Logf("%d scans of the follower saw %d different states, and each was a prefix of the primary's history.", len(snapshots), len(distinct))
 }

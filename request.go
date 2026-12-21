@@ -36,6 +36,7 @@ const (
 	statusTooLarge             = 6
 	statusInvalid              = 7
 	statusFailed               = 8
+	statusFollower             = 9
 )
 
 const (
