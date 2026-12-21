@@ -75,7 +75,14 @@ func DialCounting(addr string, cfg *tls.Config, name, password string, counts *C
 		c = CountConn(raw, counts)
 	}
 	if cfg != nil {
-		tc := tls.Client(c, cfg.Clone())
+		host, _, err := net.SplitHostPort(addr)
+		if err != nil {
+			c.Close()
+			return nil, err
+		}
+		named := cfg.Clone()
+		named.ServerName = host
+		tc := tls.Client(c, named)
 		if err := tc.Handshake(); err != nil {
 			c.Close()
 			return nil, err

@@ -3,6 +3,14 @@ package testserver
 
 import (
 	"bytes"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/pem"
+	"math/big"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -23,6 +31,18 @@ const ProjectPassword = "the project's password"
 // the project "ycsb" through the administrative credential, and returns the server's address.
 func Start(t *testing.T) string {
 	t.Helper()
+	addr, _ := start(t, false)
+	return addr
+}
+
+// StartTLS is Start with a certificate for 127.0.0.1, and it also returns the PEM file that holds the certificate.
+func StartTLS(t *testing.T) (addr, certificateFile string) {
+	t.Helper()
+	return start(t, true)
+}
+
+func start(t *testing.T, useTLS bool) (string, string) {
+	t.Helper()
 	binary := os.Getenv("GOLOGDB_BINARY")
 	if binary == "" {
 		t.Skip("GOLOGDB_BINARY names no server binary")
@@ -37,7 +57,18 @@ func Start(t *testing.T) string {
 	if out, err := hash.CombinedOutput(); err != nil {
 		t.Fatalf("hash: %v %s", err, out)
 	}
-	server := exec.Command(binary, "-data", filepath.Join(dir, "data"), "-admin-password-hash", filepath.Join(dir, "hash"), "-listen", "127.0.0.1:0")
+	args := []string{"-data", filepath.Join(dir, "data"), "-admin-password-hash", filepath.Join(dir, "hash"), "-listen", "127.0.0.1:0"}
+	certificateFile := filepath.Join(dir, "certificate.pem")
+	var cfg *tls.Config
+	if useTLS {
+		writeCertificate(t, certificateFile, filepath.Join(dir, "key.pem"))
+		args = append(args, "-certificate", certificateFile, "-key", filepath.Join(dir, "key.pem"))
+		var err error
+		if cfg, err = client.TLSConfig(certificateFile); err != nil {
+			t.Fatal(err)
+		}
+	}
+	server := exec.Command(binary, args...)
 	var log bytes.Buffer
 	server.Stderr = &log
 	if err := server.Start(); err != nil {
@@ -55,7 +86,7 @@ func Start(t *testing.T) string {
 	if addr == "" {
 		t.Fatalf("the server's log names no address: %q", log.String())
 	}
-	admin, err := client.Dial(addr, nil, "admin", AdminPassword)
+	admin, err := client.Dial(addr, cfg, "admin", AdminPassword)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,5 +94,31 @@ func Start(t *testing.T) string {
 	if err := admin.SetCredential("ycsb", ProjectPassword); err != nil {
 		t.Fatal(err)
 	}
-	return addr
+	return addr, certificateFile
+}
+
+func writeCertificate(t *testing.T, certificateFile, keyFile string) {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	template := &x509.Certificate{
+		SerialNumber: big.NewInt(1), NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
+		KeyUsage: x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign, IsCA: true, BasicConstraintsValid: true,
+		IPAddresses: []net.IP{net.ParseIP("127.0.0.1")},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyDER, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for file, block := range map[string]*pem.Block{certificateFile: {Type: "CERTIFICATE", Bytes: der}, keyFile: {Type: "PRIVATE KEY", Bytes: keyDER}} {
+		if err := os.WriteFile(file, pem.EncodeToMemory(block), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
 }

@@ -106,3 +106,19 @@ func TestMultiGetCountTransactionLease(t *testing.T) {
 		t.Fatalf("the counts hold %d and %d bytes", counts.Sent.Load(), counts.Received.Load())
 	}
 }
+
+func TestTLS(t *testing.T) {
+	addr, certificateFile := testserver.StartTLS(t)
+	cfg, err := client.TLSConfig(certificateFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := client.Dial(addr, cfg, "ycsb", testserver.ProjectPassword)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if err := c.Put([]byte("k"), []byte("v")); err != nil {
+		t.Fatal(err)
+	}
+}
