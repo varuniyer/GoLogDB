@@ -64,10 +64,10 @@ func (s *Store) AppendLog(chunk []byte) error {
 	return nil
 }
 
-// A Replacement is a segment that a follower receives in place of its own, because the primary compacted.
+// A SegmentCopy is a segment that a follower receives in place of its own, because the primary compacted.
 // It holds the records in a temporary file and its own index until Finish swaps them in. One goroutine
 // uses it, and Store calls may run beside it.
-type Replacement struct {
+type SegmentCopy struct {
 	store               *Store
 	segment             uint32
 	temporary           string
@@ -83,23 +83,23 @@ type Replacement struct {
 	firstSequence       uint64
 }
 
-// BeginReplacement starts a replacement by segment, which is the number of the primary's new segment.
-func (s *Store) BeginReplacement(segment uint32) (*Replacement, error) {
+// BeginSegmentCopy starts a segment copy by segment, which is the number of the primary's new segment.
+func (s *Store) BeginSegmentCopy(segment uint32) (*SegmentCopy, error) {
 	temporary := s.path(segment) + ".tmp"
 	opened, err := s.files.OpenFile(temporary, os.O_CREATE|os.O_TRUNC|os.O_RDWR, 0o600)
 	if err != nil {
 		return nil, err
 	}
-	return &Replacement{store: s, segment: segment, temporary: temporary, file: opened, keys: newIndex(), deleted: newDeletedKeys(), chainedChecksum: segment}, nil
+	return &SegmentCopy{store: s, segment: segment, temporary: temporary, file: opened, keys: newIndex(), deleted: newDeletedKeys(), chainedChecksum: segment}, nil
 }
 
 // Position returns the number of the segment, the bytes received, and the last 12 of them, which are what
 // a ReadLog request names to continue.
-func (r *Replacement) Position() (segment uint32, size int64, tail []byte) {
+func (r *SegmentCopy) Position() (segment uint32, size int64, tail []byte) {
 	return r.segment, r.size, r.tail
 }
 
-func (r *Replacement) Append(chunk []byte) error {
+func (r *SegmentCopy) Append(chunk []byte) error {
 	records, chainedChecksum, sequence, err := checkRecords(chunk, r.segment, r.chainedChecksum, r.sequence)
 	if err != nil || len(records) == 0 {
 		return err
@@ -124,18 +124,18 @@ func (r *Replacement) Append(chunk []byte) error {
 
 // Complete reports whether the bytes received end at a marker after the first marker, which is a state
 // that the primary acknowledged.
-func (r *Replacement) Complete() bool { return r.sawMarker && r.atMarker }
+func (r *SegmentCopy) Complete() bool { return r.sawMarker && r.atMarker }
 
-func (r *Replacement) Abort() {
+func (r *SegmentCopy) Abort() {
 	r.file.Close()
 	r.store.files.Remove(r.temporary)
 }
 
 // Finish syncs the new segment, renames it into place, and makes it the store's log in place of the old
 // segment. A failure before the rename leaves the store as it was, and one after it stops the store.
-func (r *Replacement) Finish() error {
+func (r *SegmentCopy) Finish() error {
 	if !r.Complete() {
-		return errors.New("the replacement ends before a marker")
+		return errors.New("the segment copy ends before a marker")
 	}
 	s := r.store
 	s.writing.Lock()

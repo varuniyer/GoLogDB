@@ -222,7 +222,7 @@ func TestOpeningAnUncompactedLogRebuildsTheTable(t *testing.T) {
 	}
 }
 
-// TestFollowerTablesEqualTheirOwnLogs pulls into a follower through records and through a replacement
+// TestFollowerTablesEqualTheirOwnLogs pulls into a follower through records and through a segment copy
 // after a compaction, and requires the follower's table to equal the one that its log gives.
 func TestFollowerTablesEqualTheirOwnLogs(t *testing.T) {
 	withDeletedKeysCap(t, 5)
@@ -252,7 +252,7 @@ func TestFollowerTablesEqualTheirOwnLogs(t *testing.T) {
 		}
 	}
 	if follower.segment != 1 {
-		t.Fatalf("the follower stayed at segment %d, so no replacement ran", follower.segment)
+		t.Fatalf("the follower stayed at segment %d, so no segment copy ran", follower.segment)
 	}
 }
 

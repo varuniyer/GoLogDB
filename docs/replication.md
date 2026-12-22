@@ -61,7 +61,7 @@ With F followers, the follower with the highest sequence number among any F - N 
 
 A follower that restarts leaves the count when its connection ends, and it counts again after it caught up, so writes get status 10 meanwhile when it is the only follower. The writes that the primary acknowledged before a restart are on the followers already.
 
-A compaction of the primary writes a new segment, which a follower receives into a temporary file. The follower's stored log stays the old segment until the replacement finishes, so its reported sequence number stays where it was and each write that arrives meanwhile waits. Writes get status 11 when the replacement takes longer than `-synchronous-timeout`. The replacement transfers the live data once, so it takes about the live bytes over the link's rate plus the sync of the temporary file. An operator sets `-synchronous-timeout` above that time for the store's size.
+A compaction of the primary writes a new segment, which a follower receives into a temporary file. The follower's stored log stays the old segment until the segment copy finishes, so its reported sequence number stays where it was and each write that arrives meanwhile waits. Writes get status 11 when the segment copy takes longer than `-synchronous-timeout`. The segment copy transfers the live data once, so it takes about the live bytes over the link's rate plus the sync of the temporary file. An operator sets `-synchronous-timeout` above that time for the store's size.
 
 ## The Role File
 

@@ -9,7 +9,7 @@ import (
 )
 
 // pull copies what the primary holds into the follower through ReadLog and AppendLog in chunks of at most
-// most bytes, and through a replacement when the primary's segment changed. A replacement that the primary's
+// most bytes, and through a segment copy when the primary's segment changed. A segment copy that the primary's
 // next compaction outdates is dropped, and the next round starts another.
 func pull(primary, follower *Store, most int) error {
 	for range 100000 {
@@ -25,30 +25,30 @@ func pull(primary, follower *Store, most int) error {
 		case LogDiverged:
 			return errors.New("the follower's log belongs to another history than the primary's")
 		case LogSegmentGone:
-			replacement, err := follower.BeginReplacement(read.Segment)
+			segmentCopy, err := follower.BeginSegmentCopy(read.Segment)
 			if err != nil {
 				return err
 			}
-			for !replacement.Complete() {
-				_, size, tail := replacement.Position()
+			for !segmentCopy.Complete() {
+				_, size, tail := segmentCopy.Position()
 				part, err := primary.ReadLog(read.Segment, size, tail, most)
 				if err != nil || part.State != LogData || len(part.Data) == 0 {
-					replacement.Abort()
+					segmentCopy.Abort()
 					if err == nil && part.State != LogSegmentGone {
-						err = fmt.Errorf("the primary answered state %d with %d bytes before the replacement was complete", part.State, len(part.Data))
+						err = fmt.Errorf("the primary answered state %d with %d bytes before the segment copy was complete", part.State, len(part.Data))
 					}
 					if err != nil {
 						return err
 					}
 					break
 				}
-				if err := replacement.Append(part.Data); err != nil {
-					replacement.Abort()
+				if err := segmentCopy.Append(part.Data); err != nil {
+					segmentCopy.Abort()
 					return err
 				}
 			}
-			if replacement.Complete() {
-				if err := replacement.Finish(); err != nil {
+			if segmentCopy.Complete() {
+				if err := segmentCopy.Finish(); err != nil {
 					return err
 				}
 			}
@@ -67,7 +67,7 @@ func pull(primary, follower *Store, most int) error {
 // TestFollowerEqualsPrimary pulls after each step of a workload, in chunks of several sizes, and requires
 // the follower's contents, sequence number, and log bytes to equal the primary's and to survive a restart.
 func TestFollowerEqualsPrimary(t *testing.T) {
-	replacements := 0
+	segmentCopies := 0
 	for seed := uint64(1); seed <= 3; seed++ {
 		for _, most := range []int{1, 100, 1 << 20} {
 			pm, fm := newMemoryFileSystem(nil), newMemoryFileSystem(nil)
@@ -87,7 +87,7 @@ func TestFollowerEqualsPrimary(t *testing.T) {
 				if err := pull(primary, follower, most); err != nil {
 					t.Fatalf("workload %d, chunks of %d, step %d (%s): %v", seed, most, i, st.name, err)
 				}
-				replacements += int(follower.segment - segment)
+				segmentCopies += int(follower.segment - segment)
 				if i%5 == 4 {
 					follower.Close()
 					if follower, err = openGuarded(fm, "f"); err != nil {
@@ -104,10 +104,10 @@ func TestFollowerEqualsPrimary(t *testing.T) {
 			}
 		}
 	}
-	if replacements == 0 {
+	if segmentCopies == 0 {
 		t.Fatal("no compaction made a follower take a new segment")
 	}
-	t.Logf("The followers took %d new segments after compactions of the primary.", replacements)
+	t.Logf("The followers took %d new segments after compactions of the primary.", segmentCopies)
 }
 
 // TestAppendLogRefusesWhatItCannotVerify gives a follower chunks that break each check and requires that
@@ -182,9 +182,9 @@ func TestAppendLogWritesOneRecordPerSync(t *testing.T) {
 	}
 }
 
-// TestReplacement checks the steps of a replacement: it is incomplete until the first marker, Finish
+// TestSegmentCopy checks the steps of a segment copy: it is incomplete until the first marker, Finish
 // refuses it then, Abort removes its file, and a finished one leaves a single segment.
-func TestReplacement(t *testing.T) {
+func TestSegmentCopy(t *testing.T) {
 	pm, fm := newMemoryFileSystem(nil), newMemoryFileSystem(nil)
 	primary, _ := openOn(pm, "d")
 	follower, _ := openOn(fm, "f")
@@ -199,29 +199,29 @@ func TestReplacement(t *testing.T) {
 	if read.State != LogSegmentGone {
 		t.Fatalf("the old segment answers state %d", read.State)
 	}
-	replacement, err := follower.BeginReplacement(read.Segment)
+	segmentCopy, err := follower.BeginSegmentCopy(read.Segment)
 	if err != nil {
 		t.Fatal(err)
 	}
 	first, _ := primary.ReadLog(read.Segment, 0, nil, 1)
-	if err := replacement.Append(first.Data); err != nil || replacement.Complete() {
-		t.Fatalf("the first record of the base appended with %v and left Complete as %v", err, replacement.Complete())
+	if err := segmentCopy.Append(first.Data); err != nil || segmentCopy.Complete() {
+		t.Fatalf("the first record of the base appended with %v and left Complete as %v", err, segmentCopy.Complete())
 	}
-	if err := replacement.Finish(); err == nil {
-		t.Fatal("Finish took a replacement that ends before the first marker")
+	if err := segmentCopy.Finish(); err == nil {
+		t.Fatal("Finish took a segment copy that ends before the first marker")
 	}
-	replacement.Abort()
+	segmentCopy.Abort()
 	if _, held := fm.volatile()["00000001.log.tmp"]; held {
 		t.Fatal("Abort left the temporary file")
 	}
 	if got, _ := contents(follower); len(got) != 20 || follower.segment != 0 {
-		t.Fatal("an aborted replacement changed the follower")
+		t.Fatal("an aborted segment copy changed the follower")
 	}
 	if err := pull(primary, follower, 500); err != nil {
 		t.Fatal(err)
 	}
 	names := fm.volatile()
 	if _, held := names["00000000.log"]; held || len(names) != 2 || follower.segment != 1 {
-		t.Fatalf("after the replacement the follower's files are %d and its segment is %d", len(names), follower.segment)
+		t.Fatalf("after the segment copy the follower's files are %d and its segment is %d", len(names), follower.segment)
 	}
 }

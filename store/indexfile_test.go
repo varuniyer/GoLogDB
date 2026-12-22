@@ -522,7 +522,7 @@ func FuzzIndexFile(f *testing.F) {
 	})
 }
 
-// TestFollowerWritesItsOwnIndexFile receives a primary's segment with AppendLog and a replacement, and requires
+// TestFollowerWritesItsOwnIndexFile receives a primary's segment with AppendLog and a segment copy, and requires
 // each to leave an index file that equals a replay.
 func TestFollowerWritesItsOwnIndexFile(t *testing.T) {
 	primaryMemory := newMemoryFileSystem(nil)
@@ -556,14 +556,14 @@ func TestFollowerWritesItsOwnIndexFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	replacement, err := reopened.BeginReplacement(1)
+	segmentCopy, err := reopened.BeginSegmentCopy(1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := replacement.Append(primaryMemory.volatile()["00000001.log"]); err != nil {
+	if err := segmentCopy.Append(primaryMemory.volatile()["00000001.log"]); err != nil {
 		t.Fatal(err)
 	}
-	if err := replacement.Finish(); err != nil {
+	if err := segmentCopy.Finish(); err != nil {
 		t.Fatal(err)
 	}
 	files := reopened.files.(*memoryFileSystem).volatile()
@@ -573,9 +573,9 @@ func TestFollowerWritesItsOwnIndexFile(t *testing.T) {
 	}
 	sort.Strings(names)
 	if !slices.Equal(names, []string{"00000001" + indexFileSuffix, "00000001.log"}) {
-		t.Fatalf("the replacement left %v", names)
+		t.Fatalf("the segment copy left %v", names)
 	}
 	if !openedBothWays(t, files) {
-		t.Error("the replacement's index file was not used")
+		t.Error("the segment copy's index file was not used")
 	}
 }

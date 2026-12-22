@@ -73,18 +73,18 @@ const (
 	reportAfterAppend rule = iota
 	// reportBeforeAppend reports the sequence number of a chunk before AppendLog writes it.
 	reportBeforeAppend
-	// reportReplacementPosition reports the sequence number of a replacement's temporary file.
-	reportReplacementPosition
+	// reportSegmentCopyPosition reports the sequence number of a segment copy's temporary file.
+	reportSegmentCopyPosition
 	// acknowledgeAtCommit acknowledges each commit as the primary's commit returns.
 	acknowledgeAtCommit
 )
 
-// A simulatedFollower is a follower store on a disk of its own, with the replacement that it receives.
+// A simulatedFollower is a follower store on a disk of its own, with the segment copy that it receives.
 type simulatedFollower struct {
 	memory      *memoryFileSystem
 	store       *Store
 	identity    FollowerIdentity
-	replacement *Replacement
+	segmentCopy *SegmentCopy
 }
 
 // A followedCommit is a commit that changed the primary's store. It holds the commit's sequence number, the model
@@ -213,36 +213,36 @@ func (x *run) advanceClock() {
 	x.record()
 }
 
-// stepFollower lets a follower take one chunk of the primary's log, or one chunk of a replacement.
+// stepFollower lets a follower take one chunk of the primary's log, or one chunk of a segment copy.
 func (x *run) stepFollower(f *simulatedFollower) {
 	n := x.chunks
 	x.chunks++
 	if x.schedule.chunk(n) == isLost {
 		return
 	}
-	if f.replacement != nil {
-		replacement := f.replacement
-		_, size, tail := replacement.Position()
-		part, err := x.primary.ReadLog(replacement.segment, size, tail, 200)
+	if f.segmentCopy != nil {
+		segmentCopy := f.segmentCopy
+		_, size, tail := segmentCopy.Position()
+		part, err := x.primary.ReadLog(segmentCopy.segment, size, tail, 200)
 		if err != nil {
 			x.t.Fatal(err)
 		}
 		if part.State != LogData || len(part.Data) == 0 {
-			replacement.Abort()
-			f.replacement = nil
+			segmentCopy.Abort()
+			f.segmentCopy = nil
 			return
 		}
-		if err := replacement.Append(part.Data); err != nil {
+		if err := segmentCopy.Append(part.Data); err != nil {
 			x.t.Fatal(err)
 		}
-		if x.rule == reportReplacementPosition {
-			x.sendReport(f, replacement.sequence)
+		if x.rule == reportSegmentCopyPosition {
+			x.sendReport(f, segmentCopy.sequence)
 		}
-		if replacement.Complete() {
-			if err := replacement.Finish(); err != nil {
+		if segmentCopy.Complete() {
+			if err := segmentCopy.Finish(); err != nil {
 				x.t.Fatal(err)
 			}
-			f.replacement = nil
+			f.segmentCopy = nil
 			x.reportStored(f)
 		}
 		return
@@ -260,7 +260,7 @@ func (x *run) stepFollower(f *simulatedFollower) {
 		x.t.Fatal("a follower's log diverged from the primary's")
 	case LogSegmentGone:
 		var err error
-		if f.replacement, err = f.store.BeginReplacement(read.Segment); err != nil {
+		if f.segmentCopy, err = f.store.BeginSegmentCopy(read.Segment); err != nil {
 			x.t.Fatal(err)
 		}
 		return
@@ -422,9 +422,9 @@ func TestSynchronousPowerCutPoints(t *testing.T) {
 func TestSynchronousPowerCutPointsFindLoss(t *testing.T) {
 	prompt := schedules(1)[0]
 	for name, wrong := range map[string]rule{
-		"acknowledging at the primary's commit":    acknowledgeAtCommit,
-		"reporting a chunk before it is appended":  reportBeforeAppend,
-		"reporting a replacement's temporary file": reportReplacementPosition,
+		"acknowledging at the primary's commit":     acknowledgeAtCommit,
+		"reporting a chunk before it is appended":   reportBeforeAppend,
+		"reporting a segment copy's temporary file": reportSegmentCopyPosition,
 	} {
 		violations := 0
 		for seed := uint64(1); seed <= 3 && violations == 0; seed++ {
@@ -527,9 +527,9 @@ func TestPromotingOneFixedFollowerOfTwoLosesAcknowledgedWrites(t *testing.T) {
 	t.Logf("%d event states lost an acknowledged write when one follower of two was promoted alone.", lost)
 }
 
-// TestAReplacementAcknowledgesNothingBeforeItFinishes requires that, while a follower receives a replacement, its
+// TestASegmentCopyAcknowledgesNothingBeforeItFinishes requires that, while a follower receives a segment copy, its
 // reports stay at the sequence number of its stored log.
-func TestAReplacementAcknowledgesNothingBeforeItFinishes(t *testing.T) {
+func TestASegmentCopyAcknowledgesNothingBeforeItFinishes(t *testing.T) {
 	x := newRun(t, 1, 1, reportAfterAppend, schedules(1)[0], func(m *memoryFileSystem) fileSystem { return m })
 	f := x.followers[0]
 	for i := range 30 {
@@ -537,7 +537,7 @@ func TestAReplacementAcknowledgesNothingBeforeItFinishes(t *testing.T) {
 	}
 	x.drain()
 	x.advance([]step{{name: "compact"}, {name: "commit", changes: []change{{key: "after", value: []byte("x")}}}})
-	// The primary's new commit sits above the replacement, so the commit cannot be acknowledged until Finish ran.
+	// The primary's new commit sits above the segment copy, so the commit cannot be acknowledged until Finish ran.
 	if x.commits[len(x.commits)-1].acknowledged && f.store.segment == 0 {
 		t.Fatal("a commit was acknowledged while the follower still held the old segment")
 	}
@@ -549,6 +549,6 @@ func TestAReplacementAcknowledgesNothingBeforeItFinishes(t *testing.T) {
 		}
 	}
 	if f.store.segment == 0 {
-		t.Fatal("the follower never finished the replacement")
+		t.Fatal("the follower never finished the segment copy")
 	}
 }

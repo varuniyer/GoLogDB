@@ -64,7 +64,7 @@ func TestCredentialsChangeWhileTheServerRuns(t *testing.T) {
 	}
 	one = login(t, address, nil, "one", "second")
 	if value, _, _ := one.get(t, "k"); value != "kept" {
-		t.Fatalf("after the replacement k holds %q", value)
+		t.Fatalf("after the segment copy k holds %q", value)
 	}
 	if f := admin.must(t, statusOK, []byte{operationListCredentials}); f.uint32() != 2 || string(f.bytes()) != "one" || string(f.bytes()) != "two" || len(f.rest) != 0 {
 		t.Fatal("the list holds other names than one and two")

@@ -316,7 +316,7 @@ func (f *follower) connect(ctx context.Context) error {
 			if received.segment <= position.Segment {
 				return fatalError{fmt.Errorf("the primary's segment is %d, which is older than or equal to the follower's %d", received.segment, position.Segment)}
 			}
-			if err := f.replace(ctx, call, received.segment); err != nil {
+			if err := f.copySegment(ctx, call, received.segment); err != nil {
 				return err
 			}
 		default:
@@ -352,7 +352,7 @@ func (f *follower) ask(call func([]byte, uint32) ([]byte, error), segment uint32
 	body := streamRequest(segment, offset, tail)
 	var stored uint64
 	if f.synchronous {
-		// The stored log stays the old segment's until a replacement finishes, so a replacement's offsets claim nothing.
+		// The stored log stays the old segment's until a segment copy finishes, so a segment copy's offsets claim nothing.
 		position, err := f.store.LogPosition()
 		if err != nil {
 			return answer{}, fatalError{err}
@@ -397,37 +397,37 @@ func (f *follower) record(state synchronousState) {
 	f.reported, f.recorded = state, true
 }
 
-// replace receives the primary's segment from its start into a replacement and swaps it in at the first
-// marker. It returns to the caller when the primary compacts again, which starts the replacement over.
-func (f *follower) replace(ctx context.Context, call func([]byte, uint32) ([]byte, error), segment uint32) error {
-	replacement, err := f.store.BeginReplacement(segment)
+// copySegment receives the primary's segment from its start into a segment copy and swaps it in at the first
+// marker. It returns to the caller when the primary compacts again, which starts the segment copy over.
+func (f *follower) copySegment(ctx context.Context, call func([]byte, uint32) ([]byte, error), segment uint32) error {
+	segmentCopy, err := f.store.BeginSegmentCopy(segment)
 	if err != nil {
 		return fatalError{err}
 	}
-	for !replacement.Complete() && ctx.Err() == nil {
-		_, size, tail := replacement.Position()
+	for !segmentCopy.Complete() && ctx.Err() == nil {
+		_, size, tail := segmentCopy.Position()
 		received, err := f.ask(call, segment, uint64(size), tail)
 		if err != nil {
-			replacement.Abort()
+			segmentCopy.Abort()
 			return err
 		}
 		if received.state != store.LogData || len(received.data) == 0 {
-			replacement.Abort()
+			segmentCopy.Abort()
 			if received.state == store.LogSegmentGone {
 				return nil
 			}
 			return fatalError{fmt.Errorf("the primary's segment %d answered state %d with %d bytes before its first marker", segment, received.state, len(received.data))}
 		}
-		if err := replacement.Append(received.data); err != nil {
-			replacement.Abort()
+		if err := segmentCopy.Append(received.data); err != nil {
+			segmentCopy.Abort()
 			return fatalError{err}
 		}
 	}
-	if !replacement.Complete() {
-		replacement.Abort()
+	if !segmentCopy.Complete() {
+		segmentCopy.Abort()
 		return ctx.Err()
 	}
-	if err := replacement.Finish(); err != nil {
+	if err := segmentCopy.Finish(); err != nil {
 		return fatalError{err}
 	}
 	return f.server.reloadCredentials()
