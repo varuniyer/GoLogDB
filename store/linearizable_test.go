@@ -58,14 +58,14 @@ func linearizable(t *testing.T, store *Store, clients, each int) {
 			for range each {
 				request := keyValueInput{key: fmt.Sprintf("key%d", random.IntN(4)), value: fmt.Sprint(random.IntN(5)), conditionValue: fmt.Sprint(random.IntN(5))}
 				request.operation = []string{"get", "get", "put", "delete", "conditional put"}[random.IntN(5)]
-				var reply keyValueOutput
+				var answer keyValueOutput
 				var err error
 				called := time.Since(started).Nanoseconds()
 				switch request.operation {
 				case "get":
 					err = store.View(func(reader Reader) error {
 						value, _, found, err := reader.Get([]byte(request.key))
-						reply.value, reply.found = string(value), found
+						answer.value, answer.found = string(value), found
 						return err
 					})
 				case "put":
@@ -74,7 +74,7 @@ func linearizable(t *testing.T, store *Store, clients, each int) {
 					err = commitStep(store, step{changes: []change{{key: request.key, isDelete: true}}})
 				default:
 					err = commitStep(store, step{changes: []change{{key: request.key, value: []byte(request.value)}}, condition: &valueCondition{key: request.key, value: request.conditionValue}})
-					if reply.applied = err == nil; err == errCondition {
+					if answer.applied = err == nil; err == errCondition {
 						err = nil
 					}
 				}
@@ -84,7 +84,7 @@ func linearizable(t *testing.T, store *Store, clients, each int) {
 					return
 				}
 				mutex.Lock()
-				history = append(history, porcupine.Operation{ClientId: clientNumber, Input: request, Call: called, Output: reply, Return: returned})
+				history = append(history, porcupine.Operation{ClientId: clientNumber, Input: request, Call: called, Output: answer, Return: returned})
 				mutex.Unlock()
 			}
 		}()
@@ -107,10 +107,10 @@ func linearizable(t *testing.T, store *Store, clients, each int) {
 		},
 		Init: func() any { return keyValueState{} },
 		Step: func(state, call, result any) (bool, any) {
-			held, request, reply := state.(keyValueState), call.(keyValueInput), result.(keyValueOutput)
+			held, request, answer := state.(keyValueState), call.(keyValueInput), result.(keyValueOutput)
 			switch request.operation {
 			case "get":
-				return reply.found == held.found && (!held.found || reply.value == held.value), held
+				return answer.found == held.found && (!held.found || answer.value == held.value), held
 			case "put":
 				return true, keyValueState{request.value, true}
 			case "delete":
@@ -118,9 +118,9 @@ func linearizable(t *testing.T, store *Store, clients, each int) {
 			}
 			// A conditional put takes effect only when the key holds the conditionValue value.
 			if held.found && held.value == request.conditionValue {
-				return reply.applied, keyValueState{request.value, true}
+				return answer.applied, keyValueState{request.value, true}
 			}
-			return !reply.applied, held
+			return !answer.applied, held
 		},
 	}, history, 2*time.Minute)
 	if result != porcupine.Ok {
@@ -180,14 +180,14 @@ func rangeLinearizable(t *testing.T, store *Store, clients, each int) {
 				request := rangeInput{key: fmt.Sprint("key", random.IntN(8)), value: fmt.Sprint(random.IntN(5)), end: fmt.Sprint("key", random.IntN(9)), hasEnd: random.IntN(3) > 0,
 					reverse: random.IntN(2) == 0, limit: []int{1, 2, 3, 100}[random.IntN(4)]}
 				request.operation = []string{"get", "get", "put", "put", "put", "delete", "scan", "scan", "scan", "delete range"}[random.IntN(10)]
-				var reply rangeOutput
+				var answer rangeOutput
 				var err error
 				called := time.Since(started).Nanoseconds()
 				switch request.operation {
 				case "get":
 					err = store.View(func(reader Reader) error {
 						value, _, found, err := reader.Get([]byte(request.key))
-						reply.value, reply.found = string(value), found
+						answer.value, answer.found = string(value), found
 						return err
 					})
 				case "put":
@@ -198,16 +198,16 @@ func rangeLinearizable(t *testing.T, store *Store, clients, each int) {
 					err = store.View(func(reader Reader) error {
 						entries, more, err := reader.Scan(Range{Start: []byte(request.key), End: []byte(request.end), HasEnd: request.hasEnd, Reverse: request.reverse}, false, request.limit)
 						for _, entry := range entries {
-							reply.entries += fmt.Sprintf("%s=%s ", entry.Key, entry.Value)
+							answer.entries += fmt.Sprintf("%s=%s ", entry.Key, entry.Value)
 						}
-						reply.more = more
+						answer.more = more
 						return err
 					})
 				default:
 					err = store.Update(func(transaction *Transaction) error {
 						var last []byte
-						reply.deleted, last, reply.more = transaction.DeleteRange(Range{Start: []byte(request.key), End: []byte(request.end), HasEnd: request.hasEnd}, request.limit)
-						reply.last = string(last)
+						answer.deleted, last, answer.more = transaction.DeleteRange(Range{Start: []byte(request.key), End: []byte(request.end), HasEnd: request.hasEnd}, request.limit)
+						answer.last = string(last)
 						return nil
 					})
 				}
@@ -217,7 +217,7 @@ func rangeLinearizable(t *testing.T, store *Store, clients, each int) {
 					return
 				}
 				mutex.Lock()
-				history = append(history, porcupine.Operation{ClientId: clientNumber, Input: request, Call: called, Output: reply, Return: returned})
+				history = append(history, porcupine.Operation{ClientId: clientNumber, Input: request, Call: called, Output: answer, Return: returned})
 				mutex.Unlock()
 			}
 		}()
@@ -226,11 +226,11 @@ func rangeLinearizable(t *testing.T, store *Store, clients, each int) {
 	model := porcupine.Model{
 		Init: func() any { return rangeState{} },
 		Step: func(state, call, result any) (bool, any) {
-			held, request, reply := state.(rangeState), call.(rangeInput), result.(rangeOutput)
+			held, request, answer := state.(rangeState), call.(rangeInput), result.(rangeOutput)
 			number := int(request.key[3] - '0')
 			switch request.operation {
 			case "get":
-				return reply.found == held[number].found && (!held[number].found || reply.value == held[number].value), held
+				return answer.found == held[number].found && (!held[number].found || answer.value == held[number].value), held
 			case "put":
 				held[number] = keyValueState{request.value, true}
 				return true, held
@@ -255,15 +255,15 @@ func rangeLinearizable(t *testing.T, store *Store, clients, each int) {
 				for _, member := range chosen {
 					entries += fmt.Sprintf("key%d=%s ", member, held[member].value)
 				}
-				return reply.entries == entries && reply.more == (len(members) > len(chosen)), held
+				return answer.entries == entries && answer.more == (len(members) > len(chosen)), held
 			}
-			if reply.deleted != len(chosen) || reply.more != (len(members) > len(chosen)) {
+			if answer.deleted != len(chosen) || answer.more != (len(members) > len(chosen)) {
 				return false, held
 			}
 			for _, member := range chosen {
 				held[member] = keyValueState{}
 			}
-			return reply.last == "" && len(chosen) == 0 || len(chosen) > 0 && reply.last == fmt.Sprint("key", chosen[len(chosen)-1]), held
+			return answer.last == "" && len(chosen) == 0 || len(chosen) > 0 && answer.last == fmt.Sprint("key", chosen[len(chosen)-1]), held
 		},
 	}
 	result := porcupine.CheckOperationsTimeout(model, history, 2*time.Minute)
@@ -273,9 +273,9 @@ func rangeLinearizable(t *testing.T, store *Store, clients, each int) {
 	t.Logf("%d clients ran %d operations, and porcupine's verdict is %v.", clients, len(history), result)
 	// A history in which one scan lists a key that the test added must fail, which shows that the model can refuse.
 	for i, entry := range history {
-		if answered := entry.Output.(rangeOutput); entry.Input.(rangeInput).operation == "scan" && answered.entries != "" {
-			answered.entries += "key9=0 "
-			history[i].Output = answered
+		if answer := entry.Output.(rangeOutput); entry.Input.(rangeInput).operation == "scan" && answer.entries != "" {
+			answer.entries += "key9=0 "
+			history[i].Output = answer
 			break
 		}
 	}
