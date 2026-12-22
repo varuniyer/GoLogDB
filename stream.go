@@ -13,7 +13,7 @@ import (
 func (s *server) stream(r *request, followed *followerConnection) []byte {
 	var state byte
 	acknowledgments := s.acknowledgments.Load()
-	if r.operation == opStreamSynchronous && acknowledgments != nil {
+	if r.operation == operationStreamSynchronous && acknowledgments != nil {
 		committed, err := s.committed()
 		if err != nil {
 			return refusal(err)
@@ -39,7 +39,7 @@ func (s *server) stream(r *request, followed *followerConnection) []byte {
 	reply := binary.BigEndian.AppendUint32([]byte{statusOK, read.State}, read.Segment)
 	reply = binary.BigEndian.AppendUint64(binary.BigEndian.AppendUint64(reply, uint64(read.Size)), read.Sequence)
 	reply = appendBytes(reply, read.Data)
-	if r.operation == opStreamSynchronous {
+	if r.operation == operationStreamSynchronous {
 		var required, counted int
 		if acknowledgments != nil {
 			required, counted = acknowledgments.Required(), acknowledgments.CountInSync()

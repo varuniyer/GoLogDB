@@ -15,19 +15,19 @@ import (
 type action int
 
 const (
-	opCreate action = iota
-	opWrite
-	opTruncate
-	opSync
-	opSyncFail
-	opRename
-	opRemove
-	opSyncDirectory
+	actionCreate action = iota
+	actionWrite
+	actionTruncate
+	actionSync
+	actionSyncFail
+	actionRename
+	actionRemove
+	actionSyncDirectory
 )
 
-var opNames = [...]string{"create", "write", "truncate", "sync", "syncfail", "rename", "remove", "syncdir"}
+var actionNames = [...]string{"create", "write", "truncate", "sync", "syncfail", "rename", "remove", "syncdir"}
 
-type op struct {
+type operation struct {
 	action action
 	inode  int
 	name   string
@@ -37,20 +37,20 @@ type op struct {
 	size   int64
 }
 
-func (o op) String() string {
+func (o operation) String() string {
 	switch o.action {
-	case opWrite:
+	case actionWrite:
 		return fmt.Sprintf("write(inode %d, offset %d, %d bytes)", o.inode, o.offset, len(o.data))
-	case opTruncate:
+	case actionTruncate:
 		return fmt.Sprintf("truncate(inode %d, %d)", o.inode, o.size)
-	case opRename:
+	case actionRename:
 		return fmt.Sprintf("rename(%s, %s, inode %d)", o.name, o.to, o.inode)
-	case opCreate, opRemove:
-		return fmt.Sprintf("%s(%s, inode %d)", opNames[o.action], o.name, o.inode)
-	case opSync, opSyncFail:
-		return fmt.Sprintf("%s(inode %d)", opNames[o.action], o.inode)
+	case actionCreate, actionRemove:
+		return fmt.Sprintf("%s(%s, inode %d)", actionNames[o.action], o.name, o.inode)
+	case actionSync, actionSyncFail:
+		return fmt.Sprintf("%s(inode %d)", actionNames[o.action], o.inode)
 	}
-	return opNames[o.action]
+	return actionNames[o.action]
 }
 
 type inode struct {
@@ -86,7 +86,7 @@ type memFS struct {
 	names      map[string]*inode
 	initial    map[string][]byte
 	next       int
-	operations []op
+	operations []operation
 	counts     map[string]int
 	inject     func(call) *fault
 	fired      []call
@@ -134,7 +134,7 @@ func (m *memFS) begin(name string, target *inode) *fault {
 	return nil
 }
 
-func (m *memFS) record(o op) {
+func (m *memFS) record(o operation) {
 	m.operations = append(m.operations, o)
 	if m.cutting && len(m.operations) >= m.cutAt {
 		m.stopped = true
@@ -194,10 +194,10 @@ func (m *memFS) OpenFile(name string, flag int, mode os.FileMode) (file, error) 
 		at = &inode{id: m.next}
 		m.next++
 		m.names[base] = at
-		m.record(op{action: opCreate, inode: at.id, name: base})
+		m.record(operation{action: actionCreate, inode: at.id, name: base})
 	} else if flag&os.O_TRUNC != 0 && len(at.data) > 0 {
 		at.data = nil
-		m.record(op{action: opTruncate, inode: at.id})
+		m.record(operation{action: actionTruncate, inode: at.id})
 	}
 	return &memFile{m: m, at: at, name: base}, nil
 }
@@ -216,7 +216,7 @@ func (m *memFS) Rename(from, to string) error {
 	}
 	delete(m.names, from)
 	m.names[to] = at
-	m.record(op{action: opRename, inode: at.id, name: from, to: to})
+	m.record(operation{action: actionRename, inode: at.id, name: from, to: to})
 	if injected != nil {
 		return injected.err
 	}
@@ -235,7 +235,7 @@ func (m *memFS) Remove(name string) error {
 		return os.ErrNotExist
 	}
 	delete(m.names, base)
-	m.record(op{action: opRemove, inode: at.id, name: base})
+	m.record(operation{action: actionRemove, inode: at.id, name: base})
 	return nil
 }
 
@@ -259,7 +259,7 @@ func (m *memFS) SyncDirectory(directory string) error {
 	if injected := m.begin("syncdir", nil); injected != nil {
 		return injected.err
 	}
-	m.record(op{action: opSyncDirectory})
+	m.record(operation{action: actionSyncDirectory})
 	return nil
 }
 
@@ -318,7 +318,7 @@ func (f *memFile) Write(from []byte) (int, error) {
 	}
 	if len(from) > 0 {
 		f.at.data = writeAt(f.at.data, f.offset, from)
-		f.m.record(op{action: opWrite, inode: f.at.id, offset: f.offset, data: append([]byte(nil), from...)})
+		f.m.record(operation{action: actionWrite, inode: f.at.id, offset: f.offset, data: append([]byte(nil), from...)})
 		f.offset += int64(len(from))
 	}
 	if injected != nil {
@@ -353,14 +353,14 @@ func (f *memFile) Sync() error {
 	if injected := f.m.begin("sync", f.at); injected != nil {
 		if injected.err != errPowerCut {
 			f.at.syncFailed = true
-			f.m.record(op{action: opSyncFail, inode: f.at.id})
+			f.m.record(operation{action: actionSyncFail, inode: f.at.id})
 		}
 		return injected.err
 	}
 	if f.at.syncFailed {
 		f.m.retried = append(f.m.retried, f.name)
 	}
-	f.m.record(op{action: opSync, inode: f.at.id})
+	f.m.record(operation{action: actionSync, inode: f.at.id})
 	return nil
 }
 
@@ -377,7 +377,7 @@ func (f *memFile) Truncate(size int64) error {
 		return nil
 	}
 	f.at.data = resize(f.at.data, size)
-	f.m.record(op{action: opTruncate, inode: f.at.id, size: size})
+	f.m.record(operation{action: actionTruncate, inode: f.at.id, size: size})
 	return nil
 }
 

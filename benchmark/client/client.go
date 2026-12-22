@@ -102,7 +102,7 @@ func DialCounting(address string, cfg *tls.Config, name, password string, counts
 
 func (c *Conn) Close() error { return c.c.Close() }
 
-func (c *Conn) begin(op byte) []byte { return append(c.request[:0], 0, 0, 0, 0, op) }
+func (c *Conn) begin(operation byte) []byte { return append(c.request[:0], 0, 0, 0, 0, operation) }
 
 func appendBytes(b, v []byte) []byte {
 	b = binary.BigEndian.AppendUint32(b, uint32(len(v)))

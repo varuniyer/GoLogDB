@@ -12,7 +12,7 @@ import (
 )
 
 type kvInput struct {
-	op, key, value, conditionValue string
+	operation, key, value, conditionValue string
 }
 
 type kvOutput struct {
@@ -57,11 +57,11 @@ func linearizable(t *testing.T, s *Store, clients, each int) {
 			random := rand.New(rand.NewPCG(uint64(client), 5))
 			for range each {
 				request := kvInput{key: fmt.Sprintf("key%d", random.IntN(4)), value: fmt.Sprint(random.IntN(5)), conditionValue: fmt.Sprint(random.IntN(5))}
-				request.op = []string{"get", "get", "put", "delete", "conditional put"}[random.IntN(5)]
+				request.operation = []string{"get", "get", "put", "delete", "conditional put"}[random.IntN(5)]
 				var reply kvOutput
 				var err error
 				called := time.Since(started).Nanoseconds()
-				switch request.op {
+				switch request.operation {
 				case "get":
 					err = s.View(func(r Reader) error {
 						value, _, found, err := r.Get([]byte(request.key))
@@ -108,7 +108,7 @@ func linearizable(t *testing.T, s *Store, clients, each int) {
 		Init: func() any { return kvState{} },
 		Step: func(state, call, result any) (bool, any) {
 			held, request, reply := state.(kvState), call.(kvInput), result.(kvOutput)
-			switch request.op {
+			switch request.operation {
 			case "get":
 				return reply.found == held.found && (!held.found || reply.value == held.value), held
 			case "put":
@@ -148,9 +148,9 @@ func TestLinearizableOnDisk(t *testing.T) {
 // A rangeInput is a request over the keys key0 to key7: a get, a put, a delete, a scan of a range,
 // or a range delete. A range without hasEnd has no end key.
 type rangeInput struct {
-	op, key, value, end string
-	hasEnd, reverse     bool
-	limit               int
+	operation, key, value, end string
+	hasEnd, reverse            bool
+	limit                      int
 }
 
 // A rangeOutput holds a get's value and found, a scan's entries and more, and a range delete's
@@ -179,11 +179,11 @@ func rangeLinearizable(t *testing.T, s *Store, clients, each int) {
 			for range each {
 				request := rangeInput{key: fmt.Sprint("key", random.IntN(8)), value: fmt.Sprint(random.IntN(5)), end: fmt.Sprint("key", random.IntN(9)), hasEnd: random.IntN(3) > 0,
 					reverse: random.IntN(2) == 0, limit: []int{1, 2, 3, 100}[random.IntN(4)]}
-				request.op = []string{"get", "get", "put", "put", "put", "delete", "scan", "scan", "scan", "delete range"}[random.IntN(10)]
+				request.operation = []string{"get", "get", "put", "put", "put", "delete", "scan", "scan", "scan", "delete range"}[random.IntN(10)]
 				var reply rangeOutput
 				var err error
 				called := time.Since(started).Nanoseconds()
-				switch request.op {
+				switch request.operation {
 				case "get":
 					err = s.View(func(r Reader) error {
 						value, _, found, err := r.Get([]byte(request.key))
@@ -228,7 +228,7 @@ func rangeLinearizable(t *testing.T, s *Store, clients, each int) {
 		Step: func(state, call, result any) (bool, any) {
 			held, request, reply := state.(rangeState), call.(rangeInput), result.(rangeOutput)
 			number := int(request.key[3] - '0')
-			switch request.op {
+			switch request.operation {
 			case "get":
 				return reply.found == held[number].found && (!held[number].found || reply.value == held[number].value), held
 			case "put":
@@ -239,7 +239,7 @@ func rangeLinearizable(t *testing.T, s *Store, clients, each int) {
 				return true, held
 			}
 			// A range delete runs in key order whatever the request's reverse field holds.
-			request.reverse = request.reverse && request.op == "scan"
+			request.reverse = request.reverse && request.operation == "scan"
 			var members []int
 			for number := range held {
 				if key := fmt.Sprint("key", number); held[number].found && key >= request.key && (!request.hasEnd || key < request.end) {
@@ -250,7 +250,7 @@ func rangeLinearizable(t *testing.T, s *Store, clients, each int) {
 				slices.Reverse(members)
 			}
 			chosen := members[:min(request.limit, len(members))]
-			if request.op == "scan" {
+			if request.operation == "scan" {
 				entries := ""
 				for _, member := range chosen {
 					entries += fmt.Sprintf("key%d=%s ", member, held[member].value)
@@ -273,7 +273,7 @@ func rangeLinearizable(t *testing.T, s *Store, clients, each int) {
 	t.Logf("%d clients ran %d operations, and porcupine's verdict is %v.", clients, len(history), result)
 	// A history in which one scan lists a key that the test added must fail, which shows that the model can refuse.
 	for i, entry := range history {
-		if answered := entry.Output.(rangeOutput); entry.Input.(rangeInput).op == "scan" && answered.entries != "" {
+		if answered := entry.Output.(rangeOutput); entry.Input.(rangeInput).operation == "scan" && answered.entries != "" {
 			answered.entries += "key9=0 "
 			history[i].Output = answered
 			break

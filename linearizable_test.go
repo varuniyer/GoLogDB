@@ -61,17 +61,17 @@ var kvModel = porcupine.Model{
 	Step: func(state, called, answered any) (bool, any) {
 		held, c, o := state.(kvState), called.(kvInput), answered.(kvOutput)
 		switch c.operation {
-		case opGet:
+		case operationGet:
 			return o.found == held.found && (!o.found || o.value == held.value && o.version == held.latest), held
-		case opPut:
+		case operationPut:
 			return o.version > held.latest, kvState{true, c.value, o.version}
-		case opDelete:
+		case operationDelete:
 			return o.version > held.latest, kvState{false, "", o.version}
-		case opPutReturningPrevious, opDeleteReturningPrevious:
+		case operationPutReturningPrevious, operationDeleteReturningPrevious:
 			if o.previous.found != held.found || o.previous.found && (o.previous.value != held.value || o.previous.latest != held.latest) {
 				return false, held
 			}
-			if c.operation == opDeleteReturningPrevious {
+			if c.operation == operationDeleteReturningPrevious {
 				return o.version > held.latest, kvState{false, "", o.version}
 			}
 			return o.version > held.latest, kvState{true, c.value, o.version}
@@ -100,22 +100,22 @@ func TestConcurrentClientsSeeALinearizableHistory(t *testing.T) {
 				running.Go(func() {
 					seen, seenValue := map[string]uint64{}, map[string]string{}
 					for i := range requestsOfEach {
-						called := kvInput{operation: []byte{opGet, opPut, opDelete, opTransaction, opTransaction, opTransaction, opTransaction, opPut, opPutReturningPrevious, opDeleteReturningPrevious}[random.IntN(10)], key: fmt.Sprint("k", random.IntN(4))}
+						called := kvInput{operation: []byte{operationGet, operationPut, operationDelete, operationTransaction, operationTransaction, operationTransaction, operationTransaction, operationPut, operationPutReturningPrevious, operationDeleteReturningPrevious}[random.IntN(10)], key: fmt.Sprint("k", random.IntN(4))}
 						var body []byte
 						switch called.operation {
-						case opGet:
+						case operationGet:
 							body = getRequest(called.key)
-						case opPut:
+						case operationPut:
 							called.value = fmt.Sprint(client, "-", i)
 							body = putRequest(called.key, called.value)
-						case opPutReturningPrevious:
+						case operationPutReturningPrevious:
 							called.value = fmt.Sprint(client, "-", i)
 							body = putReturningPreviousRequest(called.key, called.value)
-						case opDeleteReturningPrevious:
+						case operationDeleteReturningPrevious:
 							body = deleteReturningPreviousRequest(called.key)
-						case opDelete:
+						case operationDelete:
 							body = deleteRequest(called.key)
-						case opTransaction:
+						case operationTransaction:
 							called.value, called.expected = fmt.Sprint(client, "-", i), seen[called.key]
 							required := condition{key: []byte(called.key), version: called.expected}
 							if called.onValue = random.IntN(2) == 0; called.onValue {
@@ -135,14 +135,14 @@ func TestConcurrentClientsSeeALinearizableHistory(t *testing.T) {
 						f := fields{rest: reply[1:], whole: true}
 						answered := kvOutput{applied: reply[0] == statusOK}
 						switch {
-						case called.operation != opGet && answered.applied:
+						case called.operation != operationGet && answered.applied:
 							answered.version = f.uint64()
-							if called.operation == opPutReturningPrevious || called.operation == opDeleteReturningPrevious {
+							if called.operation == operationPutReturningPrevious || called.operation == operationDeleteReturningPrevious {
 								if answered.previous.found = f.byte() == 1; answered.previous.found {
 									answered.previous.latest, answered.previous.value = f.uint64(), string(f.bytes())
 								}
 							}
-						case called.operation == opGet && f.byte() == 1:
+						case called.operation == operationGet && f.byte() == 1:
 							answered.found, answered.version = true, f.uint64()
 							f.byte()
 							answered.value = string(f.bytes())
@@ -151,9 +151,9 @@ func TestConcurrentClientsSeeALinearizableHistory(t *testing.T) {
 							seen[called.key] = answered.version
 						}
 						switch {
-						case called.operation == opGet && answered.found:
+						case called.operation == operationGet && answered.found:
 							seenValue[called.key] = answered.value
-						case called.operation == opPut || called.operation == opPutReturningPrevious || called.operation == opTransaction && answered.applied:
+						case called.operation == operationPut || called.operation == operationPutReturningPrevious || called.operation == operationTransaction && answered.applied:
 							seenValue[called.key] = called.value
 						}
 						recording.Lock()
@@ -167,14 +167,14 @@ func TestConcurrentClientsSeeALinearizableHistory(t *testing.T) {
 			// make the counts below certain, whatever order the concurrent clients ran in.
 			alone, held, previous := login(t, address, sides[1], "one", "one password"), uint64(0), ""
 			for i := range 30 {
-				step := kvInput{operation: opTransaction, key: "k0", value: fmt.Sprint(clients, "-", i), expected: held, onValue: i%3 == 2, expectedValue: previous}
+				step := kvInput{operation: operationTransaction, key: "k0", value: fmt.Sprint(clients, "-", i), expected: held, onValue: i%3 == 2, expectedValue: previous}
 				required := condition{key: []byte(step.key), version: held}
 				if step.onValue {
 					required = condition{key: []byte(step.key), onValue: true, value: []byte(previous)}
 				}
 				body := transactionRequest([]condition{required}, []effect{{operation: effectPut, key: []byte(step.key), value: []byte(step.value)}})
 				if i%3 == 0 {
-					step.operation, body = opPut, putRequest(step.key, step.value)
+					step.operation, body = operationPut, putRequest(step.key, step.value)
 				}
 				sent := time.Since(start).Nanoseconds()
 				reply, err := alone.call(body)
@@ -187,7 +187,7 @@ func TestConcurrentClientsSeeALinearizableHistory(t *testing.T) {
 			}
 			applied, appliedOnValue := 0, 0
 			for _, entry := range history {
-				if entry.Input.(kvInput).operation == opTransaction && entry.Output.(kvOutput).applied {
+				if entry.Input.(kvInput).operation == operationTransaction && entry.Output.(kvOutput).applied {
 					applied++
 					if entry.Input.(kvInput).onValue {
 						appliedOnValue++
@@ -202,7 +202,7 @@ func TestConcurrentClientsSeeALinearizableHistory(t *testing.T) {
 			}
 			// A history with one answer changed must fail, which shows that the model can refuse.
 			for i, entry := range history {
-				if answered := entry.Output.(kvOutput); entry.Input.(kvInput).operation == opGet && answered.found {
+				if answered := entry.Output.(kvOutput); entry.Input.(kvInput).operation == operationGet && answered.found {
 					answered.version++
 					history[i].Output = answered
 					break
@@ -213,7 +213,7 @@ func TestConcurrentClientsSeeALinearizableHistory(t *testing.T) {
 			}
 			// Restore the get, and change the previous value of one write that returns it.
 			for i, entry := range history {
-				if answered := entry.Output.(kvOutput); entry.Input.(kvInput).operation == opGet && answered.found {
+				if answered := entry.Output.(kvOutput); entry.Input.(kvInput).operation == operationGet && answered.found {
 					answered.version--
 					history[i].Output = answered
 					break
@@ -222,7 +222,7 @@ func TestConcurrentClientsSeeALinearizableHistory(t *testing.T) {
 			returning, changed := 0, false
 			for i, entry := range history {
 				answered := entry.Output.(kvOutput)
-				if operation := entry.Input.(kvInput).operation; operation == opPutReturningPrevious || operation == opDeleteReturningPrevious {
+				if operation := entry.Input.(kvInput).operation; operation == operationPutReturningPrevious || operation == operationDeleteReturningPrevious {
 					if returning++; answered.previous.found && !changed {
 						answered.previous.value += "x"
 						history[i].Output, changed = answered, true
@@ -306,22 +306,22 @@ var rangeModel = porcupine.Model{
 			newest = max(newest, key.latest)
 		}
 		switch c.operation {
-		case opGet:
+		case operationGet:
 			current := held[keyNumber(c.key)]
 			return o.found == current.found && (!o.found || o.value == current.value && o.version == current.latest), held
-		case opPut:
+		case operationPut:
 			number := keyNumber(c.key)
 			ok := o.sequence > held[number].latest
 			held[number] = kvState{true, c.value, o.sequence}
 			return ok, held
-		case opDelete:
+		case operationDelete:
 			number := keyNumber(c.key)
 			ok := o.sequence > held[number].latest
 			held[number] = kvState{false, "", o.sequence}
 			return ok, held
-		case opSequence:
+		case operationSequence:
 			return o.sequence >= newest, held
-		case opTransaction:
+		case operationTransaction:
 			changed := false
 			for number, key := range rangeKeys {
 				changed = changed || key >= c.key && (!c.hasEnd || key < c.end) && held[number].latest > c.since
@@ -336,7 +336,7 @@ var rangeModel = porcupine.Model{
 			ok := o.sequence > held[number].latest
 			held[number] = kvState{true, c.value[2:], o.sequence}
 			return ok, held
-		case opRangeScan:
+		case operationRangeScan:
 			numbers := held.inRange(c, c.cursor)
 			shown := numbers[:min(int(c.limit), len(numbers))]
 			var keys, values []string
@@ -361,20 +361,20 @@ var rangeModel = porcupine.Model{
 
 // rangeRequest returns a random request of a client and the body that sends it.
 func rangeRequest(random *rand.Rand, client, i int) (rangeInput, []byte) {
-	called := rangeInput{operation: []byte{opGet, opGet, opPut, opPut, opPut, opDelete, opRangeScan, opRangeScan, opRangeScan, opRangeDelete}[random.IntN(10)], key: rangeKeys[random.IntN(8)]}
+	called := rangeInput{operation: []byte{operationGet, operationGet, operationPut, operationPut, operationPut, operationDelete, operationRangeScan, operationRangeScan, operationRangeScan, operationRangeDelete}[random.IntN(10)], key: rangeKeys[random.IntN(8)]}
 	ends := []string{"k1", "k3", "k5", "k8", "k0"}
 	called.end, called.hasEnd = ends[random.IntN(len(ends))], random.IntN(3) > 0
 	called.limit = []uint32{1, 2, 3, 100}[random.IntN(4)]
 	end := called.endKey()
 	switch called.operation {
-	case opGet:
+	case operationGet:
 		return called, getRequest(called.key)
-	case opPut:
+	case operationPut:
 		called.value = fmt.Sprint(client, "-", i)
 		return called, putRequest(called.key, called.value)
-	case opDelete:
+	case operationDelete:
 		return called, deleteRequest(called.key)
-	case opRangeScan:
+	case operationRangeScan:
 		called.flags = []byte{0, flagReverse, flagKeysOnly, flagResume, flagResume | flagReverse}[random.IntN(5)]
 		if called.flags&flagResume != 0 {
 			called.cursor = rangeKeys[random.IntN(8)]
@@ -387,15 +387,15 @@ func rangeRequest(random *rand.Rand, client, i int) (rangeInput, []byte) {
 // readRangeAnswer returns the model's view of a reply that the server sent for a request.
 func readRangeAnswer(called rangeInput, f *fields) (answered rangeOutput) {
 	switch called.operation {
-	case opGet:
+	case operationGet:
 		if answered.found = f.byte() == 1; answered.found {
 			answered.version = f.uint64()
 			f.byte()
 			answered.value = string(f.bytes())
 		}
-	case opPut, opDelete, opSequence, opTransaction:
+	case operationPut, operationDelete, operationSequence, operationTransaction:
 		answered.sequence = f.uint64()
-	case opRangeScan:
+	case operationRangeScan:
 		answered.sequence, answered.more = f.uint64(), f.byte() == 1
 		var keys, values []string
 		for count := f.uint32(); count > 0; count-- {
@@ -445,15 +445,15 @@ func TestConcurrentRangeOperationsSeeALinearizableHistory(t *testing.T) {
 	for _, entry := range history {
 		counts[entry.Input.(rangeInput).operation]++
 	}
-	if len(history) != clients*requestsOfEach || counts[opRangeScan] < 20 || counts[opRangeDelete] < 10 {
-		t.Fatalf("the history holds %d operations, %d range scans, and %d range deletes", len(history), counts[opRangeScan], counts[opRangeDelete])
+	if len(history) != clients*requestsOfEach || counts[operationRangeScan] < 20 || counts[operationRangeDelete] < 10 {
+		t.Fatalf("the history holds %d operations, %d range scans, and %d range deletes", len(history), counts[operationRangeScan], counts[operationRangeDelete])
 	}
 	if result := porcupine.CheckOperationsTimeout(rangeModel, history, 2*time.Minute); result != porcupine.Ok {
 		t.Fatalf("the model's verdict on the history of the clients is %v", result)
 	}
 	// A history in which one scan lists a key that the test added must fail, which shows that the model can refuse.
 	for i, entry := range history {
-		if answered := entry.Output.(rangeOutput); entry.Input.(rangeInput).operation == opRangeScan && answered.keys != "" {
+		if answered := entry.Output.(rangeOutput); entry.Input.(rangeInput).operation == operationRangeScan && answered.keys != "" {
 			answered.keys += " k9"
 			history[i].Output = answered
 			break
@@ -580,10 +580,10 @@ func TestConcurrentRangeConditionsSeeALinearizableHistory(t *testing.T) {
 			for i := range requestsOfEach {
 				called, body := rangeRequest(random, client, i)
 				if random.IntN(3) == 0 {
-					called = rangeInput{operation: opSequence}
-					body = []byte{opSequence}
-				} else if called.operation == opGet && read > 0 {
-					called.operation, called.since = opTransaction, read
+					called = rangeInput{operation: operationSequence}
+					body = []byte{operationSequence}
+				} else if called.operation == operationGet && read > 0 {
+					called.operation, called.since = operationTransaction, read
 					called.value = fmt.Sprint(rangeKeys[random.IntN(8)], client, "-", i)
 					body = transactionRequest([]condition{{key: []byte(called.key), end: []byte(called.endKey()), onRange: true, since: read}},
 						[]effect{{operation: effectPut, key: []byte(called.value[:2]), value: []byte(called.value[2:])}})
@@ -597,7 +597,7 @@ func TestConcurrentRangeConditionsSeeALinearizableHistory(t *testing.T) {
 				}
 				answered := readRangeAnswer(called, &fields{rest: reply[1:], whole: true})
 				answered.applied = reply[0] == statusOK
-				if called.operation == opSequence || called.operation == opRangeScan {
+				if called.operation == operationSequence || called.operation == operationRangeScan {
 					read = max(read, answered.sequence)
 				}
 				recording.Lock()
@@ -609,7 +609,7 @@ func TestConcurrentRangeConditionsSeeALinearizableHistory(t *testing.T) {
 	running.Wait()
 	applied, refused := 0, 0
 	for _, entry := range history {
-		if entry.Input.(rangeInput).operation == opTransaction {
+		if entry.Input.(rangeInput).operation == operationTransaction {
 			if entry.Output.(rangeOutput).applied {
 				applied++
 			} else {
@@ -625,7 +625,7 @@ func TestConcurrentRangeConditionsSeeALinearizableHistory(t *testing.T) {
 	}
 	// A history in which one condition's answer is the opposite must fail, which shows that the model can refuse.
 	for i, entry := range history {
-		if answered := entry.Output.(rangeOutput); entry.Input.(rangeInput).operation == opTransaction && !answered.applied {
+		if answered := entry.Output.(rangeOutput); entry.Input.(rangeInput).operation == operationTransaction && !answered.applied {
 			answered.applied = true
 			history[i].Output = answered
 			break

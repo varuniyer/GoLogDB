@@ -13,7 +13,7 @@ import (
 // A pending operation changed a file after its last durable sync. A failed sync sets syncFailed for
 // good, and a later sync sets forced on the others, which are durable and keep their place.
 type pending struct {
-	op         op
+	operation  operation
 	syncFailed bool
 	forced     bool
 }
@@ -26,7 +26,7 @@ type powerCutInode struct {
 type powerCutBase struct {
 	inodes       map[int]*powerCutInode
 	durableNames map[string]int
-	pendingNames []op
+	pendingNames []operation
 }
 
 func newPowerCutBase(initial map[string][]byte) *powerCutBase {
@@ -43,45 +43,45 @@ func newPowerCutBase(initial map[string][]byte) *powerCutBase {
 	return b
 }
 
-func applyName(names map[string]int, o op) {
+func applyName(names map[string]int, o operation) {
 	switch o.action {
-	case opCreate:
+	case actionCreate:
 		names[o.name] = o.inode
-	case opRename:
+	case actionRename:
 		if names[o.name] == o.inode {
 			delete(names, o.name)
 		}
 		names[o.to] = o.inode
-	case opRemove:
+	case actionRemove:
 		if at, held := names[o.name]; held && at == o.inode {
 			delete(names, o.name)
 		}
 	}
 }
 
-func (b *powerCutBase) advance(o op) {
+func (b *powerCutBase) advance(o operation) {
 	switch o.action {
-	case opCreate:
+	case actionCreate:
 		b.inodes[o.inode] = &powerCutInode{}
 		b.pendingNames = append(b.pendingNames, o)
-	case opRename, opRemove:
+	case actionRename, actionRemove:
 		b.pendingNames = append(b.pendingNames, o)
-	case opSyncDirectory:
+	case actionSyncDirectory:
 		for _, held := range b.pendingNames {
 			applyName(b.durableNames, held)
 		}
 		b.pendingNames = nil
-	case opWrite, opTruncate:
+	case actionWrite, actionTruncate:
 		at := b.inodes[o.inode]
-		at.pending = append(at.pending, pending{op: o})
-	case opSyncFail:
+		at.pending = append(at.pending, pending{operation: o})
+	case actionSyncFail:
 		at := b.inodes[o.inode]
 		for i := range at.pending {
 			if !at.pending[i].forced {
 				at.pending[i].syncFailed = true
 			}
 		}
-	case opSync:
+	case actionSync:
 		at := b.inodes[o.inode]
 		anyFailed := false
 		for _, held := range at.pending {
@@ -94,10 +94,10 @@ func (b *powerCutBase) advance(o op) {
 			return
 		}
 		for _, held := range at.pending {
-			if held.op.action == opTruncate {
-				at.durable = resize(at.durable, held.op.size)
+			if held.operation.action == actionTruncate {
+				at.durable = resize(at.durable, held.operation.size)
 			} else {
-				at.durable = writeAt(at.durable, held.op.offset, held.op.data)
+				at.durable = writeAt(at.durable, held.operation.offset, held.operation.data)
 			}
 		}
 		at.pending = nil
@@ -107,9 +107,9 @@ func (b *powerCutBase) advance(o op) {
 // A slot is one independent choice: whether a name operation reached the disk, or what a data
 // operation left there.
 type slot struct {
-	name          *op
+	name          *operation
 	inode         int
-	data          *op
+	data          *operation
 	options       int
 	partlyWritten []int
 }
@@ -135,13 +135,13 @@ func (b *powerCutBase) slots(random *rand.Rand) []slot {
 		at := b.inodes[id]
 		for i := range at.pending {
 			held := &at.pending[i]
-			s := slot{inode: id, data: &held.op, options: 2}
+			s := slot{inode: id, data: &held.operation, options: 2}
 			if held.forced {
 				s.options = 1
-			} else if held.op.action == opWrite {
+			} else if held.operation.action == actionWrite {
 				// A write of at most 24 bytes is cut at every byte count. A longer write is cut around a
 				// record's header, in its middle, near its end, and at two random counts.
-				length := len(held.op.data)
+				length := len(held.operation.data)
 				points := []int{1, 3, 4, 7, 8, 9, 11, 12, 13, 20, length / 2, length - 9, length - 1}
 				if length <= 24 {
 					points = points[:0]
@@ -190,7 +190,7 @@ func (b *powerCutBase) materialize(slots []slot, choice []int) (map[string][]byt
 		end := max(o.offset+int64(len(o.data)), int64(len(data)))
 		switch {
 		case option == 0:
-		case o.action == opTruncate:
+		case o.action == actionTruncate:
 			data, outcome = resize(data, o.size), "kept"
 		case option == 1:
 			data, outcome = writeAt(data, o.offset, o.data), "kept"

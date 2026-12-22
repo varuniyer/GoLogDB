@@ -145,7 +145,7 @@ func powerCutPoints(t *testing.T, wrap func(*memFS) fileSystem, report func(stri
 				}
 				changes := false
 				for _, o := range after.operations {
-					changes = changes || (o.action != opSync && o.action != opSyncDirectory)
+					changes = changes || (o.action != actionSync && o.action != actionSyncDirectory)
 				}
 				if !changes {
 					return
@@ -167,7 +167,7 @@ func powerCutPoints(t *testing.T, wrap func(*memFS) fileSystem, report func(stri
 		}
 	}
 	t.Logf("The workloads ran these operations: create %d, write %d, truncate %d, sync %d, rename %d, remove %d, directory sync %d.",
-		actions[opCreate], actions[opWrite], actions[opTruncate], actions[opSync], actions[opRename], actions[opRemove], actions[opSyncDirectory])
+		actions[actionCreate], actions[actionWrite], actions[actionTruncate], actions[actionSync], actions[actionRename], actions[actionRemove], actions[actionSyncDirectory])
 	t.Logf("The test cut the power after %d prefixes, %d with every combination and %d sampled at %d random combinations. A cut in the workload left %d distinct states, a second cut during recovery left %d, and %d were violations.",
 		prefixes, exhaustive, prefixes-exhaustive, *powerCutLimit, states, nested, violations)
 	return violations

@@ -8,26 +8,26 @@ const protocolVersion = 1
 // These are a request's operations. The administrative ones are 16 to 19 and 22, and the
 // replication credential's are 20 and 21.
 const (
-	opGet                      = 1
-	opMultiGet                 = 2
-	opScan                     = 3
-	opCount                    = 4
-	opPut                      = 5
-	opDelete                   = 6
-	opTransaction              = 7
-	opLease                    = 8
-	opRangeScan                = 9
-	opRangeDelete              = 10
-	opSequence                 = 11
-	opPutReturningPrevious     = 12
-	opDeleteReturningPrevious  = 13
-	opSetCredential            = 16
-	opDeleteCredential         = 17
-	opListCredentials          = 18
-	opDeleteProjectKeys        = 19
-	opStream                   = 20
-	opStreamSynchronous        = 21
-	opSetCompressionDictionary = 22
+	operationGet                      = 1
+	operationMultiGet                 = 2
+	operationScan                     = 3
+	operationCount                    = 4
+	operationPut                      = 5
+	operationDelete                   = 6
+	operationTransaction              = 7
+	operationLease                    = 8
+	operationRangeScan                = 9
+	operationRangeDelete              = 10
+	operationSequence                 = 11
+	operationPutReturningPrevious     = 12
+	operationDeleteReturningPrevious  = 13
+	operationSetCredential            = 16
+	operationDeleteCredential         = 17
+	operationListCredentials          = 18
+	operationDeleteProjectKeys        = 19
+	operationStream                   = 20
+	operationStreamSynchronous        = 21
+	operationSetCompressionDictionary = 22
 )
 
 // These are the first byte of a reply.
@@ -73,16 +73,18 @@ const (
 )
 
 // isStream reports whether an operation asks for the log, as a follower does.
-func isStream(operation byte) bool { return operation == opStream || operation == opStreamSynchronous }
+func isStream(operation byte) bool {
+	return operation == operationStream || operation == operationStreamSynchronous
+}
 
 // isRead reports whether an operation reads the store and changes nothing.
 func isRead(operation byte) bool {
-	return operation >= opGet && operation <= opCount || operation == opRangeScan || operation == opSequence
+	return operation >= operationGet && operation <= operationCount || operation == operationRangeScan || operation == operationSequence
 }
 
 // isWrite reports whether an operation joins a commit of the committer.
 func isWrite(operation byte) bool {
-	return operation >= opPut && operation <= opLease || operation == opRangeDelete || operation == opPutReturningPrevious || operation == opDeleteReturningPrevious
+	return operation >= operationPut && operation <= operationLease || operation == operationRangeDelete || operation == operationPutReturningPrevious || operation == operationDeleteReturningPrevious
 }
 
 func appendBytes(to, content []byte) []byte {
@@ -152,7 +154,7 @@ const identityBytes = 16
 // streamRequest returns the body of a stream request: the follower's segment, its offset, and the last 12
 // bytes of its log, which are empty at offset 0.
 func streamRequest(segment uint32, offset uint64, tail []byte) []byte {
-	body := binary.BigEndian.AppendUint32([]byte{opStream}, segment)
+	body := binary.BigEndian.AppendUint32([]byte{operationStream}, segment)
 	return appendBytes(binary.BigEndian.AppendUint64(body, offset), tail)
 }
 
@@ -160,7 +162,7 @@ func streamRequest(segment uint32, offset uint64, tail []byte) []byte {
 // the sequence number of its stored log.
 func synchronousStreamRequest(segment uint32, offset uint64, tail, identity []byte, storedSequence uint64) []byte {
 	body := streamRequest(segment, offset, tail)
-	body[0] = opStreamSynchronous
+	body[0] = operationStreamSynchronous
 	return binary.BigEndian.AppendUint64(append(body, identity...), storedSequence)
 }
 
@@ -210,34 +212,34 @@ func decodeRequest(body []byte) (r request, defined bool) {
 	f := fields{rest: body, whole: true}
 	r.operation = f.byte()
 	switch r.operation {
-	case opGet:
+	case operationGet:
 		r.key, r.flags, r.version = f.bytes(), f.byte(), f.uint64()
 		defined = r.flags <= flagKeysOnly
-	case opMultiGet:
+	case operationMultiGet:
 		for count := f.uint32(); count > 0 && f.whole; count-- {
 			r.keys = append(r.keys, f.bytes())
 		}
 		defined = true
-	case opScan, opRangeScan:
+	case operationScan, operationRangeScan:
 		r.key = f.bytes()
-		if r.operation == opRangeScan {
+		if r.operation == operationRangeScan {
 			r.end = f.bytes()
 		}
 		r.flags, r.after, r.limit = f.byte(), f.bytes(), f.uint32()
 		defined = r.flags <= flagKeysOnly|flagReverse|flagResume && (r.flags&flagResume != 0 || len(r.after) == 0)
-	case opRangeDelete:
+	case operationRangeDelete:
 		r.key, r.end, r.limit = f.bytes(), f.bytes(), f.uint32()
 		defined = true
-	case opCount:
+	case operationCount:
 		r.key, r.grouping, r.parameter = f.bytes(), f.byte(), f.uint32()
 		defined = r.grouping == groupingNone && r.parameter == 0 || r.grouping == groupingByDelimiter && r.parameter < 256 || r.grouping == groupingByLength
-	case opPut, opPutReturningPrevious:
+	case operationPut, operationPutReturningPrevious:
 		r.key, r.value = f.bytes(), f.bytes()
 		defined = true
-	case opDelete, opDeleteReturningPrevious, opDeleteCredential, opDeleteProjectKeys:
+	case operationDelete, operationDeleteReturningPrevious, operationDeleteCredential, operationDeleteProjectKeys:
 		r.key = f.bytes()
 		defined = true
-	case opTransaction:
+	case operationTransaction:
 		defined = true
 		for count := f.uint32(); count > 0 && f.whole; count-- {
 			required := condition{key: f.bytes()}
@@ -267,21 +269,21 @@ func decodeRequest(body []byte) (r request, defined bool) {
 			}
 			r.effects = append(r.effects, change)
 		}
-	case opLease:
+	case operationLease:
 		r.key, r.value, r.milliseconds = f.bytes(), f.bytes(), f.uint64()
 		defined = r.milliseconds <= maxLeaseMilliseconds
-	case opSetCredential:
+	case operationSetCredential:
 		r.key, r.value = f.bytes(), f.bytes()
 		defined = true
-	case opSetCompressionDictionary:
+	case operationSetCompressionDictionary:
 		r.number, r.dictionary = f.uint32(), f.bytes()
 		defined = true
-	case opListCredentials, opSequence:
+	case operationListCredentials, operationSequence:
 		defined = true
-	case opStream:
+	case operationStream:
 		r.segment, r.offset, r.value = f.uint32(), f.uint64(), f.bytes()
 		defined = len(r.value) == 0 || len(r.value) == 12
-	case opStreamSynchronous:
+	case operationStreamSynchronous:
 		r.segment, r.offset, r.value = f.uint32(), f.uint64(), f.bytes()
 		r.identity, r.storedSequence = f.take(identityBytes), f.uint64()
 		defined = len(r.value) == 0 || len(r.value) == 12

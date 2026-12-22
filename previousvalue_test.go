@@ -176,7 +176,7 @@ func TestPreviousValuesMatchAMap(t *testing.T) {
 		if foundBefore != found || previousValue != held || foundBefore && version != versions[key] {
 			t.Fatalf("step %d: %q returns %v, %d, and %q, and the model holds %v, %d, and %q", step, body, foundBefore, version, previousValue, found, versions[key], held)
 		}
-		if body[0] == opPutReturningPrevious {
+		if body[0] == operationPutReturningPrevious {
 			model[key], versions[key] = value, sequence
 		} else {
 			delete(model, key)
@@ -190,7 +190,7 @@ func TestADeleteOfAnAbsentKeyIsRecordedLikeADelete(t *testing.T) {
 	_, address := startServer(t, nil, keepLimits)
 	c := newProject(t, address, nil, "one")
 	for name, body := range map[string][]byte{"delete": deleteRequest("absent"), "delete returning the previous": deleteReturningPreviousRequest("absent")} {
-		before := c.must(t, statusOK, []byte{opSequence}).uint64()
+		before := c.must(t, statusOK, []byte{operationSequence}).uint64()
 		if after := c.must(t, statusOK, body).uint64(); after != before+1 {
 			t.Fatalf("a %s of an absent key replies %d after the sequence %d", name, after, before)
 		}

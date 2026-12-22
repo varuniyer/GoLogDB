@@ -72,7 +72,7 @@ type testCase struct {
 	name, variant string
 	setup         func(env *env) error
 	begin         func(w *worker) error
-	op            func(w *worker) error
+	operation     func(w *worker) error
 }
 
 type env struct {
@@ -159,7 +159,7 @@ func runCase(e *env, c testCase, threads int) int {
 		}
 	}
 	for i := 0; i < 200; i++ {
-		_ = c.op(ws[i%threads])
+		_ = c.operation(ws[i%threads])
 	}
 	sent0, recv0 := e.bytes()
 	if e.controlAddress != "" {
@@ -176,7 +176,7 @@ func runCase(e *env, c testCase, threads int) int {
 			defer wg.Done()
 			for time.Now().Before(stop) {
 				t0 := time.Now()
-				err := c.op(w)
+				err := c.operation(w)
 				if err == errDone {
 					return
 				}

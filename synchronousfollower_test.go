@@ -33,7 +33,7 @@ func TestASynchronousFollowerSendsItsIdentityAndRecordsTheReportedState(t *testi
 	directory := t.TempDir()
 	f := startFollowerOf(t, directory, primary.address, "", true).follower
 	got := waitForRequests(t, primary, 2)
-	if got[0].operation != opStreamSynchronous || !bytes.Equal(got[0].identity, f.identity) || got[0].storedSequence != 0 {
+	if got[0].operation != operationStreamSynchronous || !bytes.Equal(got[0].identity, f.identity) || got[0].storedSequence != 0 {
 		t.Fatalf("the first request is operation %d with identity %x and sequence %d", got[0].operation, got[0].identity, got[0].storedSequence)
 	}
 	state, found, err := readSynchronousState(directory)
@@ -60,7 +60,7 @@ func TestAFollowerOutsideTheModeSendsOperation20AndWritesTheFilesNowhere(t *test
 	directory := t.TempDir()
 	startFollowerOf(t, directory, primary.address, "", false)
 	for _, r := range waitForRequests(t, primary, 2) {
-		if r.operation != opStream {
+		if r.operation != operationStream {
 			t.Fatalf("the follower sent operation %d", r.operation)
 		}
 	}

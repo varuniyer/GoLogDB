@@ -66,15 +66,15 @@ func TestCredentialsChangeWhileTheServerRuns(t *testing.T) {
 	if value, _, _ := one.get(t, "k"); value != "kept" {
 		t.Fatalf("after the replacement k holds %q", value)
 	}
-	if f := admin.must(t, statusOK, []byte{opListCredentials}); f.uint32() != 2 || string(f.bytes()) != "one" || string(f.bytes()) != "two" || len(f.rest) != 0 {
+	if f := admin.must(t, statusOK, []byte{operationListCredentials}); f.uint32() != 2 || string(f.bytes()) != "one" || string(f.bytes()) != "two" || len(f.rest) != 0 {
 		t.Fatal("the list holds other names than one and two")
 	}
-	admin.must(t, statusInvalid, appendBytes([]byte{opDeleteProjectKeys}, []byte("one")))
-	if existed := admin.must(t, statusOK, appendBytes([]byte{opDeleteCredential}, []byte("one"))).byte(); existed != 1 {
+	admin.must(t, statusInvalid, appendBytes([]byte{operationDeleteProjectKeys}, []byte("one")))
+	if existed := admin.must(t, statusOK, appendBytes([]byte{operationDeleteCredential}, []byte("one"))).byte(); existed != 1 {
 		t.Fatal("the deletion reports that the credential was absent")
 	}
 	one.requireEnd(t)
-	if existed := admin.must(t, statusOK, appendBytes([]byte{opDeleteCredential}, []byte("one"))).byte(); existed != 0 {
+	if existed := admin.must(t, statusOK, appendBytes([]byte{operationDeleteCredential}, []byte("one"))).byte(); existed != 0 {
 		t.Fatal("a second deletion reports that the credential existed")
 	}
 	if reply := attempt(t, address, helloFrame("one", "second")); !bytes.Equal(reply, failed) {
@@ -85,12 +85,12 @@ func TestCredentialsChangeWhileTheServerRuns(t *testing.T) {
 	if value, _, _ := login(t, address, nil, "one", "third").get(t, "k"); value != "kept" {
 		t.Fatalf("a new credential of the project reads k as %q", value)
 	}
-	admin.must(t, statusOK, appendBytes([]byte{opDeleteCredential}, []byte("one")))
+	admin.must(t, statusOK, appendBytes([]byte{operationDeleteCredential}, []byte("one")))
 	two.must(t, statusOK, putRequest("k", "of two"))
-	if deleted := admin.must(t, statusOK, appendBytes([]byte{opDeleteProjectKeys}, []byte("one"))).uint64(); deleted != 1 {
+	if deleted := admin.must(t, statusOK, appendBytes([]byte{operationDeleteProjectKeys}, []byte("one"))).uint64(); deleted != 1 {
 		t.Fatalf("the deletion of the project's keys counts %d", deleted)
 	}
-	if deleted := admin.must(t, statusOK, appendBytes([]byte{opDeleteProjectKeys}, []byte("one"))).uint64(); deleted != 0 {
+	if deleted := admin.must(t, statusOK, appendBytes([]byte{operationDeleteProjectKeys}, []byte("one"))).uint64(); deleted != 0 {
 		t.Fatalf("a second deletion of the project's keys counts %d", deleted)
 	}
 	admin.must(t, statusOK, setCredentialRequest("one", "fourth"))
@@ -99,8 +99,8 @@ func TestCredentialsChangeWhileTheServerRuns(t *testing.T) {
 	}
 	for _, name := range []string{"", adminName, replicationName, "One", "a b", "a\x00", "a/b", string(bytes.Repeat([]byte{'a'}, 65))} {
 		admin.must(t, statusInvalid, setCredentialRequest(name, "password"))
-		admin.must(t, statusInvalid, appendBytes([]byte{opDeleteCredential}, []byte(name)))
-		admin.must(t, statusInvalid, appendBytes([]byte{opDeleteProjectKeys}, []byte(name)))
+		admin.must(t, statusInvalid, appendBytes([]byte{operationDeleteCredential}, []byte(name)))
+		admin.must(t, statusInvalid, appendBytes([]byte{operationDeleteProjectKeys}, []byte(name)))
 	}
 	admin.must(t, statusOK, setCredentialRequest(string(bytes.Repeat([]byte{'a'}, 64)), "password"))
 
@@ -133,8 +133,8 @@ func TestDeletingManyKeysOfAProject(t *testing.T) {
 		t.Fatalf("the project counts %d keys", count)
 	}
 	admin := login(t, address, nil, adminName, adminPassword)
-	admin.must(t, statusOK, appendBytes([]byte{opDeleteCredential}, []byte("many")))
-	if deleted := admin.must(t, statusOK, appendBytes([]byte{opDeleteProjectKeys}, []byte("many"))).uint64(); deleted != uint64(total) {
+	admin.must(t, statusOK, appendBytes([]byte{operationDeleteCredential}, []byte("many")))
+	if deleted := admin.must(t, statusOK, appendBytes([]byte{operationDeleteProjectKeys}, []byte("many"))).uint64(); deleted != uint64(total) {
 		t.Fatalf("the deletion counts %d keys", deleted)
 	}
 	if outside := storedOutside(t, s, "many"); len(outside) != 2 || outside[1] != `"pmany2\x00k"="v"` {
@@ -327,8 +327,8 @@ func TestTheReplicationCredentialSendsTheStreamAlone(t *testing.T) {
 	}
 	admin := login(t, address, nil, adminName, adminPassword)
 	admin.must(t, statusInvalid, setCredentialRequest(replicationName, "password"))
-	admin.must(t, statusInvalid, appendBytes([]byte{opDeleteCredential}, []byte(replicationName)))
-	admin.must(t, statusInvalid, appendBytes([]byte{opDeleteProjectKeys}, []byte(replicationName)))
+	admin.must(t, statusInvalid, appendBytes([]byte{operationDeleteCredential}, []byte(replicationName)))
+	admin.must(t, statusInvalid, appendBytes([]byte{operationDeleteProjectKeys}, []byte(replicationName)))
 }
 
 // TestAServerWithoutReplicationAdmitsNoFollower requires the name to fail as an unknown name does, and

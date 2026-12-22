@@ -6,7 +6,7 @@ import (
 
 func (c *testClient) sequence(t testing.TB) uint64 {
 	t.Helper()
-	f := c.must(t, statusOK, []byte{opSequence})
+	f := c.must(t, statusOK, []byte{operationSequence})
 	number := f.uint64()
 	if !f.whole || len(f.rest) != 0 {
 		t.Fatal("the sequence reply ends at another place than its number")
@@ -31,7 +31,7 @@ func TestSequenceReturnsTheLastCommit(t *testing.T) {
 	if c.sequence(t) != deleted || other.sequence(t) != deleted {
 		t.Fatalf("after a delete at %d the sequences are %d and %d", deleted, c.sequence(t), other.sequence(t))
 	}
-	for _, body := range [][]byte{{opSequence}, putRequest("b", "x"), {opSequence}} {
+	for _, body := range [][]byte{{operationSequence}, putRequest("b", "x"), {operationSequence}} {
 		if err := c.send(body); err != nil {
 			t.Fatal(err)
 		}
@@ -46,7 +46,7 @@ func TestSequenceReturnsTheLastCommit(t *testing.T) {
 		t.Fatalf("the burst answers the sequences %d and %d around a put at %d, and the last commit was %d", before, after, written, deleted)
 	}
 	admin := login(t, address, nil, adminName, adminPassword)
-	admin.must(t, statusForbidden, []byte{opSequence})
+	admin.must(t, statusForbidden, []byte{operationSequence})
 }
 
 func fieldsOf(body []byte) *fields { return &fields{rest: body, whole: true} }

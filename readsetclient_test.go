@@ -131,7 +131,7 @@ func (x *transactor) readRange(first, last int) (observation, bool) {
 
 // readCount counts the keys of the accounts, which the Sequence request and the count request answer in one burst.
 func (x *transactor) readCount() (observation, bool) {
-	if x.c.send([]byte{opSequence}) != nil || x.c.send(countRequest("acct/", groupingNone, 0)) != nil {
+	if x.c.send([]byte{operationSequence}) != nil || x.c.send(countRequest("acct/", groupingNone, 0)) != nil {
 		return observation{}, x.fail("a send failed")
 	}
 	sequence, err := x.c.receive()

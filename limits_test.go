@@ -55,7 +55,7 @@ func TestTheServerEndsASilentConnection(t *testing.T) {
 	busy := login(t, address, nil, adminName, adminPassword)
 	for range 6 {
 		time.Sleep(150 * time.Millisecond)
-		busy.must(t, statusOK, []byte{opListCredentials})
+		busy.must(t, statusOK, []byte{operationListCredentials})
 	}
 }
 
@@ -78,7 +78,7 @@ func TestTheServerRefusesAFrameOverItsCapBeforeTheBodyArrives(t *testing.T) {
 		c.requireEnd(t)
 		// A frame at the cap whose body stays away costs the bytes that arrived.
 		c = login(t, address, nil, adminName, adminPassword)
-		c.socket.Write(append(uint32Bytes(maxRequestBytes), opPut))
+		c.socket.Write(append(uint32Bytes(maxRequestBytes), operationPut))
 	}
 	runtime.ReadMemStats(&after)
 	if allocated := after.TotalAlloc - before.TotalAlloc; allocated > 64<<20 {
@@ -132,7 +132,7 @@ func capReplyBytes(t *testing.T, address string) {
 	}
 	answered := 0
 	for requests := 0; answered < 20; requests++ {
-		f := c.must(t, statusOK, encodeRequest(request{operation: opMultiGet, keys: keys[answered:]}))
+		f := c.must(t, statusOK, encodeRequest(request{operation: operationMultiGet, keys: keys[answered:]}))
 		more, count := f.byte(), int(f.uint32())
 		if count != min(8, 20-answered) || (more == 1) != (answered+count < 20) || len(f.rest) != count*(13+1<<20) {
 			t.Fatalf("a multi-get of %d keys answers %d with more as %d in %d bytes", 20-answered, count, more, len(f.rest))
@@ -210,7 +210,7 @@ func TestTheServerEndsAConnectionAtAMalformedFrame(t *testing.T) {
 		for _, name := range []string{"one", adminName} {
 			c := login(t, address, nil, name, map[string]string{"one": "one password", adminName: adminPassword}[name])
 			// The valid request before the malformed one is answered first.
-			if err := c.send([]byte{opListCredentials}); err != nil {
+			if err := c.send([]byte{operationListCredentials}); err != nil {
 				t.Fatal(err)
 			}
 			if reply, err := c.call(body); err != nil || len(reply) == 0 || reply[0] == statusMalformed {

@@ -53,7 +53,7 @@ func TestRepliesMatchAModelAcrossValueSizes(t *testing.T) {
 					answer = append(binary.BigEndian.AppendUint64(answer, at.version), 0)
 				}
 				expected = append(expected, answer)
-				if err := c.send(binary.BigEndian.AppendUint64(append(appendBytes([]byte{opGet}, []byte(key)), 0), at.version)); err != nil {
+				if err := c.send(binary.BigEndian.AppendUint64(append(appendBytes([]byte{operationGet}, []byte(key)), 0), at.version)); err != nil {
 					t.Fatal(err)
 				}
 			case 3:
@@ -68,7 +68,7 @@ func TestRepliesMatchAModelAcrossValueSizes(t *testing.T) {
 					}
 				}
 				expected = append(expected, answer)
-				if err := c.send(encodeRequest(request{operation: opMultiGet, keys: keys})); err != nil {
+				if err := c.send(encodeRequest(request{operation: operationMultiGet, keys: keys})); err != nil {
 					t.Fatal(err)
 				}
 			case 4:

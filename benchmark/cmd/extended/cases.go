@@ -13,7 +13,7 @@ import (
 func cases() []testCase {
 	var cs []testCase
 	cs = append(cs,
-		testCase{name: "get", variant: "plain", op: func(w *worker) error {
+		testCase{name: "get", variant: "plain", operation: func(w *worker) error {
 			found, _, v, _, err := w.g.Get([]byte(randomItem(w)), 0, 0)
 			if err == nil && (!found || len(v) != valueSize) {
 				err = errors.New("get returned no value")
@@ -34,7 +34,7 @@ func cases() []testCase {
 		return keys
 	}
 	cs = append(cs,
-		testCase{name: "multiget", variant: "extended", op: func(w *worker) error {
+		testCase{name: "multiget", variant: "extended", operation: func(w *worker) error {
 			keys := mgKeys(w)
 			bs := make([][]byte, len(keys))
 			for i, k := range keys {
@@ -47,7 +47,7 @@ func cases() []testCase {
 			}
 			return err
 		}},
-		testCase{name: "multiget", variant: "plain", op: func(w *worker) error {
+		testCase{name: "multiget", variant: "plain", operation: func(w *worker) error {
 			present := 0
 			for _, k := range mgKeys(w) {
 				found, _, _, _, err := w.g.Get([]byte(k), 0, 0)
@@ -66,11 +66,11 @@ func cases() []testCase {
 	)
 
 	cs = append(cs,
-		testCase{name: "put", variant: "plain", op: func(w *worker) error { return w.g.Put([]byte(randomItem(w)), value) }},
+		testCase{name: "put", variant: "plain", operation: func(w *worker) error { return w.g.Put([]byte(randomItem(w)), value) }},
 	)
 
 	cs = append(cs,
-		testCase{name: "delete", variant: "plain", setup: loadScratchKeys, op: func(w *worker) error {
+		testCase{name: "delete", variant: "plain", setup: loadScratchKeys, operation: func(w *worker) error {
 			i := w.scratchNext.Add(1) - 1
 			if i >= scratchKeys {
 				return errDone
@@ -80,14 +80,14 @@ func cases() []testCase {
 	)
 
 	cs = append(cs,
-		testCase{name: "exists", variant: "extended", op: func(w *worker) error {
+		testCase{name: "exists", variant: "extended", operation: func(w *worker) error {
 			found, _, _, _, err := w.g.Get([]byte(randomItem(w)), client.FlagKeysOnly, 0)
 			if err == nil && !found {
 				err = errors.New("the key is missing")
 			}
 			return err
 		}},
-		testCase{name: "exists", variant: "plain", op: func(w *worker) error {
+		testCase{name: "exists", variant: "plain", operation: func(w *worker) error {
 			found, _, _, _, err := w.g.Get([]byte(randomItem(w)), 0, 0)
 			if err == nil && !found {
 				err = errors.New("the key is missing")
@@ -97,14 +97,14 @@ func cases() []testCase {
 	)
 
 	cs = append(cs,
-		testCase{name: "listkeys", variant: "extended", op: func(w *worker) error {
+		testCase{name: "listkeys", variant: "extended", operation: func(w *worker) error {
 			_, _, n, err := w.g.Scan([]byte(randomTenantPrefix(w)), client.FlagKeysOnly, nil, 100, func([]byte, uint64, []byte) {})
 			if err == nil && n != 100 {
 				err = fmt.Errorf("scan returned %d entries", n)
 			}
 			return err
 		}},
-		testCase{name: "listkeys", variant: "plain", op: func(w *worker) error {
+		testCase{name: "listkeys", variant: "plain", operation: func(w *worker) error {
 			_, _, n, err := w.g.Scan([]byte(randomTenantPrefix(w)), 0, nil, 100, func([]byte, uint64, []byte) {})
 			if err == nil && n != 100 {
 				err = fmt.Errorf("scan returned %d entries", n)
@@ -114,33 +114,33 @@ func cases() []testCase {
 	)
 
 	cs = append(cs,
-		testCase{name: "limit", variant: "extended", op: func(w *worker) error {
+		testCase{name: "limit", variant: "extended", operation: func(w *worker) error {
 			_, _, n, err := w.g.Scan([]byte(randomTenantPrefix(w)), 0, nil, 10, func([]byte, uint64, []byte) {})
 			if err == nil && n != 10 {
 				err = fmt.Errorf("scan returned %d entries", n)
 			}
 			return err
 		}},
-		testCase{name: "limit", variant: "plain", op: func(w *worker) error {
+		testCase{name: "limit", variant: "plain", operation: func(w *worker) error {
 			return scanAllEntries(w)
 		}},
 	)
 
 	cs = append(cs,
-		testCase{name: "reverse", variant: "extended", op: func(w *worker) error {
+		testCase{name: "reverse", variant: "extended", operation: func(w *worker) error {
 			_, _, n, err := w.g.Scan([]byte(randomTenantPrefix(w)), client.FlagReverse, nil, 10, func([]byte, uint64, []byte) {})
 			if err == nil && n != 10 {
 				err = fmt.Errorf("scan returned %d entries", n)
 			}
 			return err
 		}},
-		testCase{name: "reverse", variant: "plain", op: func(w *worker) error {
+		testCase{name: "reverse", variant: "plain", operation: func(w *worker) error {
 			return scanAllEntries(w)
 		}},
 	)
 
 	cs = append(cs,
-		testCase{name: "cursor", variant: "extended", op: func(w *worker) error {
+		testCase{name: "cursor", variant: "extended", operation: func(w *worker) error {
 			t := w.rng.IntN(tenants)
 			_, _, n, err := w.g.Scan([]byte(tenantPrefix(t)), client.FlagResume, []byte(itemKey(t, 2499)), 100, func([]byte, uint64, []byte) {})
 			if err == nil && n != 100 {
@@ -148,7 +148,7 @@ func cases() []testCase {
 			}
 			return err
 		}},
-		testCase{name: "cursor", variant: "plain", op: func(w *worker) error {
+		testCase{name: "cursor", variant: "plain", operation: func(w *worker) error {
 			t := w.rng.IntN(tenants)
 			_, _, n, err := w.g.Scan([]byte(tenantPrefix(t)), 0, nil, 2600, func([]byte, uint64, []byte) {})
 			if err == nil && n != 2600 {
@@ -159,14 +159,14 @@ func cases() []testCase {
 	)
 
 	cs = append(cs,
-		testCase{name: "count", variant: "extended", op: func(w *worker) error {
+		testCase{name: "count", variant: "extended", operation: func(w *worker) error {
 			n, err := w.g.Count([]byte(randomTenantPrefix(w)))
 			if err == nil && n != itemsPerTenant {
 				err = fmt.Errorf("the count is %d", n)
 			}
 			return err
 		}},
-		testCase{name: "count", variant: "plain", op: func(w *worker) error {
+		testCase{name: "count", variant: "plain", operation: func(w *worker) error {
 			n, err := scanPages(w, []byte(randomTenantPrefix(w)), client.FlagKeysOnly, func([]byte) {})
 			if err == nil && n != itemsPerTenant {
 				err = fmt.Errorf("the count is %d", n)
@@ -176,14 +176,14 @@ func cases() []testCase {
 	)
 
 	cs = append(cs,
-		testCase{name: "groupcount", variant: "extended", op: func(w *worker) error {
+		testCase{name: "groupcount", variant: "extended", operation: func(w *worker) error {
 			n, err := w.g.CountByDelimiter([]byte("tenant/"), '/')
 			if err == nil && n != tenants {
 				err = fmt.Errorf("the query returned %d groups", n)
 			}
 			return err
 		}},
-		testCase{name: "groupcount", variant: "plain", op: func(w *worker) error {
+		testCase{name: "groupcount", variant: "plain", operation: func(w *worker) error {
 			groups := map[string]int{}
 			if _, err := scanPages(w, []byte("tenant/"), client.FlagKeysOnly, func(key []byte) { groups[string(key[:11])]++ }); err != nil {
 				return err
@@ -196,7 +196,7 @@ func cases() []testCase {
 	)
 
 	cs = append(cs,
-		testCase{name: "condget", variant: "extended", begin: holdVersions, op: func(w *worker) error {
+		testCase{name: "condget", variant: "extended", begin: holdVersions, operation: func(w *worker) error {
 			k, v := heldKey(w)
 			found, _, _, hasValue, err := w.g.Get([]byte(k), 0, v)
 			if err == nil && (!found || hasValue) {
@@ -204,7 +204,7 @@ func cases() []testCase {
 			}
 			return err
 		}},
-		testCase{name: "condget", variant: "plain", begin: holdVersions, op: func(w *worker) error {
+		testCase{name: "condget", variant: "plain", begin: holdVersions, operation: func(w *worker) error {
 			k, _ := heldKey(w)
 			found, _, _, _, err := w.g.Get([]byte(k), 0, 0)
 			if err == nil && !found {
@@ -215,7 +215,7 @@ func cases() []testCase {
 	)
 
 	cs = append(cs,
-		testCase{name: "batch", variant: "extended", op: func(w *worker) error {
+		testCase{name: "batch", variant: "extended", operation: func(w *worker) error {
 			t := w.rng.IntN(tenants)
 			k := itemKey(t, w.rng.IntN(itemsPerTenant))
 			found, v, _, _, err := w.g.Get([]byte(k), 0, 0)
@@ -229,7 +229,7 @@ func cases() []testCase {
 			}
 			return err
 		}},
-		testCase{name: "batch", variant: "plain", op: func(w *worker) error {
+		testCase{name: "batch", variant: "plain", operation: func(w *worker) error {
 			t := w.rng.IntN(tenants)
 			k := itemKey(t, w.rng.IntN(itemsPerTenant))
 			found, _, _, _, err := w.g.Get([]byte(k), 0, 0)
@@ -244,11 +244,11 @@ func cases() []testCase {
 	)
 
 	cs = append(cs,
-		testCase{name: "lease", variant: "extended", op: func(w *worker) error {
+		testCase{name: "lease", variant: "extended", operation: func(w *worker) error {
 			_, err := w.g.Lease([]byte(leaseKey(w.rng.IntN(leaseKeys))), w.owner, 5000)
 			return err
 		}},
-		testCase{name: "lease", variant: "plain", op: func(w *worker) error {
+		testCase{name: "lease", variant: "plain", operation: func(w *worker) error {
 			k := []byte(leaseKey(w.rng.IntN(leaseKeys)))
 			found, _, v, _, err := w.g.Get(k, 0, 0)
 			if err != nil {

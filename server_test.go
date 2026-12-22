@@ -44,7 +44,7 @@ func TestEachOperationOverTCPAndTLS(t *testing.T) {
 			if _, _, found := c.get(t, "a/3"); found {
 				t.Fatal("a/3 is found")
 			}
-			held := binary.BigEndian.AppendUint64(append(appendBytes([]byte{opGet}, []byte("a/2")), 0), second)
+			held := binary.BigEndian.AppendUint64(append(appendBytes([]byte{operationGet}, []byte("a/2")), 0), second)
 			if f := c.must(t, statusOK, held); f.byte() != 1 || f.uint64() != second || f.byte() != 0 || len(f.rest) != 0 {
 				t.Fatal("a get with the key's version returns another reply than the version alone")
 			}
@@ -52,7 +52,7 @@ func TestEachOperationOverTCPAndTLS(t *testing.T) {
 			if f := c.must(t, statusOK, held); f.byte() != 1 || f.uint64() != second || f.byte() != 0 || len(f.rest) != 0 {
 				t.Fatal("a get without the value returns another reply than the version alone")
 			}
-			f := c.must(t, statusOK, encodeRequest(request{operation: opMultiGet, keys: [][]byte{[]byte("b/1"), []byte("c"), []byte("a/1")}}))
+			f := c.must(t, statusOK, encodeRequest(request{operation: operationMultiGet, keys: [][]byte{[]byte("b/1"), []byte("c"), []byte("a/1")}}))
 			if f.byte() != 0 || f.uint32() != 3 || f.byte() != 1 || f.uint64() != third || string(f.bytes()) != "zzz" || f.byte() != 0 ||
 				f.byte() != 1 || f.uint64() != first || string(f.bytes()) != "x" || len(f.rest) != 0 {
 				t.Fatal("the multi-get returns another reply than b/1, a missing key, and a/1")
@@ -335,7 +335,7 @@ func TestAProjectReachesItsOwnKeysAlone(t *testing.T) {
 		if _, _, found := c.get(t, name); found {
 			t.Fatalf("the get of %q finds a key", name)
 		}
-		if f := c.must(t, statusOK, encodeRequest(request{operation: opMultiGet, keys: [][]byte{[]byte(name)}})); !bytes.Equal(f.rest, []byte{0, 0, 0, 0, 1, 0}) {
+		if f := c.must(t, statusOK, encodeRequest(request{operation: operationMultiGet, keys: [][]byte{[]byte(name)}})); !bytes.Equal(f.rest, []byte{0, 0, 0, 0, 1, 0}) {
 			t.Fatalf("the multi-get of %q answers %q", name, f.rest)
 		}
 		for _, counted := range [][]byte{countRequest(name, groupingNone, 0), countRequest(name, groupingByDelimiter, 0), countRequest(name, groupingByLength, 0)} {
@@ -362,7 +362,7 @@ func TestAProjectReachesItsOwnKeysAlone(t *testing.T) {
 	if listed := c.scan(t, "", 0, "", everything); !slices.Equal(listed.keys, slices.Sorted(slices.Values(names))) {
 		t.Fatalf("the project lists %q, and it wrote %q", listed.keys, names)
 	}
-	for operation := byte(opSetCredential); operation <= opDeleteProjectKeys; operation++ {
+	for operation := byte(operationSetCredential); operation <= operationDeleteProjectKeys; operation++ {
 		c.must(t, statusForbidden, encodeRequest(request{operation: operation, key: []byte("a"), value: []byte("x")}))
 	}
 	if after := storedOutside(t, s, "aa"); !slices.Equal(after, before) {
@@ -370,7 +370,7 @@ func TestAProjectReachesItsOwnKeysAlone(t *testing.T) {
 	}
 	admin := login(t, address, nil, adminName, adminPassword)
 	for _, body := range definedRequests {
-		if body[0] < opSetCredential {
+		if body[0] < operationSetCredential {
 			admin.must(t, statusForbidden, body)
 		}
 	}

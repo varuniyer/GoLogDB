@@ -309,7 +309,7 @@ func (s *server) serveConnection(socket net.Conn) {
 			return
 		}
 		r := &next.request
-		administrative := r.operation >= opSetCredential && !isStream(r.operation)
+		administrative := r.operation >= operationSetCredential && !isStream(r.operation)
 		switch {
 		case isStream(r.operation) && from == s.credentials.replication:
 			send(s.stream(r, &followed))
@@ -385,7 +385,7 @@ func (s *server) read(r *request, from *credential, buffer []byte) (reply []byte
 	reply = append(buffer, statusOK)
 	err := s.store.View(func(reader store.Reader) error {
 		switch r.operation {
-		case opGet:
+		case operationGet:
 			if r.flags&flagKeysOnly != 0 {
 				// A keys-only scan from the key answers from the index, and the key sorts first under itself.
 				entries, _, _ := reader.Scan(store.Range{Prefix: from.stored(r.key)}, true, 1)
@@ -413,7 +413,7 @@ func (s *server) read(r *request, from *credential, buffer []byte) (reply []byte
 				binary.BigEndian.PutUint64(reply[start+1:], version)
 				binary.BigEndian.PutUint32(reply[start+10:], uint32(len(reply)-start-14))
 			}
-		case opMultiGet:
+		case operationMultiGet:
 			// The reply is the status, the flag that more keys remain, the count, and the answers.
 			start := len(reply)
 			reply = append(reply, 0, 0, 0, 0, 0)
@@ -435,9 +435,9 @@ func (s *server) read(r *request, from *credential, buffer []byte) (reply []byte
 			}
 			reply[start] = asByte(answered < len(r.keys))
 			binary.BigEndian.PutUint32(reply[start+1:], uint32(answered))
-		case opScan, opRangeScan:
+		case operationScan, operationRangeScan:
 			selected := store.Range{Reverse: r.flags&flagReverse != 0, Resume: r.flags&flagResume != 0}
-			if r.operation == opScan {
+			if r.operation == operationScan {
 				selected.Prefix = from.stored(r.key)
 			} else {
 				selected.Start, selected.End = from.storedRange(r.key, r.end)
@@ -485,9 +485,9 @@ func (s *server) read(r *request, from *credential, buffer []byte) (reply []byte
 			}
 			reply[start] = asByte(more)
 			binary.BigEndian.PutUint32(reply[start+1:], count)
-		case opSequence:
+		case operationSequence:
 			reply = binary.BigEndian.AppendUint64(reply, reader.CommittedSequence())
-		case opCount:
+		case operationCount:
 			prefix := from.stored(r.key)
 			var groups []store.Group
 			switch r.grouping {
@@ -521,7 +521,7 @@ func (s *server) administer(r *request, from *credential) []byte {
 		s.submit(submitted)
 		return submitted.writes[0].reply
 	}
-	if r.operation == opSetCompressionDictionary {
+	if r.operation == operationSetCompressionDictionary {
 		if reply := commit(*r); reply[0] != statusOK {
 			return reply
 		}
@@ -532,7 +532,7 @@ func (s *server) administer(r *request, from *credential) []byte {
 	for _, character := range name {
 		valid = valid && (character >= 'a' && character <= 'z' || character >= '0' && character <= '9' || strings.ContainsRune("._-", character))
 	}
-	if r.operation != opListCredentials && !valid {
+	if r.operation != operationListCredentials && !valid {
 		return append([]byte{statusInvalid}, "A project's name is 1 to 64 of the characters a to z, 0 to 9, '.', '_', and '-', and another name than admin and replication."...)
 	}
 	s.credentials.changing.Lock()
@@ -540,7 +540,7 @@ func (s *server) administer(r *request, from *credential) []byte {
 	names := slices.Sorted(maps.Keys(s.credentials.projects))
 	s.credentials.changing.Unlock()
 	switch r.operation {
-	case opSetCredential:
+	case operationSetCredential:
 		hash, err := hashPassword(string(r.value))
 		if err != nil {
 			return refusal(err)
@@ -549,29 +549,29 @@ func (s *server) administer(r *request, from *credential) []byte {
 		if err != nil {
 			return refusal(err)
 		}
-		if reply := commit(request{operation: opSetCredential, key: []byte(credentialKeyStart + name), value: []byte(hash)}); reply[0] != statusOK {
+		if reply := commit(request{operation: operationSetCredential, key: []byte(credentialKeyStart + name), value: []byte(hash)}); reply[0] != statusOK {
 			return reply
 		}
 		s.credentials.replace(name, newCredential(projectPrefix(name), check, hash))
-	case opDeleteCredential:
-		if reply := commit(request{operation: opDeleteCredential, key: []byte(credentialKeyStart + name)}); reply[0] != statusOK {
+	case operationDeleteCredential:
+		if reply := commit(request{operation: operationDeleteCredential, key: []byte(credentialKeyStart + name)}); reply[0] != statusOK {
 			return reply
 		}
 		s.credentials.replace(name, nil)
 		return []byte{statusOK, asByte(held)}
-	case opListCredentials:
+	case operationListCredentials:
 		reply := binary.BigEndian.AppendUint32([]byte{statusOK}, uint32(len(names)))
 		for _, listed := range names {
 			reply = appendBytes(reply, []byte(listed))
 		}
 		return reply
-	case opDeleteProjectKeys:
+	case operationDeleteProjectKeys:
 		if held {
 			return append([]byte{statusInvalid}, "The project's credential exists, and its keys are deleted after its credential."...)
 		}
 		deleted := uint64(0)
 		for {
-			reply := commit(request{operation: opDeleteProjectKeys, key: []byte(name)})
+			reply := commit(request{operation: operationDeleteProjectKeys, key: []byte(name)})
 			if reply[0] != statusOK {
 				return reply
 			}

@@ -95,7 +95,7 @@ func TestAFollowerServesTheReadsOfItsPrimary(t *testing.T) {
 		switch {
 		case isStream(body[0]):
 			reader.must(t, statusForbidden, body)
-		case body[0] >= opSetCredential:
+		case body[0] >= operationSetCredential:
 			admin.must(t, statusFollower, body)
 		case isWrite(body[0]):
 			reader.must(t, statusFollower, body)
@@ -152,7 +152,7 @@ func TestAFollowerLoadsTheCredentialsThatItsPrimaryChanges(t *testing.T) {
 	}
 	// A replaced password ends the connections of the earlier one, and a deleted credential ends its own.
 	admin.must(t, statusOK, setCredentialRequest("one", "second"))
-	admin.must(t, statusOK, appendBytes([]byte{opDeleteCredential}, []byte("two")))
+	admin.must(t, statusOK, appendBytes([]byte{operationDeleteCredential}, []byte("two")))
 	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
 		if reply := attempt(t, running.address, helloFrame("one", "second")); reply[0] == statusOK {
 			break

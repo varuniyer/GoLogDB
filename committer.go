@@ -101,15 +101,15 @@ func apply(tx *store.Transaction, queued *write, now time.Time, returned *int, r
 	r, stored := &queued.request, queued.from.stored
 	committed := binary.BigEndian.AppendUint64([]byte{statusOK}, tx.Sequence())
 	switch r.operation {
-	case opPut, opSetCredential:
+	case operationPut, operationSetCredential:
 		tx.Put(stored(r.key), r.value)
-	case opSetCompressionDictionary:
+	case operationSetCompressionDictionary:
 		if err := tx.SetCompressionDictionary(r.number, r.dictionary); err != nil {
 			return refusal(err)
 		}
-	case opDelete, opDeleteCredential:
+	case operationDelete, operationDeleteCredential:
 		tx.Delete(stored(r.key))
-	case opPutReturningPrevious, opDeleteReturningPrevious:
+	case operationPutReturningPrevious, operationDeleteReturningPrevious:
 		previous, version, found, err := tx.Get(stored(r.key))
 		if err != nil {
 			return refusal(err)
@@ -118,7 +118,7 @@ func apply(tx *store.Transaction, queued *write, now time.Time, returned *int, r
 			return append([]byte{statusInvalid}, "The commit's earlier writes return as many previous bytes as one commit may, so send this write again."...)
 		}
 		*returned += len(previous)
-		if r.operation == opPutReturningPrevious {
+		if r.operation == operationPutReturningPrevious {
 			tx.Put(stored(r.key), r.value)
 		} else {
 			tx.Delete(stored(r.key))
@@ -128,20 +128,20 @@ func apply(tx *store.Transaction, queued *write, now time.Time, returned *int, r
 			committed = appendBytes(binary.BigEndian.AppendUint64(committed, version), previous)
 		}
 		return committed
-	case opRangeDelete, opDeleteProjectKeys:
+	case operationRangeDelete, operationDeleteProjectKeys:
 		selected, limit := store.Range{Prefix: projectPrefix(string(r.key))}, deletedKeysPerCommit
-		if r.operation == opRangeDelete {
+		if r.operation == operationRangeDelete {
 			selected, limit = store.Range{HasEnd: true}, int(min(r.limit, maxRangeDeleteKeys))
 			selected.Start, selected.End = queued.from.storedRange(r.key, r.end)
 		}
 		deleted, last, more := tx.DeleteRange(selected, limit)
 		reply := append(binary.BigEndian.AppendUint64(committed, uint64(deleted)), asByte(more))
-		if r.operation == opRangeDelete {
+		if r.operation == operationRangeDelete {
 			// A project's client names its keys without the prefix.
 			reply = appendBytes(reply, last[min(len(queued.from.prefix), len(last)):])
 		}
 		return reply
-	case opLease:
+	case operationLease:
 		expiry, taken, err := tx.Lease(stored(r.key), r.value, time.Duration(r.milliseconds)*time.Millisecond, now)
 		if err != nil {
 			return refusal(err)
@@ -151,7 +151,7 @@ func apply(tx *store.Transaction, queued *write, now time.Time, returned *int, r
 			status = statusOK
 		}
 		return binary.BigEndian.AppendUint64([]byte{status}, uint64(expiry.UnixNano()))
-	case opTransaction:
+	case operationTransaction:
 		conditions := make([]store.Condition, len(r.conditions))
 		ranges := 0
 		for i, required := range r.conditions {
