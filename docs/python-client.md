@@ -1,6 +1,6 @@
 # Python Client
 
-`clients/python/gologdb.py` is one module on Python's standard library. A `Client` is one connection that logs in with one credential, and its methods map to the operations of [Protocol](protocol.md): `get`, `version`, `multi_get`, `scan`, `scan_range`, `count`, `put`, `put_many`, `delete`, `put_returning_previous`, `delete_returning_previous`, `delete_range`, `transaction`, `lease`, `sequence`, and the administrative calls. A reply whose status is another one than OK or Refused raises `ServerError` with the status.
+`clients/python/gologdb.py` is one module on Python's standard library. A `Client` is one connection that logs in with one credential, and its methods map to the operations of [Protocol](protocol.md): `get`, `version`, `get_if_version_differs`, `multi_get`, `scan`, `scan_range`, `count`, `count_by_delimiter`, `count_by_length`, `put`, `put_many`, `delete`, `put_returning_previous`, `delete_returning_previous`, `delete_range`, `transaction`, `lease`, `sequence`, and the administrative calls. A reply whose status is another one than OK or Refused raises `ServerError` with the status.
 
 ## Transaction Conditions
 
