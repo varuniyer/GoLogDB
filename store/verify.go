@@ -16,8 +16,8 @@ type SegmentSummary struct {
 	SHA256   [sha256.Size]byte
 }
 
-func (s SegmentSummary) String() string {
-	return fmt.Sprintf("segment %d, sequence %d, %d bytes, sha256 %x", s.Segment, s.Sequence, s.Size, s.SHA256)
+func (summary SegmentSummary) String() string {
+	return fmt.Sprintf("segment %d, sequence %d, %d bytes, sha256 %x", summary.Segment, summary.Sequence, summary.Size, summary.SHA256)
 }
 
 // Verify checks the one segment that a directory holds. The segment must end exactly at a marker, with
@@ -54,12 +54,12 @@ func verifyFile(opened file, segment uint32) (SegmentSummary, error) {
 		return summary, err
 	}
 	hash, marked := sha256.New(), true
-	good, err := readRecords(opened, segment, segment, size, func(r logRecord) error {
-		hash.Write(r.header[:])
-		hash.Write(r.payload)
-		marked = r.isMarker
+	good, err := readRecords(opened, segment, segment, size, func(record logRecord) error {
+		hash.Write(record.header[:])
+		hash.Write(record.payload)
+		marked = record.isMarker
 		if !marked {
-			summary.Sequence = r.sequence
+			summary.Sequence = record.sequence
 		}
 		return nil
 	})
@@ -81,8 +81,8 @@ type IndexSummary struct {
 	Keys    int
 }
 
-func (s IndexSummary) String() string {
-	return fmt.Sprintf("index file covers %d bytes and %d keys and equals a replay of the data log", s.Covered, s.Keys)
+func (summary IndexSummary) String() string {
+	return fmt.Sprintf("index file covers %d bytes and %d keys and equals a replay of the data log", summary.Covered, summary.Keys)
 }
 
 // VerifyIndex verifies the directory's segment as Verify does, then loads the segment's index file and its

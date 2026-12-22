@@ -37,49 +37,49 @@ type LogPosition struct {
 }
 
 // notify wakes every goroutine that waits on Changed. The caller holds reading for writing.
-func (s *Store) notify() {
-	close(s.changed)
-	s.changed = make(chan struct{})
+func (store *Store) notify() {
+	close(store.changed)
+	store.changed = make(chan struct{})
 }
 
 // Changed returns a channel that closes when the log next grows or a compaction replaces it.
-func (s *Store) Changed() <-chan struct{} {
-	s.reading.RLock()
-	defer s.reading.RUnlock()
-	return s.changed
+func (store *Store) Changed() <-chan struct{} {
+	store.reading.RLock()
+	defer store.reading.RUnlock()
+	return store.changed
 }
 
 // LogPosition returns where the log ends.
-func (s *Store) LogPosition() (LogPosition, error) {
-	s.reading.RLock()
-	defer s.reading.RUnlock()
-	position := LogPosition{Segment: s.segment, Size: s.size, Sequence: s.sequence}
-	if s.size < headerBytes {
+func (store *Store) LogPosition() (LogPosition, error) {
+	store.reading.RLock()
+	defer store.reading.RUnlock()
+	position := LogPosition{Segment: store.segment, Size: store.size, Sequence: store.sequence}
+	if store.size < headerBytes {
 		return position, nil
 	}
 	position.Tail = make([]byte, headerBytes)
-	_, err := s.log.ReadAt(position.Tail, s.size-headerBytes)
+	_, err := store.log.ReadAt(position.Tail, store.size-headerBytes)
 	return position, err
 }
 
 // ReadLog returns whole records after offset, at most most bytes unless the first record is longer, and
 // none past the last acknowledged commit. The segment, the offset, and the 12 bytes before it must match
 // this log, which shows that the caller holds a prefix of it.
-func (s *Store) ReadLog(segment uint32, offset int64, tail []byte, most int) (LogRead, error) {
-	s.reading.RLock()
-	defer s.reading.RUnlock()
-	read := LogRead{State: LogData, Segment: s.segment, Size: s.size, Sequence: s.sequence}
-	if segment != s.segment {
+func (store *Store) ReadLog(segment uint32, offset int64, tail []byte, most int) (LogRead, error) {
+	store.reading.RLock()
+	defer store.reading.RUnlock()
+	read := LogRead{State: LogData, Segment: store.segment, Size: store.size, Sequence: store.sequence}
+	if segment != store.segment {
 		read.State = LogSegmentGone
 		return read, nil
 	}
-	if offset < 0 || offset > s.size || (offset == 0) != (len(tail) == 0) || offset > 0 && (offset < headerBytes || len(tail) != headerBytes) {
+	if offset < 0 || offset > store.size || (offset == 0) != (len(tail) == 0) || offset > 0 && (offset < headerBytes || len(tail) != headerBytes) {
 		read.State = LogDiverged
 		return read, nil
 	}
 	if offset > 0 {
 		held := make([]byte, headerBytes)
-		if _, err := s.log.ReadAt(held, offset-headerBytes); err != nil {
+		if _, err := store.log.ReadAt(held, offset-headerBytes); err != nil {
 			return read, err
 		}
 		if !bytes.Equal(held, tail) {
@@ -87,8 +87,8 @@ func (s *Store) ReadLog(segment uint32, offset int64, tail []byte, most int) (Lo
 			return read, nil
 		}
 	}
-	buffer := make([]byte, min(s.size-offset, int64(max(most, headerBytes))))
-	if _, err := s.log.ReadAt(buffer, offset); err != nil && !(errors.Is(err, io.EOF) && len(buffer) == 0) {
+	buffer := make([]byte, min(store.size-offset, int64(max(most, headerBytes))))
+	if _, err := store.log.ReadAt(buffer, offset); err != nil && !(errors.Is(err, io.EOF) && len(buffer) == 0) {
 		return read, err
 	}
 	whole := 0
@@ -102,11 +102,11 @@ func (s *Store) ReadLog(segment uint32, offset int64, tail []byte, most int) (Lo
 	if whole == 0 && len(buffer) >= headerBytes {
 		// The first record is longer than most, and the commit that holds it is whole below the size.
 		length := int64(binary.BigEndian.Uint32(buffer))
-		if offset+headerBytes+length > s.size {
-			return read, fmt.Errorf("the record at offset %d of segment %d ends past the size %d", offset, s.segment, s.size)
+		if offset+headerBytes+length > store.size {
+			return read, fmt.Errorf("the record at offset %d of segment %d ends past the size %d", offset, store.segment, store.size)
 		}
 		buffer = make([]byte, headerBytes+length)
-		if _, err := s.log.ReadAt(buffer, offset); err != nil {
+		if _, err := store.log.ReadAt(buffer, offset); err != nil {
 			return read, err
 		}
 		whole = len(buffer)

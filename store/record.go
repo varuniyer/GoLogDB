@@ -26,11 +26,11 @@ type change struct {
 }
 
 // logged returns the bytes that the log holds for a put's value, which are the stored bytes of a compressed put.
-func (c change) logged() []byte {
-	if c.storedBytes != nil {
-		return c.storedBytes
+func (currentChange change) logged() []byte {
+	if currentChange.storedBytes != nil {
+		return currentChange.storedBytes
 	}
-	return c.value
+	return currentChange.value
 }
 
 // valueChecksum returns the checksum that a put carries after its value. It covers the key, the
@@ -55,23 +55,23 @@ func writeHeader(encoded []byte, chainedChecksum uint32) []byte {
 func encodeRecord(sequence uint64, changes []change, chainedChecksum uint32) ([]byte, []int64) {
 	encoded := binary.BigEndian.AppendUint64(make([]byte, headerBytes, 64), sequence)
 	offsets := make([]int64, len(changes))
-	for i, c := range changes {
+	for i, currentChange := range changes {
 		switch {
-		case c.isDelete:
+		case currentChange.isDelete:
 			encoded = append(encoded, 1)
-		case c.storedBytes != nil:
+		case currentChange.storedBytes != nil:
 			encoded = append(encoded, 2)
 		default:
 			encoded = append(encoded, 0)
 		}
-		encoded = binary.BigEndian.AppendUint32(encoded, uint32(len(c.key)))
-		encoded = append(encoded, c.key...)
-		if !c.isDelete {
-			encoded = binary.BigEndian.AppendUint64(encoded, c.version)
-			encoded = binary.BigEndian.AppendUint32(encoded, uint32(len(c.logged())))
+		encoded = binary.BigEndian.AppendUint32(encoded, uint32(len(currentChange.key)))
+		encoded = append(encoded, currentChange.key...)
+		if !currentChange.isDelete {
+			encoded = binary.BigEndian.AppendUint64(encoded, currentChange.version)
+			encoded = binary.BigEndian.AppendUint32(encoded, uint32(len(currentChange.logged())))
 			offsets[i] = int64(len(encoded))
-			encoded = append(encoded, c.logged()...)
-			encoded = binary.BigEndian.AppendUint32(encoded, valueChecksum(c.key, c.version, c.logged()))
+			encoded = append(encoded, currentChange.logged()...)
+			encoded = binary.BigEndian.AppendUint32(encoded, valueChecksum(currentChange.key, currentChange.version, currentChange.logged()))
 		}
 	}
 	return writeHeader(encoded, chainedChecksum), offsets
@@ -104,29 +104,29 @@ func decodeRecord(payload []byte) (sequence uint64, changes []change, offsets []
 		if !whole || payload[at] > 2 {
 			return 0, nil, nil, false
 		}
-		c := change{key: string(payload[start:end]), isDelete: payload[at] == 1}
+		currentChange := change{key: string(payload[start:end]), isDelete: payload[at] == 1}
 		isCompressed := payload[at] == 2
 		at = end
-		if !c.isDelete {
+		if !currentChange.isDelete {
 			if len(payload)-at < 8 {
 				return 0, nil, nil, false
 			}
-			c.version = binary.BigEndian.Uint64(payload[at:])
+			currentChange.version = binary.BigEndian.Uint64(payload[at:])
 			if start, end, whole = lengthPrefixed(payload, at+8); !whole {
 				return 0, nil, nil, false
 			}
-			c.value, at = payload[start:end], end+4
+			currentChange.value, at = payload[start:end], end+4
 			if isCompressed {
-				if len(c.value) < compressedHeaderBytes {
+				if len(currentChange.value) < compressedHeaderBytes {
 					return 0, nil, nil, false
 				}
-				c.value, c.storedBytes = nil, payload[start:end]
+				currentChange.value, currentChange.storedBytes = nil, payload[start:end]
 			}
-			if at > len(payload) || valueChecksum(c.key, c.version, payload[start:end]) != binary.BigEndian.Uint32(payload[end:]) {
+			if at > len(payload) || valueChecksum(currentChange.key, currentChange.version, payload[start:end]) != binary.BigEndian.Uint32(payload[end:]) {
 				return 0, nil, nil, false
 			}
 		}
-		changes, offsets = append(changes, c), append(offsets, int64(start)+headerBytes)
+		changes, offsets = append(changes, currentChange), append(offsets, int64(start)+headerBytes)
 	}
 	return binary.BigEndian.Uint64(payload), changes, offsets, true
 }
@@ -150,15 +150,15 @@ type damageError struct {
 	offset, size int64
 }
 
-func (d *damageError) Error() string {
-	return fmt.Sprintf("segment %d is damaged at offset %d of %d", d.segment, d.offset, d.size)
+func (damage *damageError) Error() string {
+	return fmt.Sprintf("segment %d is damaged at offset %d of %d", damage.segment, damage.offset, damage.size)
 }
 
-// onlyZeros reads what remains of r and reports whether every byte of it is zero.
-func onlyZeros(r io.Reader) (bool, error) {
+// onlyZeros reads what remains of reader and reports whether every byte of it is zero.
+func onlyZeros(reader io.Reader) (bool, error) {
 	rest := make([]byte, 64<<10)
 	for {
-		n, err := r.Read(rest)
+		n, err := reader.Read(rest)
 		if len(bytes.Trim(rest[:n], "\x00")) > 0 {
 			return false, nil
 		}
@@ -171,22 +171,22 @@ func onlyZeros(r io.Reader) (bool, error) {
 	}
 }
 
-// readRecords reads the records of a segment from r, which holds size bytes, passes each whole
+// readRecords reads the records of a segment from reader, which holds size bytes, passes each whole
 // record to visit, and returns the offset after the last one. The first record's checksum continues
 // chainedChecksum, which is the segment's number for the bytes of a whole segment.
-func readRecords(r io.Reader, segment, chainedChecksum uint32, size int64, visit func(logRecord) error) (good int64, err error) {
+func readRecords(reader io.Reader, segment, chainedChecksum uint32, size int64, visit func(logRecord) error) (good int64, err error) {
 	decode := func(record *logRecord) bool {
 		var whole bool
 		record.sequence, record.changes, record.offsets, whole = decodeRecord(record.payload)
 		return whole
 	}
-	return readPrefixedRecords(r, segment, chainedChecksum, size, decode, visit)
+	return readPrefixedRecords(reader, segment, chainedChecksum, size, decode, visit)
 }
 
 // readPrefixedRecords reads the length-prefixed records of readRecords, and decode fills a record that is not a marker and
 // reports whether its payload is whole, which is what separates the format of a segment from that of an index file.
-func readPrefixedRecords(r io.Reader, segment, chainedChecksum uint32, size int64, decode func(*logRecord) bool, visit func(logRecord) error) (good int64, err error) {
-	buffered := bufio.NewReaderSize(io.LimitReader(r, size), 1<<20)
+func readPrefixedRecords(reader io.Reader, segment, chainedChecksum uint32, size int64, decode func(*logRecord) bool, visit func(logRecord) error) (good int64, err error) {
+	buffered := bufio.NewReaderSize(io.LimitReader(reader, size), 1<<20)
 	damaged := func() error { return &damageError{segment, good, size} }
 	for size-good >= headerBytes {
 		var record logRecord

@@ -10,36 +10,36 @@ import (
 var groupBytes, compactionMinimumExtraBytes = 1 << 20, int64(64 << 20)
 
 // Compact writes the live records to a new segment that replaces the log.
-func (s *Store) Compact() error {
-	s.writing.Lock()
-	defer s.writing.Unlock()
-	if s.failed != nil {
-		return s.failed
+func (store *Store) Compact() error {
+	store.writing.Lock()
+	defer store.writing.Unlock()
+	if store.failed != nil {
+		return store.failed
 	}
-	return s.compact()
+	return store.compact()
 }
 
 // CompactIfDue compacts a log that has outgrown its live records, and otherwise writes an index file that is due.
 // It returns the error of that work. A caller runs it after its commits, which stay committed whatever it returns.
-func (s *Store) CompactIfDue() error {
-	s.writing.Lock()
-	defer s.writing.Unlock()
-	if s.failed != nil {
-		return s.failed
+func (store *Store) CompactIfDue() error {
+	store.writing.Lock()
+	defer store.writing.Unlock()
+	if store.failed != nil {
+		return store.failed
 	}
-	if s.size > 4*s.keys.liveBytes+compactionMinimumExtraBytes {
-		return s.compact()
+	if store.size > 4*store.keys.liveBytes+compactionMinimumExtraBytes {
+		return store.compact()
 	}
-	return s.writeIndexIfDue()
+	return store.writeIndexIfDue()
 }
 
 // compact writes every live record to a new segment, which replaces the old one once it is synced
 // and renamed. A failure before the rename leaves the store as it was. From the rename on, the next
 // open would take the new segment alone, so a failure there stops the store.
-func (s *Store) compact() error {
-	next := s.segment + 1
-	temporary := s.path(next) + ".tmp"
-	compacted, err := s.files.OpenFile(temporary, os.O_CREATE|os.O_TRUNC|os.O_RDWR, 0o600)
+func (store *Store) compact() error {
+	next := store.segment + 1
+	temporary := store.path(next) + ".tmp"
+	compacted, err := store.files.OpenFile(temporary, os.O_CREATE|os.O_TRUNC|os.O_RDWR, 0o600)
 	if err != nil {
 		return err
 	}
@@ -48,7 +48,7 @@ func (s *Store) compact() error {
 	var group []change
 	groupSize, chainedChecksum := 0, next
 	flush := func() error {
-		encoded, within := encodeRecord(s.sequence, group, chainedChecksum)
+		encoded, within := encodeRecord(store.sequence, group, chainedChecksum)
 		chainedChecksum = binary.BigEndian.Uint32(encoded[8:])
 		for _, offset := range within {
 			offsets = append(offsets, written+offset)
@@ -58,9 +58,9 @@ func (s *Store) compact() error {
 		_, err := compacted.Write(encoded)
 		return err
 	}
-	for currentNode := s.keys.head.next[0]; currentNode != nil && err == nil; currentNode = currentNode.next[0] {
+	for currentNode := store.keys.head.next[0]; currentNode != nil && err == nil; currentNode = currentNode.next[0] {
 		var storedBytes []byte
-		if storedBytes, err = s.appendStored(nil, currentNode); err == nil {
+		if storedBytes, err = store.appendStored(nil, currentNode); err == nil {
 			moved := change{key: currentNode.key, value: storedBytes, version: currentNode.version}
 			if currentNode.isCompressed {
 				moved.value, moved.storedBytes = nil, storedBytes
@@ -84,41 +84,41 @@ func (s *Store) compact() error {
 	}
 	if err != nil {
 		compacted.Close()
-		s.files.Remove(temporary)
+		store.files.Remove(temporary)
 		return err
 	}
 	// A failed write of the index file leaves indexed false and the compaction going.
 	var indexSize int64
-	indexed := s.useIndexFiles
+	indexed := store.useIndexFiles
 	if indexed {
-		indexSize, err = writeIndexFile(s.files, s.directory, next, indexHeaderOf(&s.keys, newDeletedKeys(), s.sequence, written, chainedChecksum, s.sequence), &s.keys, offsets)
+		indexSize, err = writeIndexFile(store.files, store.directory, next, indexHeaderOf(&store.keys, newDeletedKeys(), store.sequence, written, chainedChecksum, store.sequence), &store.keys, offsets)
 		indexed = err == nil
 	}
-	if err = s.files.Rename(temporary, s.path(next)); err == nil {
-		indexed = indexed && publishIndexFile(s.files, s.directory, next) == nil
-		err = s.files.SyncDirectory(s.directory)
+	if err = store.files.Rename(temporary, store.path(next)); err == nil {
+		indexed = indexed && publishIndexFile(store.files, store.directory, next) == nil
+		err = store.files.SyncDirectory(store.directory)
 	}
 	if err != nil {
 		compacted.Close()
-		s.failed = err
+		store.failed = err
 		return err
 	}
-	s.reading.Lock()
+	store.reading.Lock()
 	i := 0
-	for currentNode := s.keys.head.next[0]; currentNode != nil; currentNode = currentNode.next[0] {
+	for currentNode := store.keys.head.next[0]; currentNode != nil; currentNode = currentNode.next[0] {
 		currentNode.offset = offsets[i]
 		i++
 	}
-	old, obsolete, obsoleteIndex := s.log, s.path(s.segment), indexPath(s.directory, s.segment)
-	s.log, s.segment, s.size, s.chainedChecksum, s.firstSequence = compacted, next, written, chainedChecksum, s.sequence
-	s.hasIndexFile, s.covered, s.indexSize, s.indexFailed = false, 0, 0, false
+	old, obsolete, obsoleteIndex := store.log, store.path(store.segment), indexPath(store.directory, store.segment)
+	store.log, store.segment, store.size, store.chainedChecksum, store.firstSequence = compacted, next, written, chainedChecksum, store.sequence
+	store.hasIndexFile, store.covered, store.indexSize, store.indexFailed = false, 0, 0, false
 	if indexed {
-		s.hasIndexFile, s.covered, s.indexSize = true, written, indexSize
+		store.hasIndexFile, store.covered, store.indexSize = true, written, indexSize
 	}
-	s.notify()
-	s.reading.Unlock()
+	store.notify()
+	store.reading.Unlock()
 	old.Close()
-	s.files.Remove(obsolete)
-	s.files.Remove(obsoleteIndex)
-	return s.files.SyncDirectory(s.directory)
+	store.files.Remove(obsolete)
+	store.files.Remove(obsoleteIndex)
+	return store.files.SyncDirectory(store.directory)
 }

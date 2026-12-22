@@ -82,16 +82,16 @@ func backupSegment(source, destination fileSystem, data, to string) (summary Seg
 	buffered := bufio.NewWriterSize(backupFile, 1<<20)
 	var end int64
 	var commit, sequence uint64
-	_, err = readRecords(segmentFile, segment, segment, size, func(r logRecord) error {
-		if r.isMarker {
-			end, sequence = r.end, commit
+	_, err = readRecords(segmentFile, segment, segment, size, func(record logRecord) error {
+		if record.isMarker {
+			end, sequence = record.end, commit
 		} else {
-			commit = r.sequence
+			commit = record.sequence
 		}
-		if _, err := buffered.Write(r.header[:]); err != nil {
+		if _, err := buffered.Write(record.header[:]); err != nil {
 			return err
 		}
-		_, err := buffered.Write(r.payload)
+		_, err := buffered.Write(record.payload)
 		return err
 	})
 	if err == nil {

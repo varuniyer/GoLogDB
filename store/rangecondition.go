@@ -14,14 +14,14 @@ var (
 
 // changedSince reports whether a key in [start, end) was put or deleted after a sequence number, in the
 // stored state or in the commit so far. It adds the keys that it visits to scanned.
-func (t *Transaction) changedSince(start, end string, bounded bool, since uint64, scanned *int) (bool, error) {
-	if since > t.store.sequence {
+func (transaction *Transaction) changedSince(start, end string, bounded bool, since uint64, scanned *int) (bool, error) {
+	if since > transaction.store.sequence {
 		return false, ErrFutureSequence
 	}
-	if since < t.store.deleted.minimum {
+	if since < transaction.store.deleted.minimum {
 		return true, nil
 	}
-	for _, listed := range []*index{&t.store.keys, &t.store.deleted.keys} {
+	for _, listed := range []*index{&transaction.store.keys, &transaction.store.deleted.keys} {
 		for currentNode := listed.atOrAfter(start); currentNode != nil && (!bounded || currentNode.key < end); currentNode = currentNode.next[0] {
 			if currentNode.version > since {
 				return true, nil
@@ -31,13 +31,13 @@ func (t *Transaction) changedSince(start, end string, bounded bool, since uint64
 			}
 		}
 	}
-	if t.changedKeys == nil {
+	if transaction.changedKeys == nil {
 		changed := newIndex()
-		for key := range t.latest {
+		for key := range transaction.latest {
 			changed.set(key, 0, 0, 0, false)
 		}
-		t.changedKeys = &changed
+		transaction.changedKeys = &changed
 	}
-	currentNode := t.changedKeys.atOrAfter(start)
+	currentNode := transaction.changedKeys.atOrAfter(start)
 	return currentNode != nil && (!bounded || currentNode.key < end), nil
 }

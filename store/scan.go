@@ -31,12 +31,12 @@ func (selected Range) bounds() (start, end string, bounded bool) {
 // Scan returns at most limit entries of a range in its order, and more reports whether the range
 // holds a key after them. With keysOnly it leaves each Value nil and reads the index alone, so it
 // lists a key whose value the disk damaged, and a Get of that key returns the error.
-func (r Reader) Scan(selected Range, keysOnly bool, limit int) (entries []Entry, more bool, err error) {
-	keys := &r.store.keys
+func (reader Reader) Scan(selected Range, keysOnly bool, limit int) (entries []Entry, more bool, err error) {
+	keys := &reader.store.keys
 	start, end, bounded := selected.bounds()
-	currentNode, following := keys.atOrAfter(start), func(n *node) *node { return n.next[0] }
+	currentNode, following := keys.atOrAfter(start), func(fromNode *node) *node { return fromNode.next[0] }
 	if selected.Reverse {
-		currentNode, following = keys.head, func(n *node) *node { return n.previous }
+		currentNode, following = keys.head, func(fromNode *node) *node { return fromNode.previous }
 		if bounded {
 			currentNode = keys.nodesBefore(end)[0]
 		}
@@ -59,7 +59,7 @@ func (r Reader) Scan(selected Range, keysOnly bool, limit int) (entries []Entry,
 		}
 		entry := Entry{Key: []byte(currentNode.key), Version: currentNode.version}
 		if !keysOnly {
-			if entry.Value, err = r.store.value(currentNode); err != nil {
+			if entry.Value, err = reader.store.value(currentNode); err != nil {
 				return nil, false, err
 			}
 		}

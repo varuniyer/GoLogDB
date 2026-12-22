@@ -41,41 +41,41 @@ const (
 )
 
 // SetIndexFile sets the after bytes and the rewrite ratio that the trigger in docs/format.md's Index File states.
-func (s *Store) SetIndexFile(afterBytes int64, rewriteRatio float64) error {
+func (store *Store) SetIndexFile(afterBytes int64, rewriteRatio float64) error {
 	if afterBytes < 1 || rewriteRatio < 0 || math.IsNaN(rewriteRatio) || math.IsInf(rewriteRatio, 0) {
 		return errors.New("the index file takes after bytes of at least 1 and a rewrite ratio of at least 0")
 	}
-	s.writing.Lock()
-	defer s.writing.Unlock()
-	s.indexFileAfterBytes, s.indexFileRewriteRatio = afterBytes, rewriteRatio
+	store.writing.Lock()
+	defer store.writing.Unlock()
+	store.indexFileAfterBytes, store.indexFileRewriteRatio = afterBytes, rewriteRatio
 	return nil
 }
 
 // loadIndex replaces the store's keys and deleted-key table with the index file of its segment and
 // reports whether the index file is usable. A false result leaves the store as it was. size is the data log's size.
-func (s *Store) loadIndex(size int64) bool {
-	opened, err := s.files.OpenFile(indexPath(s.directory, s.segment), os.O_RDONLY, 0)
+func (store *Store) loadIndex(size int64) bool {
+	opened, err := store.files.OpenFile(indexPath(store.directory, store.segment), os.O_RDONLY, 0)
 	if err != nil {
 		return false
 	}
 	defer opened.Close()
-	loaded := readIndex(opened, s.segment, func(header indexHeader) bool { return s.logEndsAt(header.covered, header.chainedChecksum, size) })
+	loaded := readIndex(opened, store.segment, func(header indexHeader) bool { return store.logEndsAt(header.covered, header.chainedChecksum, size) })
 	if loaded == nil {
 		return false
 	}
-	s.keys, s.deleted = loaded.keys, loaded.deleted
-	s.sequence, s.chainedChecksum, s.firstSequence = loaded.header.sequence, loaded.header.chainedChecksum, loaded.header.firstSequence
-	s.hasIndexFile, s.covered, s.indexSize = true, loaded.header.covered, loaded.size
+	store.keys, store.deleted = loaded.keys, loaded.deleted
+	store.sequence, store.chainedChecksum, store.firstSequence = loaded.header.sequence, loaded.header.chainedChecksum, loaded.header.firstSequence
+	store.hasIndexFile, store.covered, store.indexSize = true, loaded.header.covered, loaded.size
 	return true
 }
 
 // logEndsAt reports whether the data log, which holds size bytes, has a marker that ends at the covered position with chainedChecksum as its checksum.
-func (s *Store) logEndsAt(covered int64, chainedChecksum uint32, size int64) bool {
+func (store *Store) logEndsAt(covered int64, chainedChecksum uint32, size int64) bool {
 	var marker [headerBytes]byte
 	if covered < headerBytes || covered > size {
 		return false
 	}
-	if _, err := s.log.ReadAt(marker[:], covered-headerBytes); err != nil && err != io.EOF {
+	if _, err := store.log.ReadAt(marker[:], covered-headerBytes); err != nil && err != io.EOF {
 		return false
 	}
 	return binary.BigEndian.Uint32(marker[:]) == 0 && binary.BigEndian.Uint32(marker[4:]) == math.MaxUint32 && binary.BigEndian.Uint32(marker[8:]) == chainedChecksum
@@ -118,72 +118,72 @@ func writeIndexFile(files fileSystem, directory string, segment uint32, header i
 
 // replaceIndexFile replaces the store's index file with one of its present state. The caller holds
 // writing. A log that ends between a record and its marker, as a follower's can, keeps its previous index file.
-func (s *Store) replaceIndexFile() error {
-	if !s.logEndsAt(s.size, s.chainedChecksum, s.size) {
+func (store *Store) replaceIndexFile() error {
+	if !store.logEndsAt(store.size, store.chainedChecksum, store.size) {
 		return nil
 	}
-	written, err := writeIndexFile(s.files, s.directory, s.segment, indexHeaderOf(&s.keys, s.deleted, s.firstSequence, s.size, s.chainedChecksum, s.sequence), &s.keys, nil)
+	written, err := writeIndexFile(store.files, store.directory, store.segment, indexHeaderOf(&store.keys, store.deleted, store.firstSequence, store.size, store.chainedChecksum, store.sequence), &store.keys, nil)
 	if err == nil {
-		err = publishIndexFile(s.files, s.directory, s.segment)
+		err = publishIndexFile(store.files, store.directory, store.segment)
 	}
 	if err != nil {
-		return fmt.Errorf("writing the index file of segment %d: %w", s.segment, err)
+		return fmt.Errorf("writing the index file of segment %d: %w", store.segment, err)
 	}
-	s.hasIndexFile, s.covered, s.indexSize, s.indexFailed = true, s.size, written, false
+	store.hasIndexFile, store.covered, store.indexSize, store.indexFailed = true, store.size, written, false
 	return nil
 }
 
 // writeIndexIfDue writes an index file once the data log has outgrown the covered position by the amounts that
 // SetIndexFile states. The caller holds writing. A failed write postpones the next attempt by the same growth.
-func (s *Store) writeIndexIfDue() error {
-	base := s.covered
-	if s.indexFailed {
-		base = s.indexFailedAt
+func (store *Store) writeIndexIfDue() error {
+	base := store.covered
+	if store.indexFailed {
+		base = store.indexFailedAt
 	}
-	if !s.useIndexFiles || s.failed != nil || s.size-base < max(s.indexFileAfterBytes, int64(s.indexFileRewriteRatio*float64(s.indexSize))) {
+	if !store.useIndexFiles || store.failed != nil || store.size-base < max(store.indexFileAfterBytes, int64(store.indexFileRewriteRatio*float64(store.indexSize))) {
 		return nil
 	}
-	err := s.replaceIndexFile()
+	err := store.replaceIndexFile()
 	if err != nil {
-		s.indexFailed, s.indexFailedAt = true, s.size
+		store.indexFailed, store.indexFailedAt = true, store.size
 	}
 	return err
 }
 
 // WriteIndexIfDue serves a store that never compacts, as a follower's does.
-func (s *Store) WriteIndexIfDue() error {
-	s.writing.Lock()
-	defer s.writing.Unlock()
-	return s.writeIndexIfDue()
+func (store *Store) WriteIndexIfDue() error {
+	store.writing.Lock()
+	defer store.writing.Unlock()
+	return store.writeIndexIfDue()
 }
 
 // RebuildIndex replays the data log of a directory and writes a new index file of it.
 func RebuildIndex(directory string) error {
-	s, err := openDirectory(directory, false)
+	store, err := openDirectory(directory, false)
 	if err != nil {
 		return err
 	}
-	s.writing.Lock()
-	s.files.Remove(indexPath(directory, s.segment))
-	err = s.replaceIndexFile()
-	s.writing.Unlock()
-	return errors.Join(err, s.Close())
+	store.writing.Lock()
+	store.files.Remove(indexPath(directory, store.segment))
+	err = store.replaceIndexFile()
+	store.writing.Unlock()
+	return errors.Join(err, store.Close())
 }
 
 // compareStores returns what two stores of one segment hold differently, or the empty string when their
 // keys, places, versions, sizes, chained checksums, sequence numbers, and deleted-key tables are equal.
-func compareStores(a, b *Store) string {
+func compareStores(first, second *Store) string {
 	switch {
-	case a.size != b.size || a.chainedChecksum != b.chainedChecksum || a.sequence != b.sequence || a.firstSequence != b.firstSequence:
+	case first.size != second.size || first.chainedChecksum != second.chainedChecksum || first.sequence != second.sequence || first.firstSequence != second.firstSequence:
 		return "the size, chained checksum, or sequence number"
-	case a.keys.count != b.keys.count || a.keys.liveBytes != b.keys.liveBytes:
+	case first.keys.count != second.keys.count || first.keys.liveBytes != second.keys.liveBytes:
 		return "the number or size of the keys"
-	case a.deleted.minimum != b.deleted.minimum || !slices.Equal(a.deleted.queue[a.deleted.head:], b.deleted.queue[b.deleted.head:]):
+	case first.deleted.minimum != second.deleted.minimum || !slices.Equal(first.deleted.queue[first.deleted.head:], second.deleted.queue[second.deleted.head:]):
 		return "the deleted-key table"
 	}
-	for x, y := a.keys.head.next[0], b.keys.head.next[0]; x != nil && y != nil; x, y = x.next[0], y.next[0] {
-		if x.key != y.key || x.offset != y.offset || x.length != y.length || x.version != y.version || x.isCompressed != y.isCompressed || x.previous.key != y.previous.key {
-			return fmt.Sprintf("the key %q", x.key)
+	for currentNode, otherNode := first.keys.head.next[0], second.keys.head.next[0]; currentNode != nil && otherNode != nil; currentNode, otherNode = currentNode.next[0], otherNode.next[0] {
+		if currentNode.key != otherNode.key || currentNode.offset != otherNode.offset || currentNode.length != otherNode.length || currentNode.version != otherNode.version || currentNode.isCompressed != otherNode.isCompressed || currentNode.previous.key != otherNode.previous.key {
+			return fmt.Sprintf("the key %q", currentNode.key)
 		}
 	}
 	return ""

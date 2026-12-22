@@ -22,20 +22,20 @@ type Transaction struct {
 }
 
 // Get returns what Reader.Get returns once the transaction's changes so far are committed.
-func (t *Transaction) Get(key []byte) (value []byte, version uint64, found bool, err error) {
-	if at, changed := t.latest[string(key)]; changed {
-		return t.changes[at].value, t.changes[at].version, !t.changes[at].isDelete, nil
+func (transaction *Transaction) Get(key []byte) (value []byte, version uint64, found bool, err error) {
+	if at, changed := transaction.latest[string(key)]; changed {
+		return transaction.changes[at].value, transaction.changes[at].version, !transaction.changes[at].isDelete, nil
 	}
-	return Reader{t.store}.Get(key)
+	return Reader{transaction.store}.Get(key)
 }
 
 // Version returns the version of a key once the transaction's changes so far are committed, and whether the key is
 // found, without reading its value.
-func (t *Transaction) Version(key []byte) (version uint64, found bool) {
-	if at, changed := t.latest[string(key)]; changed {
-		return t.changes[at].version, !t.changes[at].isDelete
+func (transaction *Transaction) Version(key []byte) (version uint64, found bool) {
+	if at, changed := transaction.latest[string(key)]; changed {
+		return transaction.changes[at].version, !transaction.changes[at].isDelete
 	}
-	currentNode, found := t.store.keys.find(string(key))
+	currentNode, found := transaction.store.keys.find(string(key))
 	if !found {
 		return 0, false
 	}
@@ -44,73 +44,73 @@ func (t *Transaction) Version(key []byte) (version uint64, found bool) {
 
 // Sequence returns the commit's last sequence number, which is the version of each key that it
 // puts next.
-func (t *Transaction) Sequence() uint64 { return t.sequence }
+func (transaction *Transaction) Sequence() uint64 { return transaction.sequence }
 
 // Advance gives the commit the next sequence number too, so a caller that puts one key twice in
 // a commit gives each put a version of its own.
-func (t *Transaction) Advance() { t.sequence++ }
+func (transaction *Transaction) Advance() { transaction.sequence++ }
 
 // Put sets a key's value in the commit.
-func (t *Transaction) Put(key, value []byte) {
-	t.latest[string(key)] = len(t.changes)
-	if t.changedKeys != nil {
-		t.changedKeys.set(string(key), 0, 0, 0, false)
+func (transaction *Transaction) Put(key, value []byte) {
+	transaction.latest[string(key)] = len(transaction.changes)
+	if transaction.changedKeys != nil {
+		transaction.changedKeys.set(string(key), 0, 0, 0, false)
 	}
-	t.changes = append(t.changes, change{key: string(key), value: bytes.Clone(value), version: t.sequence})
+	transaction.changes = append(transaction.changes, change{key: string(key), value: bytes.Clone(value), version: transaction.sequence})
 }
 
 // Delete removes a key in the commit.
-func (t *Transaction) Delete(key []byte) {
-	t.latest[string(key)] = len(t.changes)
-	if t.changedKeys != nil {
-		t.changedKeys.set(string(key), 0, 0, 0, false)
+func (transaction *Transaction) Delete(key []byte) {
+	transaction.latest[string(key)] = len(transaction.changes)
+	if transaction.changedKeys != nil {
+		transaction.changedKeys.set(string(key), 0, 0, 0, false)
 	}
-	t.changes = append(t.changes, change{key: string(key), isDelete: true})
+	transaction.changes = append(transaction.changes, change{key: string(key), isDelete: true})
 }
 
 // Update runs write and commits its changes as one record that starts at the next sequence number. The
 // record and its marker are synced when Update returns nil. An error from write commits nothing.
-func (s *Store) Update(write func(*Transaction) error) error {
-	s.writing.Lock()
-	defer s.writing.Unlock()
-	if s.failed != nil {
-		return s.failed
+func (store *Store) Update(write func(*Transaction) error) error {
+	store.writing.Lock()
+	defer store.writing.Unlock()
+	if store.failed != nil {
+		return store.failed
 	}
-	t := &Transaction{store: s, sequence: s.sequence + 1, latest: map[string]int{}}
-	if err := write(t); err != nil || len(t.changes) == 0 {
+	transaction := &Transaction{store: store, sequence: store.sequence + 1, latest: map[string]int{}}
+	if err := write(transaction); err != nil || len(transaction.changes) == 0 {
 		return err
 	}
-	storedChanges, err := s.compressChanges(t.changes)
+	storedChanges, err := store.compressChanges(transaction.changes)
 	if err != nil {
 		return err
 	}
-	encoded, offsets := encodeRecord(t.sequence, storedChanges, s.chainedChecksum)
+	encoded, offsets := encodeRecord(transaction.sequence, storedChanges, store.chainedChecksum)
 	if len(encoded)-headerBytes > math.MaxUint32 {
 		return errors.New("the commit is larger than a record's length can state")
 	}
 	// A failed write or sync leaves the log's end unknown, so the store refuses every later commit.
-	if _, err := s.log.Write(encoded); err != nil {
-		s.failed = err
+	if _, err := store.log.Write(encoded); err != nil {
+		store.failed = err
 		return err
 	}
-	if err := s.log.Sync(); err != nil {
-		s.failed = err
+	if err := store.log.Sync(); err != nil {
+		store.failed = err
 		return err
 	}
 	chainedChecksum := binary.BigEndian.Uint32(encoded[8:])
-	if _, err := s.log.Write(encodeMarker(chainedChecksum)); err != nil {
-		s.failed = err
+	if _, err := store.log.Write(encodeMarker(chainedChecksum)); err != nil {
+		store.failed = err
 		return err
 	}
-	if err := s.log.Sync(); err != nil {
-		s.failed = err
+	if err := store.log.Sync(); err != nil {
+		store.failed = err
 		return err
 	}
-	s.reading.Lock()
-	applyChanges(&s.keys, storedChanges, offsets, s.size)
-	s.size, s.chainedChecksum, s.sequence = s.size+int64(len(encoded))+headerBytes, chainedChecksum, t.sequence
-	s.notify()
-	s.reading.Unlock()
-	s.deleted.record(t.changes, t.sequence)
+	store.reading.Lock()
+	applyChanges(&store.keys, storedChanges, offsets, store.size)
+	store.size, store.chainedChecksum, store.sequence = store.size+int64(len(encoded))+headerBytes, chainedChecksum, transaction.sequence
+	store.notify()
+	store.reading.Unlock()
+	store.deleted.record(transaction.changes, transaction.sequence)
 	return nil
 }

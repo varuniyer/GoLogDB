@@ -41,60 +41,60 @@ func NewAcknowledgments(required int, liveness time.Duration, now func() time.Ti
 }
 
 // Required returns the number of followers that a write waits for.
-func (a *Acknowledgments) Required() int { return a.required }
+func (acknowledgments *Acknowledgments) Required() int { return acknowledgments.required }
 
 // Report records a follower's request on a connection, with the sequence number of its own synced log and the
 // primary's committed sequence number. The reported number replaces the follower's earlier one, so a follower
 // whose disk was replaced stops holding what it lost. Report returns the follower's state.
-func (a *Acknowledgments) Report(identity FollowerIdentity, connection, sequence, committed uint64) byte {
-	a.mutex.Lock()
-	defer a.mutex.Unlock()
-	held, found := a.followers[identity]
+func (acknowledgments *Acknowledgments) Report(identity FollowerIdentity, connection, sequence, committed uint64) byte {
+	acknowledgments.mutex.Lock()
+	defer acknowledgments.mutex.Unlock()
+	held, found := acknowledgments.followers[identity]
 	if !found {
 		held = &acknowledged{}
-		a.followers[identity] = held
+		acknowledgments.followers[identity] = held
 	}
 	// A follower that reconnects starts over, so it counts as up to date again only when it reaches the primary's sequence.
 	held.upToDate = held.upToDate && held.connection == connection
-	held.connection, held.sequence, held.lastAliveAt = connection, sequence, a.now()
+	held.connection, held.sequence, held.lastAliveAt = connection, sequence, acknowledgments.now()
 	held.upToDate = held.upToDate || sequence >= committed
-	close(a.changed)
-	a.changed = make(chan struct{})
-	return a.stateOf(held)
+	close(acknowledgments.changed)
+	acknowledgments.changed = make(chan struct{})
+	return acknowledgments.stateOf(held)
 }
 
 // RecordAlive records that a follower's connection is alive, as when the primary answers a request that waited.
-func (a *Acknowledgments) RecordAlive(identity FollowerIdentity, connection uint64) {
-	a.mutex.Lock()
-	defer a.mutex.Unlock()
-	if held, found := a.followers[identity]; found && held.connection == connection {
-		held.lastAliveAt = a.now()
+func (acknowledgments *Acknowledgments) RecordAlive(identity FollowerIdentity, connection uint64) {
+	acknowledgments.mutex.Lock()
+	defer acknowledgments.mutex.Unlock()
+	if held, found := acknowledgments.followers[identity]; found && held.connection == connection {
+		held.lastAliveAt = acknowledgments.now()
 	}
 }
 
 // RemoveFollower removes a follower whose connection ended, unless the follower already reports on another connection.
-func (a *Acknowledgments) RemoveFollower(identity FollowerIdentity, connection uint64) {
-	a.mutex.Lock()
-	defer a.mutex.Unlock()
-	if held, found := a.followers[identity]; found && held.connection == connection {
-		delete(a.followers, identity)
+func (acknowledgments *Acknowledgments) RemoveFollower(identity FollowerIdentity, connection uint64) {
+	acknowledgments.mutex.Lock()
+	defer acknowledgments.mutex.Unlock()
+	if held, found := acknowledgments.followers[identity]; found && held.connection == connection {
+		delete(acknowledgments.followers, identity)
 	}
 }
 
-func (a *Acknowledgments) stateOf(held *acknowledged) byte {
-	if held.upToDate && a.now().Sub(held.lastAliveAt) <= a.liveness {
+func (acknowledgments *Acknowledgments) stateOf(held *acknowledged) byte {
+	if held.upToDate && acknowledgments.now().Sub(held.lastAliveAt) <= acknowledgments.liveness {
 		return UpToDate
 	}
 	return Behind
 }
 
 // CountUpToDate returns the number of followers that are up to date.
-func (a *Acknowledgments) CountUpToDate() int {
-	a.mutex.Lock()
-	defer a.mutex.Unlock()
+func (acknowledgments *Acknowledgments) CountUpToDate() int {
+	acknowledgments.mutex.Lock()
+	defer acknowledgments.mutex.Unlock()
 	counted := 0
-	for _, held := range a.followers {
-		if a.stateOf(held) == UpToDate {
+	for _, held := range acknowledgments.followers {
+		if acknowledgments.stateOf(held) == UpToDate {
 			counted++
 		}
 	}
@@ -102,33 +102,35 @@ func (a *Acknowledgments) CountUpToDate() int {
 }
 
 // HasEnoughFollowers reports whether enough followers are up to date for a write to start.
-func (a *Acknowledgments) HasEnoughFollowers() bool { return a.CountUpToDate() >= a.required }
-
-// Confirmed reports whether required followers hold the log through sequence.
-func (a *Acknowledgments) Confirmed(sequence uint64) bool {
-	a.mutex.Lock()
-	defer a.mutex.Unlock()
-	return a.confirmed(sequence)
+func (acknowledgments *Acknowledgments) HasEnoughFollowers() bool {
+	return acknowledgments.CountUpToDate() >= acknowledgments.required
 }
 
-func (a *Acknowledgments) confirmed(sequence uint64) bool {
+// Confirmed reports whether required followers hold the log through sequence.
+func (acknowledgments *Acknowledgments) Confirmed(sequence uint64) bool {
+	acknowledgments.mutex.Lock()
+	defer acknowledgments.mutex.Unlock()
+	return acknowledgments.confirmed(sequence)
+}
+
+func (acknowledgments *Acknowledgments) confirmed(sequence uint64) bool {
 	holding := 0
-	for _, held := range a.followers {
+	for _, held := range acknowledgments.followers {
 		if held.sequence >= sequence {
 			holding++
 		}
 	}
-	return holding >= a.required
+	return holding >= acknowledgments.required
 }
 
 // Wait returns true once required followers hold the log through sequence, and false after timeout.
-func (a *Acknowledgments) Wait(sequence uint64, timeout time.Duration) bool {
+func (acknowledgments *Acknowledgments) Wait(sequence uint64, timeout time.Duration) bool {
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
 	for {
-		a.mutex.Lock()
-		confirmed, changed := a.confirmed(sequence), a.changed
-		a.mutex.Unlock()
+		acknowledgments.mutex.Lock()
+		confirmed, changed := acknowledgments.confirmed(sequence), acknowledgments.changed
+		acknowledgments.mutex.Unlock()
 		if confirmed {
 			return true
 		}
@@ -141,11 +143,11 @@ func (a *Acknowledgments) Wait(sequence uint64, timeout time.Duration) bool {
 }
 
 // Sequences returns each follower's last reported sequence number, highest first.
-func (a *Acknowledgments) Sequences() []uint64 {
-	a.mutex.Lock()
-	defer a.mutex.Unlock()
+func (acknowledgments *Acknowledgments) Sequences() []uint64 {
+	acknowledgments.mutex.Lock()
+	defer acknowledgments.mutex.Unlock()
 	var sequences []uint64
-	for _, held := range a.followers {
+	for _, held := range acknowledgments.followers {
 		sequences = append(sequences, held.sequence)
 	}
 	slices.Sort(sequences)

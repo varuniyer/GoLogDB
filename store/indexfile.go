@@ -34,21 +34,21 @@ type indexHeader struct {
 // indexHeaderOf returns the indexHeader of a log of a segment that ends at a marker at the covered position. The deleted-key table keeps the
 // deletions after the segment's first sequence number alone, which are the ones that a replay of the segment rebuilds.
 func indexHeaderOf(keys *index, deleted *deletedKeys, firstSequence uint64, covered int64, chainedChecksum uint32, sequence uint64) indexHeader {
-	c := indexHeader{covered: covered, chainedChecksum: chainedChecksum, sequence: sequence, firstSequence: firstSequence, minimum: max(deleted.minimum, firstSequence), count: uint64(keys.count)}
-	for _, d := range deleted.queue[deleted.head:] {
-		if d.sequence > firstSequence {
-			c.deletions = append(c.deletions, d)
+	header := indexHeader{covered: covered, chainedChecksum: chainedChecksum, sequence: sequence, firstSequence: firstSequence, minimum: max(deleted.minimum, firstSequence), count: uint64(keys.count)}
+	for _, deletedEntry := range deleted.queue[deleted.head:] {
+		if deletedEntry.sequence > firstSequence {
+			header.deletions = append(header.deletions, deletedEntry)
 		}
 	}
-	return c
+	return header
 }
 
-// writeIndex writes an index file of keys to w and returns its size. A non-nil offsets gives the value offset of
+// writeIndex writes an index file of keys to writer and returns its size. A non-nil offsets gives the value offset of
 // each key in order in place of the node's.
-func writeIndex(w io.Writer, segment uint32, c indexHeader, keys *index, offsets []int64) (int64, error) {
+func writeIndex(writer io.Writer, segment uint32, headerToWrite indexHeader, keys *index, offsets []int64) (int64, error) {
 	// A small index file takes small buffers, so that a store of a few keys allocates little.
 	bufferBytes := min(indexChunkBytes, 4096+keys.count*40)
-	buffered := bufio.NewWriterSize(w, bufferBytes)
+	buffered := bufio.NewWriterSize(writer, bufferBytes)
 	chainedChecksum, written := segment, int64(0)
 	emit := func(record []byte) error {
 		chainedChecksum = binary.BigEndian.Uint32(writeHeader(record, chainedChecksum)[8:])
@@ -60,15 +60,15 @@ func writeIndex(w io.Writer, segment uint32, c indexHeader, keys *index, offsets
 	header = append(header, indexMagic...)
 	header = binary.BigEndian.AppendUint32(header, indexFormat)
 	header = binary.BigEndian.AppendUint32(header, segment)
-	header = binary.BigEndian.AppendUint64(header, uint64(c.covered))
-	header = binary.BigEndian.AppendUint32(header, c.chainedChecksum)
-	for _, number := range []uint64{c.sequence, c.firstSequence, c.minimum, c.count, uint64(len(c.deletions))} {
+	header = binary.BigEndian.AppendUint64(header, uint64(headerToWrite.covered))
+	header = binary.BigEndian.AppendUint32(header, headerToWrite.chainedChecksum)
+	for _, number := range []uint64{headerToWrite.sequence, headerToWrite.firstSequence, headerToWrite.minimum, headerToWrite.count, uint64(len(headerToWrite.deletions))} {
 		header = binary.BigEndian.AppendUint64(header, number)
 	}
-	for _, d := range c.deletions {
-		header = binary.BigEndian.AppendUint32(header, uint32(len(d.key)))
-		header = append(header, d.key...)
-		header = binary.BigEndian.AppendUint64(header, d.sequence)
+	for _, deletedEntry := range headerToWrite.deletions {
+		header = binary.BigEndian.AppendUint32(header, uint32(len(deletedEntry.key)))
+		header = append(header, deletedEntry.key...)
+		header = binary.BigEndian.AppendUint64(header, deletedEntry.sequence)
 	}
 	if err := emit(header); err != nil {
 		return written, err
@@ -134,32 +134,32 @@ func readIndex(opened file, segment uint32, accept func(indexHeader) bool) *load
 	var key []byte
 	var offset int64
 	refused := errors.New("the index file is refused")
-	good, err := readPrefixedRecords(opened, segment, segment, size, func(*logRecord) bool { return true }, func(r logRecord) error {
-		if r.isMarker {
+	good, err := readPrefixedRecords(opened, segment, segment, size, func(*logRecord) bool { return true }, func(record logRecord) error {
+		if record.isMarker {
 			return refused
 		}
 		if build == nil {
-			if r.payload[0] != indexHeaderTag || !decodeIndexHeader(r.payload, segment, loaded) || !accept(loaded.header) {
+			if record.payload[0] != indexHeaderTag || !decodeIndexHeader(record.payload, segment, loaded) || !accept(loaded.header) {
 				return refused
 			}
 			build = newSortedIndexBuilder(&loaded.keys)
 			return nil
 		}
-		if r.payload[0] != indexChunkTag {
+		if record.payload[0] != indexChunkTag {
 			return refused
 		}
-		c, d := loaded.header, decoder{payload: r.payload, at: 1}
-		for d.at < len(r.payload) {
-			shared, suffix := d.uvarint(), d.uvarint()
+		parsedHeader, fieldDecoder := loaded.header, decoder{payload: record.payload, at: 1}
+		for fieldDecoder.at < len(record.payload) {
+			shared, suffix := fieldDecoder.uvarint(), fieldDecoder.uvarint()
 			if shared > uint64(len(key)) {
 				return refused
 			}
-			key = append(key[:shared], d.bytes(suffix)...)
-			offset += d.varint()
-			lengthAndFlag, version := d.uvarint(), d.uvarint()
+			key = append(key[:shared], fieldDecoder.bytes(suffix)...)
+			offset += fieldDecoder.varint()
+			lengthAndFlag, version := fieldDecoder.uvarint(), fieldDecoder.uvarint()
 			length := lengthAndFlag >> 1
-			if d.bad || length > math.MaxUint32 || offset < headerBytes || offset+int64(length)+4 > c.covered || version == 0 || version > c.sequence ||
-				uint64(loaded.keys.count) >= c.count || !build.add(string(key), offset, uint32(length), version, lengthAndFlag&1 == 1) {
+			if fieldDecoder.bad || length > math.MaxUint32 || offset < headerBytes || offset+int64(length)+4 > parsedHeader.covered || version == 0 || version > parsedHeader.sequence ||
+				uint64(loaded.keys.count) >= parsedHeader.count || !build.add(string(key), offset, uint32(length), version, lengthAndFlag&1 == 1) {
 				return refused
 			}
 		}
@@ -178,31 +178,31 @@ type decoder struct {
 	bad     bool
 }
 
-func (d *decoder) uvarint() uint64 {
-	value, n := binary.Uvarint(d.payload[d.at:])
+func (fieldDecoder *decoder) uvarint() uint64 {
+	value, n := binary.Uvarint(fieldDecoder.payload[fieldDecoder.at:])
 	if n <= 0 {
-		d.bad, n = true, len(d.payload)-d.at
+		fieldDecoder.bad, n = true, len(fieldDecoder.payload)-fieldDecoder.at
 	}
-	d.at += n
+	fieldDecoder.at += n
 	return value
 }
 
-func (d *decoder) varint() int64 {
-	value, n := binary.Varint(d.payload[d.at:])
+func (fieldDecoder *decoder) varint() int64 {
+	value, n := binary.Varint(fieldDecoder.payload[fieldDecoder.at:])
 	if n <= 0 {
-		d.bad, n = true, len(d.payload)-d.at
+		fieldDecoder.bad, n = true, len(fieldDecoder.payload)-fieldDecoder.at
 	}
-	d.at += n
+	fieldDecoder.at += n
 	return value
 }
 
-func (d *decoder) bytes(length uint64) []byte {
-	if length > uint64(len(d.payload)-d.at) {
-		d.bad, d.at = true, len(d.payload)
+func (fieldDecoder *decoder) bytes(length uint64) []byte {
+	if length > uint64(len(fieldDecoder.payload)-fieldDecoder.at) {
+		fieldDecoder.bad, fieldDecoder.at = true, len(fieldDecoder.payload)
 		return nil
 	}
-	d.at += int(length)
-	return d.payload[d.at-int(length) : d.at]
+	fieldDecoder.at += int(length)
+	return fieldDecoder.payload[fieldDecoder.at-int(length) : fieldDecoder.at]
 }
 
 func decodeIndexHeader(payload []byte, segment uint32, loaded *loadedIndex) bool {
@@ -214,21 +214,21 @@ func decodeIndexHeader(payload []byte, segment uint32, loaded *loadedIndex) bool
 		return false
 	}
 	at += 8
-	c := &loaded.header
-	c.covered, c.chainedChecksum = int64(binary.BigEndian.Uint64(payload[at:])), binary.BigEndian.Uint32(payload[at+8:])
+	parsedHeader := &loaded.header
+	parsedHeader.covered, parsedHeader.chainedChecksum = int64(binary.BigEndian.Uint64(payload[at:])), binary.BigEndian.Uint32(payload[at+8:])
 	at += 12
 	var numbers [5]uint64
 	for i := range numbers {
 		numbers[i] = binary.BigEndian.Uint64(payload[at:])
 		at += 8
 	}
-	c.sequence, c.firstSequence, c.minimum, c.count = numbers[0], numbers[1], numbers[2], numbers[3]
+	parsedHeader.sequence, parsedHeader.firstSequence, parsedHeader.minimum, parsedHeader.count = numbers[0], numbers[1], numbers[2], numbers[3]
 	deletionCount := numbers[4]
-	if c.covered < headerBytes || c.firstSequence > c.sequence || c.minimum < c.firstSequence || c.minimum > c.sequence || deletionCount > uint64(deletedKeysCap) {
+	if parsedHeader.covered < headerBytes || parsedHeader.firstSequence > parsedHeader.sequence || parsedHeader.minimum < parsedHeader.firstSequence || parsedHeader.minimum > parsedHeader.sequence || deletionCount > uint64(deletedKeysCap) {
 		return false
 	}
-	previous := c.firstSequence
-	loaded.deleted.minimum = c.minimum
+	previous := parsedHeader.firstSequence
+	loaded.deleted.minimum = parsedHeader.minimum
 	for range deletionCount {
 		if len(payload)-at < 4 {
 			return false
@@ -240,7 +240,7 @@ func decodeIndexHeader(payload []byte, segment uint32, loaded *loadedIndex) bool
 		}
 		key, sequence := string(payload[at:at+int(length)]), binary.BigEndian.Uint64(payload[at+int(length):])
 		at += int(length) + 8
-		if sequence <= previous || sequence > c.sequence {
+		if sequence <= previous || sequence > parsedHeader.sequence {
 			return false
 		}
 		previous = sequence

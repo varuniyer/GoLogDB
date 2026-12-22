@@ -28,8 +28,8 @@ var ErrCounter = errors.New("the key holds another value than a counter in range
 
 // Add adds an amount to the counter under a key and returns the sum. A counter is a value that
 // holds a 64-bit integer in decimal, and a key that the store lacks counts as 0.
-func (t *Transaction) Add(key []byte, amount int64) (sum int64, err error) {
-	value, _, found, err := t.Get(key)
+func (transaction *Transaction) Add(key []byte, amount int64) (sum int64, err error) {
+	value, _, found, err := transaction.Get(key)
 	if err != nil {
 		return 0, err
 	}
@@ -42,17 +42,17 @@ func (t *Transaction) Add(key []byte, amount int64) (sum int64, err error) {
 		return 0, fmt.Errorf("the counter %q at %d overflows with %d added: %w", key, sum, amount, ErrCounter)
 	}
 	sum += amount
-	t.Put(key, strconv.AppendInt(nil, sum, 10))
+	transaction.Put(key, strconv.AppendInt(nil, sum, 10))
 	return sum, nil
 }
 
 // Batch runs write when every condition holds in the commit so far, and reports whether it did. An
 // error from write removes the changes that write made and leaves the commit's earlier changes.
-func (t *Transaction) Batch(conditions []Condition, write func() error) (applied bool, err error) {
+func (transaction *Transaction) Batch(conditions []Condition, write func() error) (applied bool, err error) {
 	scanned := 0
 	for _, condition := range conditions {
 		if condition.OnRange {
-			changed, err := t.changedSince(string(condition.Key), string(condition.End), condition.HasEnd, condition.Since, &scanned)
+			changed, err := transaction.changedSince(string(condition.Key), string(condition.End), condition.HasEnd, condition.Since, &scanned)
 			if err != nil || changed {
 				return false, err
 			}
@@ -60,10 +60,10 @@ func (t *Transaction) Batch(conditions []Condition, write func() error) (applied
 		}
 		if condition.OnValue {
 			held := false
-			if at, changed := t.latest[string(condition.Key)]; changed {
-				held = !t.changes[at].isDelete && bytes.Equal(t.changes[at].value, condition.Value)
-			} else if candidate, found := t.store.keys.find(string(condition.Key)); found && (candidate.isCompressed || int(candidate.length) == len(condition.Value)) {
-				value, err := t.store.value(candidate)
+			if at, changed := transaction.latest[string(condition.Key)]; changed {
+				held = !transaction.changes[at].isDelete && bytes.Equal(transaction.changes[at].value, condition.Value)
+			} else if candidate, found := transaction.store.keys.find(string(condition.Key)); found && (candidate.isCompressed || int(candidate.length) == len(condition.Value)) {
+				value, err := transaction.store.value(candidate)
 				if err != nil {
 					return false, err
 				}
@@ -74,18 +74,18 @@ func (t *Transaction) Batch(conditions []Condition, write func() error) (applied
 			}
 			continue
 		}
-		version, found := t.Version(condition.Key)
+		version, found := transaction.Version(condition.Key)
 		if found == condition.Absent || found && version != condition.Version {
 			return false, nil
 		}
 	}
-	earlier := len(t.changes)
+	earlier := len(transaction.changes)
 	if err := write(); err != nil {
-		t.changes = t.changes[:earlier]
-		clear(t.latest)
-		t.changedKeys = nil
-		for at, kept := range t.changes {
-			t.latest[kept.key] = at
+		transaction.changes = transaction.changes[:earlier]
+		clear(transaction.latest)
+		transaction.changedKeys = nil
+		for at, kept := range transaction.changes {
+			transaction.latest[kept.key] = at
 		}
 		return false, err
 	}

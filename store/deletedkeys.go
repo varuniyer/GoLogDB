@@ -24,26 +24,26 @@ func newDeletedKeys() *deletedKeys { return &deletedKeys{keys: newIndex()} }
 // record adds the deletes among the changes of a commit that ends at a sequence number. Each takes the
 // commit's last sequence number, which a replay of the log gives it too, and a key that the commit deletes
 // again takes no second queue entry, so each key's entries have distinct sequence numbers.
-func (d *deletedKeys) record(changes []change, sequence uint64) {
-	for _, c := range changes {
-		if !c.isDelete {
+func (deleted *deletedKeys) record(changes []change, sequence uint64) {
+	for _, currentChange := range changes {
+		if !currentChange.isDelete {
 			continue
 		}
-		if node, found := d.keys.find(c.key); !found || node.version != sequence {
-			d.keys.set(c.key, 0, 0, sequence, false)
-			d.queue = append(d.queue, deletion{c.key, sequence})
+		if node, found := deleted.keys.find(currentChange.key); !found || node.version != sequence {
+			deleted.keys.set(currentChange.key, 0, 0, sequence, false)
+			deleted.queue = append(deleted.queue, deletion{currentChange.key, sequence})
 		}
 	}
-	for len(d.queue)-d.head > deletedKeysCap {
-		oldest := d.queue[d.head]
-		d.queue[d.head] = deletion{}
-		d.head++
-		if node, found := d.keys.find(oldest.key); found && node.version == oldest.sequence {
-			d.keys.remove(oldest.key)
+	for len(deleted.queue)-deleted.head > deletedKeysCap {
+		oldest := deleted.queue[deleted.head]
+		deleted.queue[deleted.head] = deletion{}
+		deleted.head++
+		if node, found := deleted.keys.find(oldest.key); found && node.version == oldest.sequence {
+			deleted.keys.remove(oldest.key)
 		}
-		d.minimum = max(d.minimum, oldest.sequence)
+		deleted.minimum = max(deleted.minimum, oldest.sequence)
 	}
-	if d.head > 1024 && d.head > len(d.queue)/2 {
-		d.queue, d.head = append([]deletion(nil), d.queue[d.head:]...), 0
+	if deleted.head > 1024 && deleted.head > len(deleted.queue)/2 {
+		deleted.queue, deleted.head = append([]deletion(nil), deleted.queue[deleted.head:]...), 0
 	}
 }

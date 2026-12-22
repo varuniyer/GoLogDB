@@ -14,8 +14,8 @@ var ErrLease = errors.New("the key holds another value than a lease")
 // Lease gives a key's lease to an owner until now plus a duration, when the key is absent, its
 // lease expired by now, or the owner holds it. Otherwise it returns the holder's expiry. The value
 // under the key is the expiry in nanoseconds since the Unix epoch, 8 bytes, and then the owner.
-func (t *Transaction) Lease(key, owner []byte, duration time.Duration, now time.Time) (expiry time.Time, taken bool, err error) {
-	value, _, found, err := t.Get(key)
+func (transaction *Transaction) Lease(key, owner []byte, duration time.Duration, now time.Time) (expiry time.Time, taken bool, err error) {
+	value, _, found, err := transaction.Get(key)
 	if err != nil {
 		return time.Time{}, false, err
 	}
@@ -28,6 +28,6 @@ func (t *Transaction) Lease(key, owner []byte, duration time.Duration, now time.
 		}
 	}
 	expiry = now.Add(duration)
-	t.Put(key, append(binary.BigEndian.AppendUint64(nil, uint64(expiry.UnixNano())), owner...))
+	transaction.Put(key, append(binary.BigEndian.AppendUint64(nil, uint64(expiry.UnixNano())), owner...))
 	return expiry, true, nil
 }
