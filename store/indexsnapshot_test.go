@@ -305,6 +305,57 @@ func TestIndexSnapshotNamesAreSegmentNumbers(t *testing.T) {
 	}
 }
 
+// TestIndexSnapshotIsDueAfterEnoughGrowth lowers the thresholds and requires a snapshot once the log has grown by the
+// sync bytes and by the rewrite ratio times the snapshot's size, and none while the store ignores the index.
+func TestIndexSnapshotIsDueAfterEnoughGrowth(t *testing.T) {
+	memory := newMemFS(nil)
+	s, err := openOn(memory, "d")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetIndexSnapshot(0, 1); err == nil {
+		t.Error("sync bytes of 0 were accepted")
+	}
+	if err := s.SetIndexSnapshot(100, -1); err == nil {
+		t.Error("a negative ratio was accepted")
+	}
+	if err := s.SetIndexSnapshot(300, 2); err != nil {
+		t.Fatal(err)
+	}
+	snapshots := 0
+	var last, lastSize int64
+	for i := range 60 {
+		putKeys(t, s, fmt.Sprintf("key%03d", i))
+		if err := s.CompactIfDue(); err != nil {
+			t.Fatal(err)
+		}
+		if s.covered != last {
+			snapshots++
+			if growth := s.covered - last; growth < 300 || growth < 2*lastSize {
+				t.Errorf("the snapshot at %d came after a growth of %d bytes, and the one before it was %d bytes", s.covered, growth, lastSize)
+			}
+			last, lastSize = s.covered, s.indexSize
+		}
+	}
+	if snapshots < 2 {
+		t.Fatalf("the log grew to %d bytes and %d snapshots followed", s.size, snapshots)
+	}
+	if !openedBothWays(t, memory.volatile()) {
+		t.Error("the open did not use the snapshot")
+	}
+	ignoring, err := openWith(newMemFS(memory.volatile()), "d", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	putKeys(t, ignoring, "after")
+	if err := ignoring.CompactIfDue(); err != nil {
+		t.Fatal(err)
+	}
+	if err := ignoring.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // TestStoreWithoutIndexSnapshotReadsAndWritesNoSnapshot opens a directory that holds a usable snapshot, commits, and closes.
 func TestStoreWithoutIndexSnapshotReadsAndWritesNoSnapshot(t *testing.T) {
 	files := smallStore(t)

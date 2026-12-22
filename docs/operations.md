@@ -44,7 +44,7 @@ The minimum accepted sequence is the lowest `Since` for which the table's answer
 
 ## Compaction
 
-`Compact` writes the live records to a new segment, and an index snapshot of it. `CompactIfDue` does so once the segment is larger than four times its live records plus 64 MiB, and returns the compaction's error. A caller runs `CompactIfDue` after its commits, which stay committed whatever it returns.
+`Compact` writes the live records to a new segment, and an index snapshot of it. `CompactIfDue` does so once the segment is larger than four times its live records plus 64 MiB. Otherwise it writes an index snapshot once one is due (see [Index Snapshot](format.md#index-snapshot)). `CompactIfDue` returns the error of that work. A caller runs `CompactIfDue` after its commits, which stay committed whatever it returns.
 
 ## Replication
 

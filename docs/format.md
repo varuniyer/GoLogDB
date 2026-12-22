@@ -116,6 +116,7 @@ The store writes a snapshot to the file's name with `.tmp` added, syncs it, and 
 - `Close` writes one when the segment has grown past the position that the last snapshot covers.
 - A compaction writes the new segment's snapshot (see [Compaction](#compaction)). A cut between the two renames leaves a segment without a snapshot, which `Open` replays.
 - A follower's `Finish` of a replacement writes the new segment's snapshot the same way. A follower appends the primary's bytes and writes its own snapshots, and the primary sends only its log bytes.
+- `CompactIfDue` and a follower's `WriteIndexIfDue` write one once the segment has grown past the covered position by the sync bytes and by the rewrite ratio times the snapshot file's size. `SetIndexSnapshot` sets both, to 64 MiB and 1.0 by default. After a crash, `Open` replays the segment from the covered position, which is up to that growth.
 
 A snapshot after a compaction has no deletions (see [Conditions on a Range](operations.md#conditions-on-a-range)).
 

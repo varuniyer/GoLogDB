@@ -18,25 +18,29 @@ import (
 // the index and the log's file. chain is the checksum of the log's last record, sequence is the number
 // of the last commit, and failed is the error after which the store refuses every commit.
 type Store struct {
-	writing           sync.Mutex
-	reading           sync.RWMutex
-	keys              index
-	deleted           *deletedKeys
-	directory         string
-	files             fileSystem
-	segment           uint32
-	log               file
-	size              int64
-	chain             uint32
-	sequence          uint64
-	failed            error
-	changed           chan struct{}
-	compression       *compression
-	dictionaries      sync.Map
-	useIndexSnapshots bool
-	hasSnapshot       bool
-	covered           int64
-	firstSequence     uint64
+	writing            sync.Mutex
+	reading            sync.RWMutex
+	keys               index
+	deleted            *deletedKeys
+	directory          string
+	files              fileSystem
+	segment            uint32
+	log                file
+	size               int64
+	chain              uint32
+	sequence           uint64
+	failed             error
+	changed            chan struct{}
+	compression        *compression
+	dictionaries       sync.Map
+	useIndexSnapshots  bool
+	indexSyncBytes     int64
+	indexRewriteRatio  float64
+	hasSnapshot        bool
+	covered, indexSize int64
+	indexFailed        bool
+	indexFailedAt      int64
+	firstSequence      uint64
 	// lock is the directory's handle, on which Open holds an advisory lock until Close.
 	lock *os.File
 }
@@ -76,7 +80,7 @@ func openOn(files fileSystem, directory string) (*Store, error) {
 
 func openWith(files fileSystem, directory string, useIndexSnapshots bool) (*Store, error) {
 	s := &Store{directory: directory, files: files, keys: newIndex(), deleted: newDeletedKeys(), changed: make(chan struct{}),
-		useIndexSnapshots: useIndexSnapshots}
+		useIndexSnapshots: useIndexSnapshots, indexSyncBytes: DefaultIndexSyncBytes, indexRewriteRatio: DefaultIndexRewriteRatio}
 	entries, err := files.ReadDirectory(directory)
 	if err != nil {
 		return nil, err

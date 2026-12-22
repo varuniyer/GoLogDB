@@ -19,15 +19,18 @@ func (s *Store) Compact() error {
 	return s.compact()
 }
 
-// CompactIfDue compacts a log that has outgrown its live records and returns the compaction's
-// error. A caller runs it after its commits, which stay committed whatever it returns.
+// CompactIfDue compacts a log that has outgrown its live records, and otherwise writes an index snapshot that is due.
+// It returns the error of that work. A caller runs it after its commits, which stay committed whatever it returns.
 func (s *Store) CompactIfDue() error {
 	s.writing.Lock()
 	defer s.writing.Unlock()
-	if s.failed != nil || s.size <= 4*s.keys.liveBytes+compactSlack {
+	if s.failed != nil {
 		return s.failed
 	}
-	return s.compact()
+	if s.size > 4*s.keys.liveBytes+compactSlack {
+		return s.compact()
+	}
+	return s.writeIndexIfDue()
 }
 
 // compact writes every live record to a new segment, which replaces the old one once it is synced
@@ -85,9 +88,10 @@ func (s *Store) compact() error {
 		return err
 	}
 	// A failed write of the snapshot leaves indexed false and the compaction going.
+	var indexSize int64
 	indexed := s.useIndexSnapshots
 	if indexed {
-		err = writeIndexFile(s.files, s.directory, next, indexHeaderOf(&s.keys, newDeletedKeys(), s.sequence, written, chain, s.sequence), &s.keys, offsets)
+		indexSize, err = writeIndexFile(s.files, s.directory, next, indexHeaderOf(&s.keys, newDeletedKeys(), s.sequence, written, chain, s.sequence), &s.keys, offsets)
 		indexed = err == nil
 	}
 	if err = s.files.Rename(temporary, s.path(next)); err == nil {
@@ -107,9 +111,9 @@ func (s *Store) compact() error {
 	}
 	old, obsolete, obsoleteIndex := s.log, s.path(s.segment), indexPath(s.directory, s.segment)
 	s.log, s.segment, s.size, s.chain, s.firstSequence = compacted, next, written, chain, s.sequence
-	s.hasSnapshot, s.covered = false, 0
+	s.hasSnapshot, s.covered, s.indexSize, s.indexFailed = false, 0, 0, false
 	if indexed {
-		s.hasSnapshot, s.covered = true, written
+		s.hasSnapshot, s.covered, s.indexSize = true, written, indexSize
 	}
 	s.notify()
 	s.reading.Unlock()

@@ -53,6 +53,11 @@ func writer(directory, backups string) {
 		fmt.Fprintln(os.Stderr, "The writer's read failed:", err)
 		os.Exit(3)
 	}
+	// A small sync-bytes setting makes the commit loop write index snapshots, which the power cuts reach.
+	if err := s.SetIndexSnapshot(32<<10, 0); err != nil {
+		fmt.Fprintln(os.Stderr, "The writer's index settings failed:", err)
+		os.Exit(3)
+	}
 	fmt.Fprintln(os.Stdout, "open")
 	last, _ := strconv.Atoi(found["seq"])
 	// A synchronous writer prints a commit only once the follower reported a sequence number that holds it.
@@ -140,10 +145,18 @@ func follow(writer *Store, directory string, acknowledgments *Acknowledgments) {
 		fmt.Fprintln(os.Stderr, "The follower's open failed:", err)
 		os.Exit(3)
 	}
+	if err := follower.SetIndexSnapshot(32<<10, 0); err != nil {
+		fmt.Fprintln(os.Stderr, "The follower's index settings failed:", err)
+		os.Exit(3)
+	}
 	printed := follower.sequence
 	for {
 		if err := pull(writer, follower, 1<<(10+rand.IntN(12))); err != nil {
 			fmt.Fprintln(os.Stderr, "The follower's pull failed:", err)
+			os.Exit(3)
+		}
+		if err := follower.WriteIndexIfDue(); err != nil {
+			fmt.Fprintln(os.Stderr, "The follower's index snapshot failed:", err)
 			os.Exit(3)
 		}
 		if follower.sequence != printed {
