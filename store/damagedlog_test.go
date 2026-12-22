@@ -21,24 +21,24 @@ func mutatedLog(script []byte) (log []byte, description string, models []map[str
 	}
 	var flips, lengths []int
 	for n := 0; n < 4 && len(script) >= 4; n++ {
-		a, b := int(binary.BigEndian.Uint16(script[1:])), int(script[3])
+		operand, selector := int(binary.BigEndian.Uint16(script[1:])), int(script[3])
 		switch script[0] % 5 {
 		case 0:
-			flips = append(flips, a<<3|b&7)
-			description += fmt.Sprintf("flip bit %d of byte %d (modulo the length), ", b&7, a)
+			flips = append(flips, operand<<3|selector&7)
+			description += fmt.Sprintf("flip bit %d of byte %d (modulo the length), ", selector&7, operand)
 		case 1:
-			lengths = append(lengths, a)
-			description += fmt.Sprintf("truncate to %d bytes (modulo the length), ", a)
+			lengths = append(lengths, operand)
+			description += fmt.Sprintf("truncate to %d bytes (modulo the length), ", operand)
 		case 2:
-			i, j := a%len(records), b%(len(records)+1)
+			i, j := operand%len(records), selector%(len(records)+1)
 			records = append(records[:j:j], append([][]byte{records[i]}, records[j:]...)...)
 			description += fmt.Sprintf("copy record %d to place %d, ", i, j)
 		case 3:
-			i, j := a%len(records), b%len(records)
+			i, j := operand%len(records), selector%len(records)
 			records[i], records[j] = records[j], records[i]
 			description += fmt.Sprintf("exchange records %d and %d, ", i, j)
 		case 4:
-			i := a % len(records)
+			i := operand % len(records)
 			records = append(records[:i:i], records[i+1:]...)
 			description += fmt.Sprintf("remove record %d, ", i)
 		}
@@ -83,12 +83,12 @@ func TestDamagedMiddle(t *testing.T) {
 			damaged := bytes.Clone(valid)
 			damaged[ends[entry]+bit/8] ^= 1 << (bit % 8)
 			logs++
-			s, err := openGuarded(newMemoryFileSystem(map[string][]byte{"00000000.log": damaged}), "d")
+			store, err := openGuarded(newMemoryFileSystem(map[string][]byte{"00000000.log": damaged}), "d")
 			if err != nil {
 				refused++
 				continue
 			}
-			if found, _ := contents(s); !maps.Equal(found, models[len(models)-1]) {
+			if found, _ := contents(store); !maps.Equal(found, models[len(models)-1]) {
 				if lost++; lost == 1 {
 					t.Errorf("bit %d of entry %d of %d flipped: the store opens without an error and without every record", bit, entry, len(ends)-1)
 				}
@@ -109,11 +109,11 @@ func TestATornRecordBeforeZeroBytesIsAnInterruptedCommit(t *testing.T) {
 		for kept := 0; kept < ends[entry+1]-ends[entry]; kept++ {
 			torn := make([]byte, len(valid))
 			copy(torn, valid[:ends[entry]+kept])
-			s, err := openGuarded(newMemoryFileSystem(map[string][]byte{"00000000.log": torn}), "d")
+			store, err := openGuarded(newMemoryFileSystem(map[string][]byte{"00000000.log": torn}), "d")
 			if err != nil {
 				t.Fatalf("with %d bytes of entry %d kept and zeros after them the store refuses to open: %v", kept, entry, err)
 			}
-			if found, _ := contents(s); !maps.Equal(found, models[entry]) {
+			if found, _ := contents(store); !maps.Equal(found, models[entry]) {
 				t.Fatalf("with %d bytes of entry %d kept the store holds %s, and the entries before it hold %s", kept, entry, short(found), short(models[entry]))
 			}
 			opened++

@@ -48,14 +48,14 @@ func TestIndexFileRoundTrip(t *testing.T) {
 		deleted.keys.set("gone", 0, 0, 9, false)
 		deleted.queue = append(deleted.queue, deletion{"gone", 9})
 		deleted.minimum = 4
-		c := indexHeaderOf(keys, deleted, 3, 1<<40, 0xabcdef, 5000)
+		expectedHeader := indexHeaderOf(keys, deleted, 3, 1<<40, 0xabcdef, 5000)
 		var written bytes.Buffer
-		size, err := writeIndex(&written, 7, c, keys, nil)
+		size, err := writeIndex(&written, 7, expectedHeader, keys, nil)
 		if err != nil || size != int64(written.Len()) {
 			t.Fatalf("%d keys: writeIndex returned %d bytes and %v for %d written", count, size, err, written.Len())
 		}
 		loaded := readBack(t, written.Bytes(), 7, func(read indexHeader) bool {
-			return read.covered == c.covered && read.chainedChecksum == c.chainedChecksum && read.sequence == 5000 && read.firstSequence == 3 && read.minimum == 4 && len(read.deletions) == 0
+			return read.covered == expectedHeader.covered && read.chainedChecksum == expectedHeader.chainedChecksum && read.sequence == 5000 && read.firstSequence == 3 && read.minimum == 4 && len(read.deletions) == 0
 		})
 		if loaded == nil {
 			t.Fatalf("%d keys: readIndex refused the file", count)
@@ -63,9 +63,9 @@ func TestIndexFileRoundTrip(t *testing.T) {
 		if loaded.keys.count != keys.count || loaded.keys.liveBytes != keys.liveBytes || loaded.size != size {
 			t.Errorf("%d keys: count %d, live bytes %d, size %d, and the original has %d, %d, %d", count, loaded.keys.count, loaded.keys.liveBytes, loaded.size, keys.count, keys.liveBytes, size)
 		}
-		for a, b := keys.head, loaded.keys.head; a != nil || b != nil; a, b = a.next[0], b.next[0] {
-			if a == nil || b == nil || a.key != b.key || a.offset != b.offset || a.length != b.length || a.version != b.version || a.isCompressed != b.isCompressed || (a != keys.head && a.previous.key != b.previous.key) {
-				t.Fatalf("%d keys: the nodes differ near %v and %v", count, a, b)
+		for firstNode, secondNode := keys.head, loaded.keys.head; firstNode != nil || secondNode != nil; firstNode, secondNode = firstNode.next[0], secondNode.next[0] {
+			if firstNode == nil || secondNode == nil || firstNode.key != secondNode.key || firstNode.offset != secondNode.offset || firstNode.length != secondNode.length || firstNode.version != secondNode.version || firstNode.isCompressed != secondNode.isCompressed || (firstNode != keys.head && firstNode.previous.key != secondNode.previous.key) {
+				t.Fatalf("%d keys: the nodes differ near %v and %v", count, firstNode, secondNode)
 			}
 		}
 		if loaded.deleted.minimum != 4 || len(loaded.deleted.queue) != 1 {

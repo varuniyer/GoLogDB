@@ -19,14 +19,14 @@ var powerCutLimit = flag.Int("powercutlimit", 512, "the most combinations visite
 func recovered(files map[string][]byte, allowed []map[string]string) (*memoryFileSystem, error) {
 	memory := newMemoryFileSystem(files)
 	before := memory.volatile()
-	s, err := openGuarded(memory, "d")
+	store, err := openGuarded(memory, "d")
 	if err == nil {
-		_, err = replayOf(s, before)
+		_, err = replayOf(store, before)
 	}
 	if err != nil {
 		return memory, fmt.Errorf("open: %w", err)
 	}
-	found, err := contents(s)
+	found, err := contents(store)
 	if err != nil {
 		return memory, fmt.Errorf("read after open: %w", err)
 	}
@@ -39,7 +39,7 @@ func recovered(files map[string][]byte, allowed []map[string]string) (*memoryFil
 		return memory, errors.New(message)
 	}
 	recoveryLength := memory.operationCount()
-	if err := commitStep(s, step{changes: []change{{key: "~after", value: []byte("recovery")}}}); err != nil {
+	if err := commitStep(store, step{changes: []change{{key: "~after", value: []byte("recovery")}}}); err != nil {
 		return memory, fmt.Errorf("commit after recovery: %w", err)
 	}
 	again, err := openGuarded(newMemoryFileSystem(memory.volatile()), "d")
@@ -90,8 +90,8 @@ type unsynced struct{ fileSystem }
 type unsyncedFile struct{ file }
 
 func (unsyncedFile) Sync() error { return nil }
-func (u unsynced) OpenFile(name string, flag int, mode os.FileMode) (file, error) {
-	opened, err := u.fileSystem.OpenFile(name, flag, mode)
+func (wrapped unsynced) OpenFile(name string, flag int, mode os.FileMode) (file, error) {
+	opened, err := wrapped.fileSystem.OpenFile(name, flag, mode)
 	return unsyncedFile{opened}, err
 }
 
@@ -146,19 +146,19 @@ func powerCutPoints(t *testing.T, wrap func(*memoryFileSystem) fileSystem, repor
 					return
 				}
 				changes := false
-				for _, o := range after.operations {
-					changes = changes || (o.action != actionSync && o.action != actionSyncDirectory)
+				for _, performed := range after.operations {
+					changes = changes || (performed.action != actionSync && performed.action != actionSyncDirectory)
 				}
 				if !changes {
 					return
 				}
 				second := newPowerCutBase(files)
-				for m, o := range after.operations {
-					second.advance(o)
-					second.states(rand.New(rand.NewPCG(seed, uint64(n*1000+m))), 16, func(files map[string][]byte, inner string) {
+				for operationIndex, performed := range after.operations {
+					second.advance(performed)
+					second.states(rand.New(rand.NewPCG(seed, uint64(n*1000+operationIndex))), 16, func(files map[string][]byte, inner string) {
 						nested++
 						if _, err := check(n, files); err != nil {
-							fail("state [%s], then a cut after operation %d of the recovery (%v), state [%s]: %v", description, m+1, o, inner, err)
+							fail("state [%s], then a cut after operation %d of the recovery (%v), state [%s]: %v", description, operationIndex+1, performed, inner, err)
 						}
 					})
 				}
