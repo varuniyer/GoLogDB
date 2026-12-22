@@ -2,8 +2,10 @@ package store
 
 import (
 	"bytes"
+	"compress/flate"
 	"encoding/binary"
 	"hash/crc32"
+	"io"
 	"maps"
 	"runtime"
 	"sync"
@@ -42,9 +44,9 @@ func referenceReplay(log []byte) (models []map[string]string, ends []int, tail b
 	}
 }
 
-// referenceApply applies one payload's changes and reports whether the payload is well formed. A
-// marker has no payload. A record has a sequence number and then changes, each of which starts with
-// 0 for a put or 1 for a delete, keeps its lengths inside the payload, and verifies a put's checksum.
+// referenceApply applies one payload's changes and reports whether the payload is well formed. A marker has
+// no payload. Each change starts with 0 for a put, 1 for a delete, or 2 for a compressed put, keeps its lengths
+// inside the payload, and verifies a put's checksum. A compressed put's value is the inflation of its stored bytes.
 func referenceApply(model map[string]string, payload []byte) bool {
 	if len(payload) == 0 {
 		return true
@@ -69,7 +71,7 @@ func referenceApply(model map[string]string, payload []byte) bool {
 		tag := payload[0]
 		payload = payload[1:]
 		key, whole := field()
-		if !whole || tag > 1 {
+		if !whole || tag > 2 {
 			return false
 		}
 		if tag == 1 {
@@ -86,6 +88,16 @@ func referenceApply(model map[string]string, payload []byte) bool {
 			return false
 		}
 		payload = payload[4:]
+		if tag == 2 {
+			if len(value) < 4 || binary.BigEndian.Uint32(value) != 0 {
+				return false
+			}
+			inflated, err := io.ReadAll(io.LimitReader(flate.NewReader(bytes.NewReader(value[4:])), 64<<20+1))
+			if err != nil || len(inflated) > 64<<20 {
+				return false
+			}
+			value = inflated
+		}
 		model[string(key)] = string(value)
 	}
 	return true
@@ -96,6 +108,9 @@ var validLog = sync.OnceValue(func() []byte {
 	memory := newMemFS(nil)
 	s, err := openOn(memory, "d")
 	if err != nil {
+		panic(err)
+	}
+	if err := s.SetCompression(20, 5); err != nil {
 		panic(err)
 	}
 	defer func(slack int64) { compactSlack = slack }(compactSlack)
@@ -156,4 +171,25 @@ func FuzzReplay(f *testing.F) {
 // TestHugeLength gives the store a header that states a payload of 4 GiB less one byte.
 func TestHugeLength(t *testing.T) {
 	replayed(t, []byte{0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0, 5, 6, 7, 8, 9, 10, 11})
+}
+
+// TestWorkloadLogHoldsRawAndCompressedPuts requires both put types in the log that the fuzz targets start from.
+func TestWorkloadLogHoldsRawAndCompressedPuts(t *testing.T) {
+	log := validLog()
+	raw, compressed := 0, 0
+	_, err := readRecords(bytes.NewReader(log), 0, 0, int64(len(log)), func(r logRecord) error {
+		for _, c := range r.changes {
+			switch {
+			case c.isDelete:
+			case c.storedBytes != nil:
+				compressed++
+			default:
+				raw++
+			}
+		}
+		return nil
+	})
+	if err != nil || raw == 0 || compressed == 0 {
+		t.Errorf("the log holds %d raw puts and %d compressed puts, %v", raw, compressed, err)
+	}
 }
