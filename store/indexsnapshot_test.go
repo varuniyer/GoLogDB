@@ -20,12 +20,9 @@ func openedBothWays(t *testing.T, files map[string][]byte) bool {
 	if err != nil {
 		t.Fatalf("the open with the index fails: %v", err)
 	}
-	replayed, err := openWith(newMemFS(files), "d", false)
+	replayed, err := replayOf(indexed, files)
 	if err != nil {
-		t.Fatalf("the replay fails: %v", err)
-	}
-	if difference := compareStores(indexed, replayed); difference != "" {
-		t.Fatalf("the open with the index and the replay differ in %s", difference)
+		t.Fatal(err)
 	}
 	if err := checkDeletedKeys(indexed); err != nil {
 		t.Fatal(err)
@@ -438,6 +435,91 @@ func TestVerifyIndexOnDisk(t *testing.T) {
 	if _, _, err := VerifyIndex(directory); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// TestDamagedMiddleWithAnIndexSnapshot flips each bit of each record header of a log that a snapshot covers. Open
+// reads only the records after the covered position, so it holds every record or, when the flip is in the marker that ends the
+// log, replays and refuses. Verify refuses every flip.
+func TestDamagedMiddleWithAnIndexSnapshot(t *testing.T) {
+	files := smallStore(t)
+	valid, index := files["00000000.log"], files["00000000"+indexFileSuffix]
+	models, ends, _ := referenceReplay(valid)
+	full := models[len(models)-1]
+	opened, refused := 0, 0
+	for entry := 0; entry < len(ends)-1; entry++ {
+		for bit := 0; bit <= headerBytes*8 && ends[entry]+bit/8 < ends[entry+1]; bit++ {
+			damaged := bytes.Clone(valid)
+			damaged[ends[entry]+bit/8] ^= 1 << (bit % 8)
+			if _, err := verifyBytes(0, damaged); err == nil {
+				t.Fatalf("verify accepted bit %d of entry %d flipped", bit, entry)
+			}
+			s, err := openOn(newMemFS(map[string][]byte{"00000000.log": damaged, "00000000" + indexFileSuffix: index}), "d")
+			if err != nil {
+				refused++
+				if entry < len(ends)-2 {
+					t.Fatalf("bit %d of entry %d flipped, and Open refused a log that the snapshot covers: %v", bit, entry, err)
+				}
+				continue
+			}
+			opened++
+			if found, _ := contents(s); !maps.Equal(found, full) && s.hasSnapshot {
+				if entry >= len(ends)-2 {
+					continue
+				}
+				t.Fatalf("bit %d of entry %d flipped, and Open holds %s", bit, entry, short(found))
+			}
+		}
+	}
+	t.Logf("Open refused %d damaged logs and opened %d.", refused, opened)
+}
+
+// FuzzIndexSnapshot gives Open a valid log with a snapshot that the script changes, or with the script's bytes in
+// place of the snapshot. Open must succeed and hold what a replay of the log holds.
+func FuzzIndexSnapshot(f *testing.F) {
+	f.Add([]byte{0, 0, 40, 3})
+	f.Add([]byte{1, 0, 99, 0})
+	f.Add([]byte{0x80, 'G', 'L', 'I', 'X'})
+	f.Add([]byte{2, 0, 3, 0, 3, 0, 9, 1})
+	files := func() map[string][]byte {
+		memory := newMemFS(nil)
+		s, err := openOn(memory, "d")
+		if err != nil {
+			panic(err)
+		}
+		for i := range 8 {
+			s.Update(func(tx *Transaction) error {
+				tx.Put([]byte(fmt.Sprintf("k%d", i)), []byte(strings.Repeat("v", i)))
+				tx.Delete([]byte(fmt.Sprintf("k%d", i/3)))
+				return nil
+			})
+		}
+		s.Close()
+		return memory.volatile()
+	}()
+	name := "00000000" + indexFileSuffix
+	f.Fuzz(func(t *testing.T, script []byte) {
+		held := maps.Clone(files)
+		index := bytes.Clone(held[name])
+		if len(script) > 0 && script[0]&0x80 != 0 {
+			index = script[1:]
+		} else {
+			for ; len(script) >= 4; script = script[4:] {
+				at := int(binary.BigEndian.Uint16(script[1:]))
+				switch script[0] % 3 {
+				case 0:
+					if len(index) > 0 {
+						index[at%len(index)] ^= 1 << (script[3] & 7)
+					}
+				case 1:
+					index = index[:at%(len(index)+1)]
+				case 2:
+					index = slices.Insert(index, at%(len(index)+1), script[3])
+				}
+			}
+		}
+		held[name] = index
+		openedBothWays(t, held)
+	})
 }
 
 // TestFollowerWritesItsOwnIndexSnapshot receives a primary's segment with AppendLog and a replacement, and requires

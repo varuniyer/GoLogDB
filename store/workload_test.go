@@ -150,6 +150,19 @@ func openGuarded(files fileSystem, directory string) (s *Store, err error) {
 	return s, err
 }
 
+// replayOf opens a copy of files by replaying the whole data log and returns an error when the copy holds a state
+// other than s's.
+func replayOf(s *Store, files map[string][]byte) (*Store, error) {
+	replayed, err := openWith(newMemFS(files), "d", false)
+	if err != nil {
+		return nil, fmt.Errorf("the replay of the data log fails: %w", err)
+	}
+	if difference := compareStores(s, replayed); difference != "" {
+		return nil, fmt.Errorf("the open and a replay of the data log differ in %s", difference)
+	}
+	return replayed, nil
+}
+
 func short(model map[string]string) string {
 	keys := make([]string, 0, len(model))
 	for key := range model {

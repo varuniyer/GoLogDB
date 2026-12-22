@@ -18,7 +18,11 @@ var powerCutLimit = flag.Int("powercutlimit", 512, "the most combinations visite
 // file system it opened, whose operations are those of the recovery.
 func recovered(files map[string][]byte, allowed []map[string]string) (*memFS, error) {
 	memory := newMemFS(files)
+	before := memory.volatile()
 	s, err := openGuarded(memory, "d")
+	if err == nil {
+		_, err = replayOf(s, before)
+	}
 	if err != nil {
 		return memory, fmt.Errorf("open: %w", err)
 	}
