@@ -25,7 +25,7 @@ start)
 		waitport 7001 || exit 1
 		$B/bin/gladmin -addr 127.0.0.1:7001 -ca $B/pub/ca.pem -admin-password-file $B/adminpw -password-file $B/pub/projpw || exit 1 ;;
 	valkey-always)
-		launch /usr/bin/valkey-server --port 0 --tls-port 6379 --tls-cert-file $B/server.pem --tls-key-file $B/server.key --tls-ca-cert-file $B/pub/ca.pem --tls-auth-clients no --bind 0.0.0.0 --protected-mode no --dir $D --appendonly yes --appendfsync always --save ''
+		launch $B/bin/valkey-server --port 0 --tls-port 6379 --tls-cert-file $B/server.pem --tls-key-file $B/server.key --tls-ca-cert-file $B/pub/ca.pem --tls-auth-clients no --bind 0.0.0.0 --protected-mode no --dir $D --appendonly yes --appendfsync always --save ''
 		waitport 6379 || exit 1 ;;
 	etcd)
 		launch $B/bin/etcd --data-dir $D --cert-file $B/server.pem --key-file $B/server.key --listen-client-urls https://0.0.0.0:2379 --advertise-client-urls https://$(cat $B/ip):2379 --quota-backend-bytes 8589934592 --log-level warn
@@ -34,7 +34,7 @@ start)
 	esac
 	echo "The store $store started." ;;
 stat) statline ;;
-info) echo "kernel=$(uname -r) nproc=$(nproc) mem_kb=$(awk '/MemTotal/{print $2}' /proc/meminfo) fs=$(findmnt -no FSTYPE,OPTIONS -T $BIG | tr ' ' :) $(valkey-server --version | cut -c1-40 | tr ' ' _) $($B/bin/etcd --version | head -1 | tr ' ' _) $($BIG/go/bin/go version | tr ' ' _) gologdb=$(git -C $REPO rev-parse --short HEAD) selinux=$(getenforce 2>/dev/null)" ;;
+info) echo "kernel=$(uname -r) nproc=$(nproc) mem_kb=$(awk '/MemTotal/{print $2}' /proc/meminfo) fs=$(findmnt -no FSTYPE,OPTIONS -T $BIG | tr ' ' :) $($B/bin/valkey-server --version | cut -c1-40 | tr ' ' _) $($B/bin/etcd --version | head -1 | tr ' ' _) $($BIG/go/bin/go version | tr ' ' _) gologdb=$(git -C $REPO rev-parse --short HEAD) selinux=$(getenforce 2>/dev/null)" ;;
 netreset) nft reset counters table inet bench > /dev/null 2>&1; echo "The network counters were reset." ;;
 stop)
 	line=$(statline)

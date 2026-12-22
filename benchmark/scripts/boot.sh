@@ -26,7 +26,7 @@ if [ $ROLE = server ]; then
 	note "The data file system is $(findmnt -no SOURCE,FSTYPE,SIZE,OPTIONS $BIG | tr -s ' ')"
 fi
 pkgs="git-core tar gzip procps-ng python3 iproute curl util-linux util-linux-script"
-[ $ROLE = server ] && pkgs="$pkgs valkey strace nftables openssl e2fsprogs"
+[ $ROLE = server ] && pkgs="$pkgs gcc make pkgconf-pkg-config openssl-devel strace nftables openssl e2fsprogs"
 dnf -y -q install $pkgs
 note "The packages are installed."
 
@@ -53,6 +53,13 @@ curl -fsSL -o etcd.tgz https://github.com/etcd-io/etcd/releases/download/v3.7.5/
 echo 'f213bf7cad661ff125d07dae8f9453425861a214e27946eab7d71babba20b9db  etcd.tgz' | sha256sum -c -
 tar -xzf etcd.tgz --strip-components=1 -C $B/bin etcd-v3.7.5-linux-arm64/etcd
 rm etcd.tgz
+curl -fsSL -o valkey.tgz https://github.com/valkey-io/valkey/archive/refs/tags/9.2.2.tar.gz
+echo '3f9c5968701a17f16497f77396e2d1ea658c65533a455a0584d7d93fb6c072c8  valkey.tgz' | sha256sum -c -
+mkdir valkey-src
+tar -xzf valkey.tgz --strip-components=1 -C valkey-src
+make -s -C valkey-src -j"$(nproc)" BUILD_TLS=yes valkey-server
+cp valkey-src/src/valkey-server $B/bin/
+rm -rf valkey.tgz valkey-src
 note "The benchmark programs are built."
 
 echo $ip > $B/ip

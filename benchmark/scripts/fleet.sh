@@ -4,6 +4,8 @@
 set -euo pipefail
 # One subnet holds every instance of a run, so the stores see one network path.
 : "${SUBNET:?SUBNET names the subnet of every instance.}"
+# Each instance powers itself off after LIFETIME_MINUTES, which bounds the cost of a run that nobody ends.
+: "${LIFETIME_MINUTES:?LIFETIME_MINUTES names the minutes after which each instance powers off.}"
 export AWS_DEFAULT_REGION=${AWS_DEFAULT_REGION:-us-east-2}
 AMI=${AMI:-ami-0995cb1f3be3dc6b0}
 PREFIX=${PREFIX:-gologdb-ycsb2}
@@ -30,7 +32,7 @@ runcmd:
 - |
   exec >> /var/log/bench-init.log 2>&1
   echo "YB init" > /dev/ttyS0
-  shutdown -h +480
+  shutdown -h +$LIFETIME_MINUTES
   dnf -y -q install git-core
   git clone -q https://github.com/varuniyer/gologdb /opt/gologdb
   git -C /opt/gologdb checkout -q $commit
