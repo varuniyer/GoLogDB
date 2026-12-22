@@ -58,28 +58,28 @@ var keyValueModel = porcupine.Model{
 		return partitions
 	},
 	Init: func() any { return keyValueState{} },
-	Step: func(state, called, answered any) (bool, any) {
-		held, c, o := state.(keyValueState), called.(keyValueInput), answered.(keyValueOutput)
-		switch c.operation {
+	Step: func(state, rawCall, rawAnswer any) (bool, any) {
+		held, call, answer := state.(keyValueState), rawCall.(keyValueInput), rawAnswer.(keyValueOutput)
+		switch call.operation {
 		case operationGet:
-			return o.found == held.found && (!o.found || o.value == held.value && o.version == held.latest), held
+			return answer.found == held.found && (!answer.found || answer.value == held.value && answer.version == held.latest), held
 		case operationPut:
-			return o.version > held.latest, keyValueState{true, c.value, o.version}
+			return answer.version > held.latest, keyValueState{true, call.value, answer.version}
 		case operationDelete:
-			return o.version > held.latest, keyValueState{false, "", o.version}
+			return answer.version > held.latest, keyValueState{false, "", answer.version}
 		case operationPutReturningPrevious, operationDeleteReturningPrevious:
-			if o.previous.found != held.found || o.previous.found && (o.previous.value != held.value || o.previous.latest != held.latest) {
+			if answer.previous.found != held.found || answer.previous.found && (answer.previous.value != held.value || answer.previous.latest != held.latest) {
 				return false, held
 			}
-			if c.operation == operationDeleteReturningPrevious {
-				return o.version > held.latest, keyValueState{false, "", o.version}
+			if call.operation == operationDeleteReturningPrevious {
+				return answer.version > held.latest, keyValueState{false, "", answer.version}
 			}
-			return o.version > held.latest, keyValueState{true, c.value, o.version}
+			return answer.version > held.latest, keyValueState{true, call.value, answer.version}
 		}
-		if !held.found || c.onValue && held.value != c.expectedValue || !c.onValue && held.latest != c.expected {
-			return !o.applied, held
+		if !held.found || call.onValue && held.value != call.expectedValue || !call.onValue && held.latest != call.expected {
+			return !answer.applied, held
 		}
-		return o.applied && o.version > held.latest, keyValueState{true, c.value, o.version}
+		return answer.applied && answer.version > held.latest, keyValueState{true, call.value, answer.version}
 	},
 }
 
@@ -94,70 +94,70 @@ func TestConcurrentClientsSeeALinearizableHistory(t *testing.T) {
 			var recording sync.Mutex
 			var running sync.WaitGroup
 			start := time.Now()
-			for client := range clients {
-				c := login(t, address, tlsConfigurations[1], "one", "one password")
-				random := rand.New(rand.NewPCG(uint64(client), 7))
+			for clientNumber := range clients {
+				client := login(t, address, tlsConfigurations[1], "one", "one password")
+				random := rand.New(rand.NewPCG(uint64(clientNumber), 7))
 				running.Go(func() {
 					seen, seenValue := map[string]uint64{}, map[string]string{}
 					for i := range requestsOfEach {
-						called := keyValueInput{operation: []byte{operationGet, operationPut, operationDelete, operationTransaction, operationTransaction, operationTransaction, operationTransaction, operationPut, operationPutReturningPrevious, operationDeleteReturningPrevious}[random.IntN(10)], key: fmt.Sprint("k", random.IntN(4))}
+						call := keyValueInput{operation: []byte{operationGet, operationPut, operationDelete, operationTransaction, operationTransaction, operationTransaction, operationTransaction, operationPut, operationPutReturningPrevious, operationDeleteReturningPrevious}[random.IntN(10)], key: fmt.Sprint("k", random.IntN(4))}
 						var body []byte
-						switch called.operation {
+						switch call.operation {
 						case operationGet:
-							body = getRequest(called.key)
+							body = getRequest(call.key)
 						case operationPut:
-							called.value = fmt.Sprint(client, "-", i)
-							body = putRequest(called.key, called.value)
+							call.value = fmt.Sprint(clientNumber, "-", i)
+							body = putRequest(call.key, call.value)
 						case operationPutReturningPrevious:
-							called.value = fmt.Sprint(client, "-", i)
-							body = putReturningPreviousRequest(called.key, called.value)
+							call.value = fmt.Sprint(clientNumber, "-", i)
+							body = putReturningPreviousRequest(call.key, call.value)
 						case operationDeleteReturningPrevious:
-							body = deleteReturningPreviousRequest(called.key)
+							body = deleteReturningPreviousRequest(call.key)
 						case operationDelete:
-							body = deleteRequest(called.key)
+							body = deleteRequest(call.key)
 						case operationTransaction:
-							called.value, called.expected = fmt.Sprint(client, "-", i), seen[called.key]
-							required := condition{key: []byte(called.key), version: called.expected}
-							if called.onValue = random.IntN(2) == 0; called.onValue {
-								called.expectedValue = seenValue[called.key]
-								required = condition{key: []byte(called.key), onValue: true, value: []byte(called.expectedValue)}
+							call.value, call.expected = fmt.Sprint(clientNumber, "-", i), seen[call.key]
+							required := condition{key: []byte(call.key), version: call.expected}
+							if call.onValue = random.IntN(2) == 0; call.onValue {
+								call.expectedValue = seenValue[call.key]
+								required = condition{key: []byte(call.key), onValue: true, value: []byte(call.expectedValue)}
 							}
 							body = transactionRequest([]condition{required},
-								[]effect{{operation: effectPut, key: []byte(called.key), value: []byte(called.value)}})
+								[]effect{{operation: effectPut, key: []byte(call.key), value: []byte(call.value)}})
 						}
 						sent := time.Since(start).Nanoseconds()
-						reply, err := c.call(body)
+						reply, err := client.call(body)
 						returned := time.Since(start).Nanoseconds()
 						if err != nil || len(reply) == 0 || reply[0] > statusRefused {
 							t.Errorf("the request %q answers %q, %v", body, reply, err)
 							return
 						}
-						f := fields{rest: reply[1:], whole: true}
-						answered := keyValueOutput{applied: reply[0] == statusOK}
+						frameFields := fields{rest: reply[1:], whole: true}
+						answer := keyValueOutput{applied: reply[0] == statusOK}
 						switch {
-						case called.operation != operationGet && answered.applied:
-							answered.version = f.uint64()
-							if called.operation == operationPutReturningPrevious || called.operation == operationDeleteReturningPrevious {
-								if answered.previous.found = f.byte() == 1; answered.previous.found {
-									answered.previous.latest, answered.previous.value = f.uint64(), string(f.bytes())
+						case call.operation != operationGet && answer.applied:
+							answer.version = frameFields.uint64()
+							if call.operation == operationPutReturningPrevious || call.operation == operationDeleteReturningPrevious {
+								if answer.previous.found = frameFields.byte() == 1; answer.previous.found {
+									answer.previous.latest, answer.previous.value = frameFields.uint64(), string(frameFields.bytes())
 								}
 							}
-						case called.operation == operationGet && f.byte() == 1:
-							answered.found, answered.version = true, f.uint64()
-							f.byte()
-							answered.value = string(f.bytes())
+						case call.operation == operationGet && frameFields.byte() == 1:
+							answer.found, answer.version = true, frameFields.uint64()
+							frameFields.byte()
+							answer.value = string(frameFields.bytes())
 						}
-						if answered.version != 0 {
-							seen[called.key] = answered.version
+						if answer.version != 0 {
+							seen[call.key] = answer.version
 						}
 						switch {
-						case called.operation == operationGet && answered.found:
-							seenValue[called.key] = answered.value
-						case called.operation == operationPut || called.operation == operationPutReturningPrevious || called.operation == operationTransaction && answered.applied:
-							seenValue[called.key] = called.value
+						case call.operation == operationGet && answer.found:
+							seenValue[call.key] = answer.value
+						case call.operation == operationPut || call.operation == operationPutReturningPrevious || call.operation == operationTransaction && answer.applied:
+							seenValue[call.key] = call.value
 						}
 						recording.Lock()
-						history = append(history, porcupine.Operation{ClientId: client, Input: called, Call: sent, Output: answered, Return: returned})
+						history = append(history, porcupine.Operation{ClientId: clientNumber, Input: call, Call: sent, Output: answer, Return: returned})
 						recording.Unlock()
 					}
 				})
@@ -202,9 +202,9 @@ func TestConcurrentClientsSeeALinearizableHistory(t *testing.T) {
 			}
 			// A history with one answer changed must fail, which shows that the model can refuse.
 			for i, entry := range history {
-				if answered := entry.Output.(keyValueOutput); entry.Input.(keyValueInput).operation == operationGet && answered.found {
-					answered.version++
-					history[i].Output = answered
+				if answer := entry.Output.(keyValueOutput); entry.Input.(keyValueInput).operation == operationGet && answer.found {
+					answer.version++
+					history[i].Output = answer
 					break
 				}
 			}
@@ -213,19 +213,19 @@ func TestConcurrentClientsSeeALinearizableHistory(t *testing.T) {
 			}
 			// Restore the get, and change the previous value of one write that returns it.
 			for i, entry := range history {
-				if answered := entry.Output.(keyValueOutput); entry.Input.(keyValueInput).operation == operationGet && answered.found {
-					answered.version--
-					history[i].Output = answered
+				if answer := entry.Output.(keyValueOutput); entry.Input.(keyValueInput).operation == operationGet && answer.found {
+					answer.version--
+					history[i].Output = answer
 					break
 				}
 			}
 			returning, changed := 0, false
 			for i, entry := range history {
-				answered := entry.Output.(keyValueOutput)
+				answer := entry.Output.(keyValueOutput)
 				if operation := entry.Input.(keyValueInput).operation; operation == operationPutReturningPrevious || operation == operationDeleteReturningPrevious {
-					if returning++; answered.previous.found && !changed {
-						answered.previous.value += "x"
-						history[i].Output, changed = answered, true
+					if returning++; answer.previous.found && !changed {
+						answer.previous.value += "x"
+						history[i].Output, changed = answer, true
 					}
 				}
 			}
@@ -251,9 +251,9 @@ type rangeInput struct {
 }
 
 // endKey returns the end key that a request sends, which is empty for a range without one.
-func (c rangeInput) endKey() string {
-	if c.hasEnd {
-		return c.end
+func (call rangeInput) endKey() string {
+	if call.hasEnd {
+		return call.end
 	}
 	return ""
 }
@@ -283,13 +283,13 @@ func keyNumber(key string) int { return int(key[1] - '0') }
 
 // inRange returns the keys of the state that lie in a range, in the order that the flags ask for and
 // after the cursor of flag 4.
-func (held rangeState) inRange(c rangeInput, cursor string) (numbers []int) {
+func (held rangeState) inRange(call rangeInput, cursor string) (numbers []int) {
 	for number, key := range rangeKeys {
-		if held[number].found && key >= c.key && (!c.hasEnd || key < c.end) && (c.flags&flagResume == 0 || c.flags&flagReverse == 0 && key > cursor || c.flags&flagReverse != 0 && key < cursor) {
+		if held[number].found && key >= call.key && (!call.hasEnd || key < call.end) && (call.flags&flagResume == 0 || call.flags&flagReverse == 0 && key > cursor || call.flags&flagReverse != 0 && key < cursor) {
 			numbers = append(numbers, number)
 		}
 	}
-	if c.flags&flagReverse != 0 {
+	if call.flags&flagReverse != 0 {
 		slices.Reverse(numbers)
 	}
 	return numbers
@@ -299,117 +299,117 @@ func (held rangeState) inRange(c rangeInput, cursor string) (numbers []int) {
 // that other operations write.
 var rangeModel = porcupine.Model{
 	Init: func() any { return rangeState{} },
-	Step: func(state, called, answered any) (bool, any) {
-		held, c, o := state.(rangeState), called.(rangeInput), answered.(rangeOutput)
+	Step: func(state, rawCall, rawAnswer any) (bool, any) {
+		held, call, answer := state.(rangeState), rawCall.(rangeInput), rawAnswer.(rangeOutput)
 		newest := uint64(0)
 		for _, key := range held {
 			newest = max(newest, key.latest)
 		}
-		switch c.operation {
+		switch call.operation {
 		case operationGet:
-			current := held[keyNumber(c.key)]
-			return o.found == current.found && (!o.found || o.value == current.value && o.version == current.latest), held
+			current := held[keyNumber(call.key)]
+			return answer.found == current.found && (!answer.found || answer.value == current.value && answer.version == current.latest), held
 		case operationPut:
-			number := keyNumber(c.key)
-			ok := o.sequence > held[number].latest
-			held[number] = keyValueState{true, c.value, o.sequence}
+			number := keyNumber(call.key)
+			ok := answer.sequence > held[number].latest
+			held[number] = keyValueState{true, call.value, answer.sequence}
 			return ok, held
 		case operationDelete:
-			number := keyNumber(c.key)
-			ok := o.sequence > held[number].latest
-			held[number] = keyValueState{false, "", o.sequence}
+			number := keyNumber(call.key)
+			ok := answer.sequence > held[number].latest
+			held[number] = keyValueState{false, "", answer.sequence}
 			return ok, held
 		case operationSequence:
-			return o.sequence >= newest, held
+			return answer.sequence >= newest, held
 		case operationTransaction:
 			changed := false
 			for number, key := range rangeKeys {
-				changed = changed || key >= c.key && (!c.hasEnd || key < c.end) && held[number].latest > c.since
+				changed = changed || key >= call.key && (!call.hasEnd || key < call.end) && held[number].latest > call.since
 			}
-			if o.applied == changed {
+			if answer.applied == changed {
 				return false, held
 			}
-			if !o.applied {
+			if !answer.applied {
 				return true, held
 			}
-			number := keyNumber(c.value[:2])
-			ok := o.sequence > held[number].latest
-			held[number] = keyValueState{true, c.value[2:], o.sequence}
+			number := keyNumber(call.value[:2])
+			ok := answer.sequence > held[number].latest
+			held[number] = keyValueState{true, call.value[2:], answer.sequence}
 			return ok, held
 		case operationRangeScan:
-			numbers := held.inRange(c, c.cursor)
-			shown := numbers[:min(int(c.limit), len(numbers))]
+			numbers := held.inRange(call, call.cursor)
+			shown := numbers[:min(int(call.limit), len(numbers))]
 			var keys, values []string
 			var versions []uint64
 			for _, number := range shown {
 				keys, values, versions = append(keys, rangeKeys[number]), append(values, held[number].value), append(versions, held[number].latest)
 			}
-			return o.keys == strings.Join(keys, " ") && o.more == (len(numbers) > len(shown)) && o.sequence >= newest &&
-				(c.flags&flagKeysOnly != 0 || o.values == strings.Join(values, " ")) && slices.Equal(o.versions, versions), held
+			return answer.keys == strings.Join(keys, " ") && answer.more == (len(numbers) > len(shown)) && answer.sequence >= newest &&
+				(call.flags&flagKeysOnly != 0 || answer.values == strings.Join(values, " ")) && slices.Equal(answer.versions, versions), held
 		}
-		numbers := held.inRange(c, "")
-		deleted := numbers[:min(int(c.limit), len(numbers))]
-		if o.deleted != uint64(len(deleted)) || o.more != (len(numbers) > len(deleted)) || (len(deleted) > 0) != (o.last != "") || len(deleted) > 0 && o.last != rangeKeys[deleted[len(deleted)-1]] {
+		numbers := held.inRange(call, "")
+		deleted := numbers[:min(int(call.limit), len(numbers))]
+		if answer.deleted != uint64(len(deleted)) || answer.more != (len(numbers) > len(deleted)) || (len(deleted) > 0) != (answer.last != "") || len(deleted) > 0 && answer.last != rangeKeys[deleted[len(deleted)-1]] {
 			return false, held
 		}
 		for _, number := range deleted {
-			held[number] = keyValueState{false, "", o.sequence}
+			held[number] = keyValueState{false, "", answer.sequence}
 		}
-		return len(deleted) == 0 || o.sequence > newest, held
+		return len(deleted) == 0 || answer.sequence > newest, held
 	},
 }
 
 // rangeRequest returns a random request of a client and the body that sends it.
-func rangeRequest(random *rand.Rand, client, i int) (rangeInput, []byte) {
-	called := rangeInput{operation: []byte{operationGet, operationGet, operationPut, operationPut, operationPut, operationDelete, operationRangeScan, operationRangeScan, operationRangeScan, operationRangeDelete}[random.IntN(10)], key: rangeKeys[random.IntN(8)]}
+func rangeRequest(random *rand.Rand, clientNumber, i int) (rangeInput, []byte) {
+	call := rangeInput{operation: []byte{operationGet, operationGet, operationPut, operationPut, operationPut, operationDelete, operationRangeScan, operationRangeScan, operationRangeScan, operationRangeDelete}[random.IntN(10)], key: rangeKeys[random.IntN(8)]}
 	ends := []string{"k1", "k3", "k5", "k8", "k0"}
-	called.end, called.hasEnd = ends[random.IntN(len(ends))], random.IntN(3) > 0
-	called.limit = []uint32{1, 2, 3, 100}[random.IntN(4)]
-	end := called.endKey()
-	switch called.operation {
+	call.end, call.hasEnd = ends[random.IntN(len(ends))], random.IntN(3) > 0
+	call.limit = []uint32{1, 2, 3, 100}[random.IntN(4)]
+	end := call.endKey()
+	switch call.operation {
 	case operationGet:
-		return called, getRequest(called.key)
+		return call, getRequest(call.key)
 	case operationPut:
-		called.value = fmt.Sprint(client, "-", i)
-		return called, putRequest(called.key, called.value)
+		call.value = fmt.Sprint(clientNumber, "-", i)
+		return call, putRequest(call.key, call.value)
 	case operationDelete:
-		return called, deleteRequest(called.key)
+		return call, deleteRequest(call.key)
 	case operationRangeScan:
-		called.flags = []byte{0, flagReverse, flagKeysOnly, flagResume, flagResume | flagReverse}[random.IntN(5)]
-		if called.flags&flagResume != 0 {
-			called.cursor = rangeKeys[random.IntN(8)]
+		call.flags = []byte{0, flagReverse, flagKeysOnly, flagResume, flagResume | flagReverse}[random.IntN(5)]
+		if call.flags&flagResume != 0 {
+			call.cursor = rangeKeys[random.IntN(8)]
 		}
-		return called, rangeScanRequest(called.key, end, called.flags, called.cursor, called.limit)
+		return call, rangeScanRequest(call.key, end, call.flags, call.cursor, call.limit)
 	}
-	return called, rangeDeleteRequest(called.key, end, called.limit)
+	return call, rangeDeleteRequest(call.key, end, call.limit)
 }
 
 // readRangeAnswer returns the model's view of a reply that the server sent for a request.
-func readRangeAnswer(called rangeInput, f *fields) (answered rangeOutput) {
-	switch called.operation {
+func readRangeAnswer(call rangeInput, frameFields *fields) (answer rangeOutput) {
+	switch call.operation {
 	case operationGet:
-		if answered.found = f.byte() == 1; answered.found {
-			answered.version = f.uint64()
-			f.byte()
-			answered.value = string(f.bytes())
+		if answer.found = frameFields.byte() == 1; answer.found {
+			answer.version = frameFields.uint64()
+			frameFields.byte()
+			answer.value = string(frameFields.bytes())
 		}
 	case operationPut, operationDelete, operationSequence, operationTransaction:
-		answered.sequence = f.uint64()
+		answer.sequence = frameFields.uint64()
 	case operationRangeScan:
-		answered.sequence, answered.more = f.uint64(), f.byte() == 1
+		answer.sequence, answer.more = frameFields.uint64(), frameFields.byte() == 1
 		var keys, values []string
-		for count := f.uint32(); count > 0; count-- {
-			keys = append(keys, string(f.bytes()))
-			answered.versions = append(answered.versions, f.uint64())
-			if called.flags&flagKeysOnly == 0 {
-				values = append(values, string(f.bytes()))
+		for count := frameFields.uint32(); count > 0; count-- {
+			keys = append(keys, string(frameFields.bytes()))
+			answer.versions = append(answer.versions, frameFields.uint64())
+			if call.flags&flagKeysOnly == 0 {
+				values = append(values, string(frameFields.bytes()))
 			}
 		}
-		answered.keys, answered.values = strings.Join(keys, " "), strings.Join(values, " ")
+		answer.keys, answer.values = strings.Join(keys, " "), strings.Join(values, " ")
 	default:
-		answered.sequence, answered.deleted, answered.more, answered.last = f.uint64(), f.uint64(), f.byte() == 1, string(f.bytes())
+		answer.sequence, answer.deleted, answer.more, answer.last = frameFields.uint64(), frameFields.uint64(), frameFields.byte() == 1, string(frameFields.bytes())
 	}
-	return answered
+	return answer
 }
 
 func TestConcurrentRangeOperationsSeeALinearizableHistory(t *testing.T) {
@@ -420,22 +420,22 @@ func TestConcurrentRangeOperationsSeeALinearizableHistory(t *testing.T) {
 	var recording sync.Mutex
 	var running sync.WaitGroup
 	start := time.Now()
-	for client := range clients {
-		c := login(t, address, nil, "one", "one password")
-		random := rand.New(rand.NewPCG(uint64(client), 11))
+	for clientNumber := range clients {
+		client := login(t, address, nil, "one", "one password")
+		random := rand.New(rand.NewPCG(uint64(clientNumber), 11))
 		running.Go(func() {
 			for i := range requestsOfEach {
-				called, body := rangeRequest(random, client, i)
+				call, body := rangeRequest(random, clientNumber, i)
 				sent := time.Since(start).Nanoseconds()
-				reply, err := c.call(body)
+				reply, err := client.call(body)
 				returned := time.Since(start).Nanoseconds()
 				if err != nil || len(reply) == 0 || reply[0] != statusOK {
 					t.Errorf("the request %q answers %q, %v", body, reply, err)
 					return
 				}
-				answered := readRangeAnswer(called, &fields{rest: reply[1:], whole: true})
+				answer := readRangeAnswer(call, &fields{rest: reply[1:], whole: true})
 				recording.Lock()
-				history = append(history, porcupine.Operation{ClientId: client, Input: called, Call: sent, Output: answered, Return: returned})
+				history = append(history, porcupine.Operation{ClientId: clientNumber, Input: call, Call: sent, Output: answer, Return: returned})
 				recording.Unlock()
 			}
 		})
@@ -453,9 +453,9 @@ func TestConcurrentRangeOperationsSeeALinearizableHistory(t *testing.T) {
 	}
 	// A history in which one scan lists a key that the test added must fail, which shows that the model can refuse.
 	for i, entry := range history {
-		if answered := entry.Output.(rangeOutput); entry.Input.(rangeInput).operation == operationRangeScan && answered.keys != "" {
-			answered.keys += " k9"
-			history[i].Output = answered
+		if answer := entry.Output.(rangeOutput); entry.Input.(rangeInput).operation == operationRangeScan && answer.keys != "" {
+			answer.keys += " k9"
+			history[i].Output = answer
 			break
 		}
 	}
@@ -484,14 +484,14 @@ func TestAFollowerReadsPrefixesOfThePrimarysHistory(t *testing.T) {
 	var history []put
 	var recording sync.Mutex
 	var writing, reading sync.WaitGroup
-	for client := range writers {
-		c := login(t, address, nil, "one", "one password")
+	for clientNumber := range writers {
+		client := login(t, address, nil, "one", "one password")
 		writing.Go(func() {
 			for i := range putsOfEach {
-				key, value := fmt.Sprint("k", (client+i)%5), fmt.Sprint(client, "-", i)
-				f := c.must(t, statusOK, putRequest(key, value))
+				key, value := fmt.Sprint("k", (clientNumber+i)%5), fmt.Sprint(clientNumber, "-", i)
+				frameFields := client.must(t, statusOK, putRequest(key, value))
 				recording.Lock()
-				history = append(history, put{key, value, f.uint64()})
+				history = append(history, put{key, value, frameFields.uint64()})
 				recording.Unlock()
 			}
 		})
@@ -499,11 +499,11 @@ func TestAFollowerReadsPrefixesOfThePrimarysHistory(t *testing.T) {
 	var scanResults []scanResult
 	finished := make(chan struct{})
 	for range readers {
-		c := login(t, running.address, nil, "one", "one password")
+		client := login(t, running.address, nil, "one", "one password")
 		reading.Go(func() {
 			highest := uint64(0)
 			for {
-				listed := c.must(t, statusOK, scanRequest("", 0, "", everything))
+				listed := client.must(t, statusOK, scanRequest("", 0, "", everything))
 				listed.byte()
 				taken := scanResult{}
 				mostRecent := uint64(0)
@@ -529,7 +529,7 @@ func TestAFollowerReadsPrefixesOfThePrimarysHistory(t *testing.T) {
 		})
 	}
 	writing.Wait()
-	slices.SortFunc(history, func(a, b put) int { return int(a.version) - int(b.version) })
+	slices.SortFunc(history, func(firstPut, secondPut put) int { return int(firstPut.version) - int(secondPut.version) })
 	running.waitFor(t, history[len(history)-1].version)
 	close(finished)
 	reading.Wait()
@@ -572,36 +572,36 @@ func TestConcurrentRangeConditionsSeeALinearizableHistory(t *testing.T) {
 	var recording sync.Mutex
 	var running sync.WaitGroup
 	start := time.Now()
-	for client := range clients {
-		c := login(t, address, nil, "one", "one password")
-		random := rand.New(rand.NewPCG(uint64(client), 13))
+	for clientNumber := range clients {
+		client := login(t, address, nil, "one", "one password")
+		random := rand.New(rand.NewPCG(uint64(clientNumber), 13))
 		running.Go(func() {
 			var read uint64
 			for i := range requestsOfEach {
-				called, body := rangeRequest(random, client, i)
+				call, body := rangeRequest(random, clientNumber, i)
 				if random.IntN(3) == 0 {
-					called = rangeInput{operation: operationSequence}
+					call = rangeInput{operation: operationSequence}
 					body = []byte{operationSequence}
-				} else if called.operation == operationGet && read > 0 {
-					called.operation, called.since = operationTransaction, read
-					called.value = fmt.Sprint(rangeKeys[random.IntN(8)], client, "-", i)
-					body = transactionRequest([]condition{{key: []byte(called.key), end: []byte(called.endKey()), onRange: true, since: read}},
-						[]effect{{operation: effectPut, key: []byte(called.value[:2]), value: []byte(called.value[2:])}})
+				} else if call.operation == operationGet && read > 0 {
+					call.operation, call.since = operationTransaction, read
+					call.value = fmt.Sprint(rangeKeys[random.IntN(8)], clientNumber, "-", i)
+					body = transactionRequest([]condition{{key: []byte(call.key), end: []byte(call.endKey()), onRange: true, since: read}},
+						[]effect{{operation: effectPut, key: []byte(call.value[:2]), value: []byte(call.value[2:])}})
 				}
 				sent := time.Since(start).Nanoseconds()
-				reply, err := c.call(body)
+				reply, err := client.call(body)
 				returned := time.Since(start).Nanoseconds()
 				if err != nil || len(reply) == 0 || reply[0] > statusRefused {
 					t.Errorf("the request %q answers %q, %v", body, reply, err)
 					return
 				}
-				answered := readRangeAnswer(called, &fields{rest: reply[1:], whole: true})
-				answered.applied = reply[0] == statusOK
-				if called.operation == operationSequence || called.operation == operationRangeScan {
-					read = max(read, answered.sequence)
+				answer := readRangeAnswer(call, &fields{rest: reply[1:], whole: true})
+				answer.applied = reply[0] == statusOK
+				if call.operation == operationSequence || call.operation == operationRangeScan {
+					read = max(read, answer.sequence)
 				}
 				recording.Lock()
-				history = append(history, porcupine.Operation{ClientId: client, Input: called, Call: sent, Output: answered, Return: returned})
+				history = append(history, porcupine.Operation{ClientId: clientNumber, Input: call, Call: sent, Output: answer, Return: returned})
 				recording.Unlock()
 			}
 		})
@@ -625,9 +625,9 @@ func TestConcurrentRangeConditionsSeeALinearizableHistory(t *testing.T) {
 	}
 	// A history in which one condition's answer is the opposite must fail, which shows that the model can refuse.
 	for i, entry := range history {
-		if answered := entry.Output.(rangeOutput); entry.Input.(rangeInput).operation == operationTransaction && !answered.applied {
-			answered.applied = true
-			history[i].Output = answered
+		if answer := entry.Output.(rangeOutput); entry.Input.(rangeInput).operation == operationTransaction && !answer.applied {
+			answer.applied = true
+			history[i].Output = answer
 			break
 		}
 	}

@@ -81,40 +81,40 @@ func (observed observation) consistent(held storeState) bool {
 // read is outdated. The verdict is exact, because the history stays within the deleted-key table's cap.
 var readSetTransactionModel = porcupine.Model{
 	Init: func() any { return storeState{} },
-	Step: func(state, called, answered any) (bool, any) {
-		held, input, output := state.(storeState), called.(transactionInput), answered.(transactionOutput)
-		if input.setup {
-			balanceWrite := input.writes[0]
-			if output.sequence <= held.latest {
+	Step: func(state, rawCall, rawAnswer any) (bool, any) {
+		held, call, answer := state.(storeState), rawCall.(transactionInput), rawAnswer.(transactionOutput)
+		if call.setup {
+			balanceWrite := call.writes[0]
+			if answer.sequence <= held.latest {
 				return false, held
 			}
-			held.states[balanceWrite.account], held.latest = stateOfAccount{true, balanceWrite.value, output.sequence}, output.sequence
+			held.states[balanceWrite.account], held.latest = stateOfAccount{true, balanceWrite.value, answer.sequence}, answer.sequence
 			return true, held
 		}
 		outdated := false
-		for _, read := range input.reads {
+		for _, read := range call.reads {
 			if !read.stillCurrent(held) {
 				outdated = true
-			} else if output.applied && !read.consistent(held) {
+			} else if answer.applied && !read.consistent(held) {
 				return false, held
 			}
 		}
-		if !output.applied {
+		if !answer.applied {
 			return outdated, held
 		}
 		if outdated {
 			return false, held
 		}
-		if len(input.writes) == 0 {
+		if len(call.writes) == 0 {
 			return true, held
 		}
-		if output.sequence <= held.latest {
+		if answer.sequence <= held.latest {
 			return false, held
 		}
-		for _, balanceWrite := range input.writes {
-			held.states[balanceWrite.account] = stateOfAccount{!balanceWrite.deleted, balanceWrite.value, output.sequence}
+		for _, balanceWrite := range call.writes {
+			held.states[balanceWrite.account] = stateOfAccount{!balanceWrite.deleted, balanceWrite.value, answer.sequence}
 		}
-		held.latest = output.sequence
+		held.latest = answer.sequence
 		return true, held
 	},
 }
@@ -161,7 +161,7 @@ func TestConcurrentTransactionsAreSerializable(t *testing.T) {
 	history, _ := runTransactions(t, 8, 200)
 	applied, refused, writing := 0, 0, 0
 	for _, entry := range history {
-		if reply := entry.Output.(transactionOutput); reply.applied {
+		if answer := entry.Output.(transactionOutput); answer.applied {
 			applied++
 			writing += min(len(entry.Input.(transactionInput).writes), 1)
 		} else {
@@ -186,8 +186,8 @@ func TestConcurrentTransactionsAreSerializable(t *testing.T) {
 		return true
 	}
 	if flipped(func(entry *porcupine.Operation) bool {
-		call, reply := entry.Input.(transactionInput), entry.Output.(transactionOutput)
-		if !reply.applied || len(call.reads) == 0 || call.reads[0].onRange || !call.reads[0].found {
+		call, answer := entry.Input.(transactionInput), entry.Output.(transactionOutput)
+		if !answer.applied || len(call.reads) == 0 || call.reads[0].onRange || !call.reads[0].found {
 			return false
 		}
 		call.reads = append([]observation(nil), call.reads...)
@@ -200,8 +200,8 @@ func TestConcurrentTransactionsAreSerializable(t *testing.T) {
 	// An applied transaction with writes that no other applied transaction with writes overlaps in time commits in a
 	// state that no order of the history changes, so the model must find its reads still current and refuse its refusal.
 	if flipped(func(entry *porcupine.Operation) bool {
-		reply := entry.Output.(transactionOutput)
-		if !reply.applied || len(entry.Input.(transactionInput).writes) == 0 || entry.Input.(transactionInput).setup {
+		answer := entry.Output.(transactionOutput)
+		if !answer.applied || len(entry.Input.(transactionInput).writes) == 0 || entry.Input.(transactionInput).setup {
 			return false
 		}
 		for i := range history {
@@ -217,8 +217,8 @@ func TestConcurrentTransactionsAreSerializable(t *testing.T) {
 		t.Fatal("the model accepts a history in which the last applied transaction with writes was refused")
 	}
 	if flipped(func(entry *porcupine.Operation) bool {
-		reply := entry.Output.(transactionOutput)
-		if reply.applied || len(entry.Input.(transactionInput).writes) == 0 {
+		answer := entry.Output.(transactionOutput)
+		if answer.applied || len(entry.Input.(transactionInput).writes) == 0 {
 			return false
 		}
 		entry.Output = transactionOutput{applied: true, sequence: 1 << 40}
