@@ -4,6 +4,8 @@
 
 The runs happened on 2026-12-20 and 2026-12-21 with go-ycsb v1.0.3 on Fedora 45's kernel 7.3.9 with SELinux enforcing. Every server instance was an m9g.medium with 1 processor and 3.8 GB of memory, except the four-processor runs, which used an m9g.xlarge. Each store kept its data on an ext4 file system on a 30 GB gp3 volume. Each run loaded 500,000 records of 1 KB through 64 threads, and every rate in this page is in operations per second.
 
+The gologdb server of the network runs, of the load speed, and of the TLS row in the last in-process table was built from commit `e72f9d2` with Go 1.27.5. The four-processor, extended, and in-process gologdb results come from commit `b86cd68` with the same Go release. The Read Buffers section names its own commit.
+
 The matched settings of the network stores are these.
 
 - The stores are gologdb, etcd 3.7.5, and Valkey 9.1.5, and Valkey runs with `appendfsync always`. The comparison table reads the documentation of Valkey 9.2.2 (see [Comparison](comparison.md)).
