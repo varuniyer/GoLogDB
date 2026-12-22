@@ -6,11 +6,11 @@ A credential is a name and a password. The server knows one administrative crede
 
 A project is a set of keys of its own. A connection that logged in with a project's credential reads and writes that project's keys alone: the server puts the project's prefix before every key of a request and removes it from every key of a reply, so a client names and sees only its own keys. Two projects may hold the same key with different values.
 
-A project's name is 1 to 64 of the characters `a` to `z`, `0` to `9`, `.`, `_`, and `-`, and it is another name than `admin` and `replication`. A range's start and end keys are keys of the project too, and an empty end key ends the range at the project's last key, so a range lists only the project's own keys whatever bytes they hold. In the store, a project's keys start with `p`, the name, and a zero byte, and the project's password hash is the value of the key `c` and the name.
+A project's name is 1 to 64 of the characters `a` to `z`, `0` to `9`, `.`, `_`, and `-`, and it is another name than `admin` and `replication`. A range's start and end keys are keys of the project too, and an empty end key ends the range at the project's last key, so a range lists only the project's own keys whatever bytes they hold. In the store, a project's keys start with `p`, the name, and a zero byte, and the project's password hash is the value of the key `c` and the name. The store's compression dictionaries sit under keys that start with a zero byte, which no project's prefix reaches, and only operation 22 of the administrative credential stores one (see [Dictionaries](format.md#dictionaries)).
 
 ## The Administrative Credential
 
-The administrative credential sets, deletes, and lists the projects' credentials while the server runs (see [Protocol](protocol.md)), and those four requests are all that it may send, so every project's keys stay out of its reach. Its password hash comes from a file that `-admin-password-hash` names, which holds the line that `gologdb hash` printed:
+The administrative credential sets, deletes, and lists the projects' credentials, deletes a project's keys, and sets the compression dictionary while the server runs (see [Protocol](protocol.md)), and those five requests are all that it may send, so every project's keys stay out of its reach. Its password hash comes from a file that `-admin-password-hash` names, which holds the line that `gologdb hash` printed:
 
 ```
 gologdb hash > admin-password-hash

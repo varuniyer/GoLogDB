@@ -103,6 +103,10 @@ func apply(tx *store.Transaction, queued *write, now time.Time, returned *int, r
 	switch r.operation {
 	case opPut, opSetCredential:
 		tx.Put(stored(r.key), r.value)
+	case opSetCompressionDictionary:
+		if err := tx.SetCompressionDictionary(r.number, r.dictionary); err != nil {
+			return refusal(err)
+		}
 	case opDelete, opDeleteCredential:
 		tx.Delete(stored(r.key))
 	case opPutReturningPrevious, opDeleteReturningPrevious:
@@ -203,6 +207,9 @@ func refusal(err error) []byte {
 	}
 	if errors.Is(err, store.ErrScanLimit) {
 		return append([]byte{statusInvalid}, "The range conditions of a transaction cover more keys than the store scans for one request."...)
+	}
+	if errors.Is(err, store.ErrDictionary) {
+		return append([]byte{statusInvalid}, "The dictionary's number or size breaks the rules of the log format's dictionaries."...)
 	}
 	if errors.Is(err, store.ErrLease) {
 		return append([]byte{statusInvalid}, "The key holds a value that is shorter than a lease."...)

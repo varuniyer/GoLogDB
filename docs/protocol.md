@@ -183,7 +183,7 @@ The OK reply holds the write's sequence number in 8 bytes, as Delete's does, the
 
 ## Administrative Operations
 
-The administrative credential alone may send these four, and they are all that it may send (see [Credentials](credentials.md)).
+The administrative credential alone may send these five, and they are all that it may send (see [Credentials](credentials.md)).
 
 | Operation | Fields | OK reply |
 | --- | --- | --- |
@@ -191,8 +191,9 @@ The administrative credential alone may send these four, and they are all that i
 | 17, delete a credential | the project's name as bytes | 1 byte that is 1 when the credential existed |
 | 18, list the credentials | the body ends at the operation's byte | the number of names in 4 bytes, then each name as bytes, in order |
 | 19, delete a project's keys | the project's name as bytes | the number of deleted keys in 8 bytes |
+| 22, set a compression dictionary | the dictionary's number in 4 bytes, its bytes as bytes | the status alone |
 
-The reply is Invalid when a name breaks the rule for names, and for operation 19 when the project has a credential.
+The reply is Invalid when a name breaks the rule for names, and for operation 19 when the project has a credential. For operation 22 the reply is Invalid when the dictionary's number or size breaks the rules of [Dictionaries](format.md#dictionaries).
 
 ## Stream, Operation 20
 

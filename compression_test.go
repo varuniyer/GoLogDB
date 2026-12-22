@@ -105,3 +105,58 @@ func TestTheBinaryTakesTheCompressionFlags(t *testing.T) {
 		}
 	}
 }
+
+// shaped returns a JSON-like record whose fields repeat the shape of every other record.
+func shaped(i int) string {
+	return strings.Repeat(fmt.Sprintf(`{"id":%d,"status":"active","labels":["alpha","beta","gamma"],"note":"measurement %d finished"},`, i, i), 6)
+}
+
+func TestTheAdministrativeCredentialSetsTheCompressionDictionary(t *testing.T) {
+	var sizes [2]int64
+	for round := range 2 {
+		opened, directory := compressingStore(t)
+		_, address := serveStore(t, opened, nil, keepLimits)
+		admin := login(t, address, nil, adminName, adminPassword)
+		admin.must(t, statusOK, setCredentialRequest("one", "one password"))
+		if round == 1 {
+			admin.must(t, statusOK, setCompressionDictionaryRequest(1, []byte(shaped(0)+shaped(1))))
+		}
+		c := login(t, address, nil, "one", "one password")
+		for i := range 200 {
+			c.must(t, statusOK, putRequest(fmt.Sprint("k", i), shaped(i+10)))
+		}
+		for _, i := range []int{0, 99, 199} {
+			if value, _, _ := c.get(t, fmt.Sprint("k", i)); value != shaped(i+10) {
+				t.Errorf("round %d: k%d reads back as %d bytes", round, i, len(value))
+			}
+		}
+		info, err := os.Stat(filepath.Join(directory, "00000000.log"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		sizes[round] = info.Size()
+	}
+	if sizes[1] >= sizes[0] {
+		t.Errorf("the log holds %d bytes without the dictionary and %d bytes with it", sizes[0], sizes[1])
+	}
+}
+
+func TestOnlyTheAdministrativeCredentialMaySetADictionary(t *testing.T) {
+	opened, _ := compressingStore(t)
+	_, address := serveStore(t, opened, nil, keepLimits)
+	admin := login(t, address, nil, adminName, adminPassword)
+	admin.must(t, statusOK, setCredentialRequest("one", "one password"))
+	login(t, address, nil, "one", "one password").must(t, statusForbidden, setCompressionDictionaryRequest(1, []byte("text")))
+	admin.must(t, statusInvalid, setCompressionDictionaryRequest(0, []byte("text")))
+	admin.must(t, statusInvalid, setCompressionDictionaryRequest(1, nil))
+	admin.must(t, statusInvalid, setCompressionDictionaryRequest(1, make([]byte, 32<<10+1)))
+	admin.must(t, statusOK, setCompressionDictionaryRequest(3, []byte("text")))
+	admin.must(t, statusInvalid, setCompressionDictionaryRequest(3, []byte("text")))
+	admin.must(t, statusInvalid, setCompressionDictionaryRequest(2, []byte("text")))
+	admin.must(t, statusOK, setCompressionDictionaryRequest(4, make([]byte, 32<<10)))
+	for _, name := range []string{"", "text"} {
+		if page := login(t, address, nil, "one", "one password").scan(t, name, 0, "", everything); len(page.keys) != 0 {
+			t.Errorf("a project's scan of %q lists %d keys after a dictionary was set", name, len(page.keys))
+		}
+	}
+}

@@ -5,28 +5,29 @@ import "encoding/binary"
 // protocolVersion is the first byte of a connection's first frame.
 const protocolVersion = 1
 
-// These are a request's operations. The administrative ones run from 16 to 19, and the
+// These are a request's operations. The administrative ones are 16 to 19 and 22, and the
 // replication credential's are 20 and 21.
 const (
-	opGet                     = 1
-	opMultiGet                = 2
-	opScan                    = 3
-	opCount                   = 4
-	opPut                     = 5
-	opDelete                  = 6
-	opTransaction             = 7
-	opLease                   = 8
-	opRangeScan               = 9
-	opRangeDelete             = 10
-	opSequence                = 11
-	opPutReturningPrevious    = 12
-	opDeleteReturningPrevious = 13
-	opSetCredential           = 16
-	opDeleteCredential        = 17
-	opListCredentials         = 18
-	opDeleteProjectKeys       = 19
-	opStream                  = 20
-	opStreamSynchronous       = 21
+	opGet                      = 1
+	opMultiGet                 = 2
+	opScan                     = 3
+	opCount                    = 4
+	opPut                      = 5
+	opDelete                   = 6
+	opTransaction              = 7
+	opLease                    = 8
+	opRangeScan                = 9
+	opRangeDelete              = 10
+	opSequence                 = 11
+	opPutReturningPrevious     = 12
+	opDeleteReturningPrevious  = 13
+	opSetCredential            = 16
+	opDeleteCredential         = 17
+	opListCredentials          = 18
+	opDeleteProjectKeys        = 19
+	opStream                   = 20
+	opStreamSynchronous        = 21
+	opSetCompressionDictionary = 22
 )
 
 // These are the first byte of a reply.
@@ -134,6 +135,8 @@ type request struct {
 	limit          uint32
 	grouping       byte
 	parameter      uint32
+	number         uint32
+	dictionary     []byte
 	conditions     []condition
 	effects        []effect
 	milliseconds   uint64
@@ -269,6 +272,9 @@ func decodeRequest(body []byte) (r request, defined bool) {
 		defined = r.milliseconds <= maxLeaseMilliseconds
 	case opSetCredential:
 		r.key, r.value = f.bytes(), f.bytes()
+		defined = true
+	case opSetCompressionDictionary:
+		r.number, r.dictionary = f.uint32(), f.bytes()
 		defined = true
 	case opListCredentials, opSequence:
 		defined = true

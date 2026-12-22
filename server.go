@@ -521,6 +521,12 @@ func (s *server) administer(r *request, from *credential) []byte {
 		s.submit(submitted)
 		return submitted.writes[0].reply
 	}
+	if r.operation == opSetCompressionDictionary {
+		if reply := commit(*r); reply[0] != statusOK {
+			return reply
+		}
+		return []byte{statusOK}
+	}
 	name := string(r.key)
 	valid := len(name) >= 1 && len(name) <= 64 && name != adminName && name != replicationName
 	for _, character := range name {

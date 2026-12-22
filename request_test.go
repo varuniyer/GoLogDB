@@ -39,6 +39,8 @@ func encodeRequest(r request) []byte {
 		return leaseRequest(string(r.key), string(r.value), r.milliseconds)
 	case opSetCredential:
 		return setCredentialRequest(string(r.key), string(r.value))
+	case opSetCompressionDictionary:
+		return setCompressionDictionaryRequest(r.number, r.dictionary)
 	case opStream:
 		return streamRequest(r.segment, r.offset, r.value)
 	case opStreamSynchronous:
@@ -74,6 +76,8 @@ var definedRequests = [][]byte{
 		[]effect{{operation: effectPut, key: []byte("a"), value: []byte("1")}, {operation: effectDelete, key: []byte("b")}, {operation: effectAdd, key: []byte("c"), amount: -5}}),
 	leaseRequest("k", "owner", maxLeaseMilliseconds),
 	setCredentialRequest("name", "password"),
+	setCompressionDictionaryRequest(1, []byte("dictionary")),
+	setCompressionDictionaryRequest(1<<32-1, nil),
 	{opDeleteCredential, 0, 0, 0, 1, 'n'},
 	{opListCredentials},
 	{opDeleteProjectKeys, 0, 0, 0, 1, 'n'},
@@ -89,7 +93,9 @@ var malformedRequests = map[string][]byte{
 	"the operation 0":                                          {0},
 	"the operation 14":                                         {14},
 	"a sequence request with a field":                          {opSequence, 0},
-	"the operation 22":                                         {22},
+	"the operation 23":                                         {23},
+	"a dictionary request without its bytes":                   setCompressionDictionaryRequest(1, []byte("d"))[:6],
+	"a dictionary request with a byte at its end":              append(setCompressionDictionaryRequest(1, []byte("d")), 0),
 	"a synchronous stream request without fields":              {opStreamSynchronous},
 	"a synchronous stream request without its sequence":        synchronousStreamRequest(0, 0, nil, make([]byte, identityBytes), 0)[:25],
 	"a synchronous stream request with a short identity":       append(synchronousStreamRequest(0, 0, nil, make([]byte, identityBytes), 0)[:25], make([]byte, 7+8)...),
@@ -220,6 +226,10 @@ func leaseRequest(key, owner string, milliseconds uint64) []byte {
 
 func setCredentialRequest(name, password string) []byte {
 	return appendBytes(appendBytes([]byte{opSetCredential}, []byte(name)), []byte(password))
+}
+
+func setCompressionDictionaryRequest(number uint32, dictionary []byte) []byte {
+	return appendBytes(binary.BigEndian.AppendUint32([]byte{opSetCompressionDictionary}, number), dictionary)
 }
 
 func transactionRequest(conditions []condition, effects []effect) []byte {
