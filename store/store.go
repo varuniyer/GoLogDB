@@ -18,19 +18,20 @@ import (
 // the index and the log's file. chain is the checksum of the log's last record, sequence is the number
 // of the last commit, and failed is the error after which the store refuses every commit.
 type Store struct {
-	writing   sync.Mutex
-	reading   sync.RWMutex
-	keys      index
-	deleted   *deletedKeys
-	directory string
-	files     fileSystem
-	segment   uint32
-	log       file
-	size      int64
-	chain     uint32
-	sequence  uint64
-	failed    error
-	changed   chan struct{}
+	writing     sync.Mutex
+	reading     sync.RWMutex
+	keys        index
+	deleted     *deletedKeys
+	directory   string
+	files       fileSystem
+	segment     uint32
+	log         file
+	size        int64
+	chain       uint32
+	sequence    uint64
+	failed      error
+	changed     chan struct{}
+	compression *compression
 	// lock is the directory's handle, on which Open holds an advisory lock until Close.
 	lock *os.File
 }
@@ -177,7 +178,7 @@ func applyChanges(keys *index, changes []change, offsets []int64, base int64) {
 		if c.isDelete {
 			keys.remove(c.key)
 		} else {
-			keys.set(c.key, base+offsets[i], uint32(len(c.value)), c.version)
+			keys.set(c.key, base+offsets[i], uint32(len(c.logged())), c.version, c.storedBytes != nil)
 		}
 	}
 }
@@ -210,12 +211,12 @@ func (s *Store) View(read func(Reader) error) error {
 	return read(Reader{s})
 }
 
-// value reads a node's value from the log and verifies it against the checksum that follows it.
+// value returns a node's value as Get returns it.
 func (s *Store) value(n *node) ([]byte, error) { return s.appendValue(nil, n) }
 
-// appendValue appends a node's value to dst after it reads the value from the log and verifies it
-// against the checksum that follows it.
-func (s *Store) appendValue(dst []byte, n *node) ([]byte, error) {
+// appendStored appends a node's stored bytes to dst after it reads them from the log and verifies them
+// against the checksum that follows them.
+func (s *Store) appendStored(dst []byte, n *node) ([]byte, error) {
 	start, size := len(dst), int(n.length)+4
 	dst = slices.Grow(dst, size)[:start+size]
 	if _, err := s.log.ReadAt(dst[start:], n.offset); err != nil {

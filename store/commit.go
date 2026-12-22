@@ -54,7 +54,7 @@ func (t *Transaction) Advance() { t.sequence++ }
 func (t *Transaction) Put(key, value []byte) {
 	t.latest[string(key)] = len(t.changes)
 	if t.changedKeys != nil {
-		t.changedKeys.set(string(key), 0, 0, 0)
+		t.changedKeys.set(string(key), 0, 0, 0, false)
 	}
 	t.changes = append(t.changes, change{key: string(key), value: bytes.Clone(value), version: t.sequence})
 }
@@ -63,7 +63,7 @@ func (t *Transaction) Put(key, value []byte) {
 func (t *Transaction) Delete(key []byte) {
 	t.latest[string(key)] = len(t.changes)
 	if t.changedKeys != nil {
-		t.changedKeys.set(string(key), 0, 0, 0)
+		t.changedKeys.set(string(key), 0, 0, 0, false)
 	}
 	t.changes = append(t.changes, change{key: string(key), isDelete: true})
 }
@@ -80,7 +80,8 @@ func (s *Store) Update(write func(*Transaction) error) error {
 	if err := write(t); err != nil || len(t.changes) == 0 {
 		return err
 	}
-	encoded, offsets := encodeRecord(t.sequence, t.changes, s.chain)
+	storedChanges := s.compressChanges(t.changes)
+	encoded, offsets := encodeRecord(t.sequence, storedChanges, s.chain)
 	if len(encoded)-headerBytes > math.MaxUint32 {
 		return errors.New("the commit is larger than a record's length can state")
 	}
@@ -103,7 +104,7 @@ func (s *Store) Update(write func(*Transaction) error) error {
 		return err
 	}
 	s.reading.Lock()
-	applyChanges(&s.keys, t.changes, offsets, s.size)
+	applyChanges(&s.keys, storedChanges, offsets, s.size)
 	s.size, s.chain, s.sequence = s.size+int64(len(encoded))+headerBytes, chain, t.sequence
 	s.notify()
 	s.reading.Unlock()

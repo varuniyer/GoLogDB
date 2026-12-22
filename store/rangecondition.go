@@ -34,7 +34,7 @@ func (t *Transaction) changedSince(start, end string, bounded bool, since uint64
 	if t.changedKeys == nil {
 		changed := newIndex()
 		for key := range t.latest {
-			changed.set(key, 0, 0, 0)
+			changed.set(key, 0, 0, 0, false)
 		}
 		t.changedKeys = &changed
 	}

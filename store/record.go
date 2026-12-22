@@ -15,12 +15,22 @@ var castagnoli = crc32.MakeTable(crc32.Castagnoli)
 // checksum. The complement tells a damaged length from a record that the file's end cuts off.
 const headerBytes = 12
 
-// A change is a put of value under key at version, or a delete of key where isDelete is set.
+// A change is a put of value under key at version, or a delete of key where isDelete is set. A compressed put
+// carries the stored bytes of its compressed value in storedBytes, and a raw put leaves storedBytes nil.
 type change struct {
-	key      string
-	value    []byte
-	version  uint64
-	isDelete bool
+	key         string
+	value       []byte
+	storedBytes []byte
+	version     uint64
+	isDelete    bool
+}
+
+// logged returns the bytes that the log holds for a put's value, which are the stored bytes of a compressed put.
+func (c change) logged() []byte {
+	if c.storedBytes != nil {
+		return c.storedBytes
+	}
+	return c.value
 }
 
 // valueChecksum returns the checksum that a put carries after its value. It covers the key, the
@@ -46,19 +56,22 @@ func encodeRecord(sequence uint64, changes []change, chain uint32) ([]byte, []in
 	encoded := binary.BigEndian.AppendUint64(make([]byte, headerBytes, 64), sequence)
 	offsets := make([]int64, len(changes))
 	for i, c := range changes {
-		if c.isDelete {
+		switch {
+		case c.isDelete:
 			encoded = append(encoded, 1)
-		} else {
+		case c.storedBytes != nil:
+			encoded = append(encoded, 2)
+		default:
 			encoded = append(encoded, 0)
 		}
 		encoded = binary.BigEndian.AppendUint32(encoded, uint32(len(c.key)))
 		encoded = append(encoded, c.key...)
 		if !c.isDelete {
 			encoded = binary.BigEndian.AppendUint64(encoded, c.version)
-			encoded = binary.BigEndian.AppendUint32(encoded, uint32(len(c.value)))
+			encoded = binary.BigEndian.AppendUint32(encoded, uint32(len(c.logged())))
 			offsets[i] = int64(len(encoded))
-			encoded = append(encoded, c.value...)
-			encoded = binary.BigEndian.AppendUint32(encoded, valueChecksum(c.key, c.version, c.value))
+			encoded = append(encoded, c.logged()...)
+			encoded = binary.BigEndian.AppendUint32(encoded, valueChecksum(c.key, c.version, c.logged()))
 		}
 	}
 	return writeHeader(encoded, chain), offsets
@@ -88,10 +101,11 @@ func decodeRecord(payload []byte) (sequence uint64, changes []change, offsets []
 	}
 	for at := 8; at < len(payload); {
 		start, end, whole := lengthPrefixed(payload, at+1)
-		if !whole || payload[at] > 1 {
+		if !whole || payload[at] > 2 {
 			return 0, nil, nil, false
 		}
 		c := change{key: string(payload[start:end]), isDelete: payload[at] == 1}
+		isCompressed := payload[at] == 2
 		at = end
 		if !c.isDelete {
 			if len(payload)-at < 8 {
@@ -102,7 +116,13 @@ func decodeRecord(payload []byte) (sequence uint64, changes []change, offsets []
 				return 0, nil, nil, false
 			}
 			c.value, at = payload[start:end], end+4
-			if at > len(payload) || valueChecksum(c.key, c.version, c.value) != binary.BigEndian.Uint32(payload[end:]) {
+			if isCompressed {
+				if len(c.value) < compressedHeaderBytes || binary.BigEndian.Uint32(c.value) != 0 {
+					return 0, nil, nil, false
+				}
+				c.value, c.storedBytes = nil, payload[start:end]
+			}
+			if at > len(payload) || valueChecksum(c.key, c.version, payload[start:end]) != binary.BigEndian.Uint32(payload[end:]) {
 				return 0, nil, nil, false
 			}
 		}

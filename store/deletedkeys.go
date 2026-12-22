@@ -30,7 +30,7 @@ func (d *deletedKeys) record(changes []change, sequence uint64) {
 			continue
 		}
 		if node, found := d.keys.find(c.key); !found || node.version != sequence {
-			d.keys.set(c.key, 0, 0, sequence)
+			d.keys.set(c.key, 0, 0, sequence, false)
 			d.queue = append(d.queue, deletion{c.key, sequence})
 		}
 	}

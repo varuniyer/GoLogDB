@@ -13,12 +13,13 @@ func putBytes(key string, length uint32) int64 { return int64(len(key)) + int64(
 // A node is one key of the index. Its value is length bytes at offset in the log. previous is the
 // node before it in key order, which is the head for the first key.
 type node struct {
-	key      string
-	offset   int64
-	length   uint32
-	version  uint64
-	next     []*node
-	previous *node
+	key          string
+	offset       int64
+	length       uint32
+	isCompressed bool
+	version      uint64
+	next         []*node
+	previous     *node
 }
 
 // An index is a skip list of the store's keys in order. liveBytes is the size of the puts that a
@@ -60,18 +61,18 @@ func (x *index) find(key string) (*node, bool) {
 	return found, found != nil && found.key == key
 }
 
-func (x *index) set(key string, offset int64, length uint32, version uint64) {
+func (x *index) set(key string, offset int64, length uint32, version uint64, isCompressed bool) {
 	update := x.before(key)
 	if found := update[0].next[0]; found != nil && found.key == key {
 		x.liveBytes += putBytes(key, length) - putBytes(key, found.length)
-		found.offset, found.length, found.version = offset, length, version
+		found.offset, found.length, found.isCompressed, found.version = offset, length, isCompressed, version
 		return
 	}
 	height := 1
 	for height < levels && rand.Uint32()&3 == 0 {
 		height++
 	}
-	added := &node{key: key, offset: offset, length: length, version: version, next: make([]*node, height), previous: update[0]}
+	added := &node{key: key, offset: offset, length: length, isCompressed: isCompressed, version: version, next: make([]*node, height), previous: update[0]}
 	for level := range height {
 		added.next[level] = update[level].next[level]
 		update[level].next[level] = added

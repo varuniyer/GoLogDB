@@ -33,9 +33,11 @@ A put is the byte 0 and these fields:
 | | the value |
 | 4 | the CRC-32C of the key, the version, and the value |
 
+A compressed put is the byte 2 and the fields of a put, with the stored bytes of the value in the place of the value. The stored bytes are 4 bytes of zeros and a deflate stream (RFC 1951) of the value. The store writes a compressed put for a value that deflate shortens, and a put for any other value.
+
 A delete is the byte 1, the key's length in 4 bytes, and the key.
 
-The checksum after a value lets a read verify one value with one positioned read of the file, without the rest of its record. The checksum covers the key and the version, so a read returns a value only for the key and the version that the index holds for it.
+The checksum after a value lets a read verify one value with one positioned read of the file, without the rest of its record. The checksum covers the key, the version, and the value as stored, so a read returns a value only for the key and the version that the index holds for it, and a verification needs no inflation. A value that inflates past 64 MiB is a damaged record.
 
 ## How a Read Works
 

@@ -56,10 +56,14 @@ func (s *Store) compact() error {
 		return err
 	}
 	for at := s.keys.head.next[0]; at != nil && err == nil; at = at.next[0] {
-		var value []byte
-		if value, err = s.value(at); err == nil {
-			group = append(group, change{key: at.key, value: value, version: at.version})
-			if groupSize += len(at.key) + len(value); groupSize > groupBytes {
+		var storedBytes []byte
+		if storedBytes, err = s.appendStored(nil, at); err == nil {
+			moved := change{key: at.key, value: storedBytes, version: at.version}
+			if at.isCompressed {
+				moved.value, moved.storedBytes = nil, storedBytes
+			}
+			group = append(group, moved)
+			if groupSize += len(at.key) + len(storedBytes); groupSize > groupBytes {
 				err = flush()
 			}
 		}
