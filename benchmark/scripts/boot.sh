@@ -10,7 +10,7 @@ trap 'note "FAILED at line $LINENO: $(tail -c 300 /var/log/bench-boot.log | tr "
 exec >> /var/log/bench-boot.log 2>&1
 ip=$(ip -4 -o addr show scope global | awk '{print $4}' | cut -d/ -f1 | head -1)
 mkdir -p $B/bin $B/pub $B/out $B/run $BIG
-cp $REPO/benchmark/scripts/*.sh $B/
+cp $REPO/benchmark/scripts/*.sh $REPO/benchmark/scripts/memory-endpoint.go.txt $REPO/benchmark/scripts/memdiff.py $B/
 chmod +x $B/*.sh
 note "The instance began booting."
 if [ $ROLE = server ]; then
@@ -89,7 +89,7 @@ systemd-run --unit=bench-ctl -p LimitNOFILE=65536 --setenv=BIG=$BIG --setenv=HOM
 note "The instance is ready at $ip."
 [ $ROLE = loadgen ] && exit 0
 case $PLAN in
-embedded)
+embedded | syncinprocess | readbuffers)
 	setsid $B/server.sh $PLAN-run $TAG $STORE > $B/out/$PLAN.log 2>&1 < /dev/null &
 	note "The $PLAN run is started."
 	exit 0 ;;

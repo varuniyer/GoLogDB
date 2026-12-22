@@ -1,0 +1,26 @@
+package main
+
+import (
+	"encoding/json"
+	"net/http"
+	"os"
+	"runtime"
+	"runtime/metrics"
+)
+
+// This file serves the Go runtime's memory counters and CPU times at GOLOGDB_DEBUG's address, so a run reads
+// the bytes allocated and the collector's CPU time before and after a workload.
+func init() {
+	addr := os.Getenv("GOLOGDB_DEBUG")
+	if addr == "" {
+		return
+	}
+	http.HandleFunc("/mem", func(w http.ResponseWriter, r *http.Request) {
+		var m runtime.MemStats
+		runtime.ReadMemStats(&m)
+		samples := []metrics.Sample{{Name: "/cpu/classes/gc/total:cpu-seconds"}, {Name: "/cpu/classes/user:cpu-seconds"}}
+		metrics.Read(samples)
+		json.NewEncoder(w).Encode(map[string]any{"TotalAlloc": m.TotalAlloc, "NumGC": m.NumGC, "GCCPU": samples[0].Value.Float64(), "UserCPU": samples[1].Value.Float64()})
+	})
+	go http.ListenAndServe(addr, nil)
+}

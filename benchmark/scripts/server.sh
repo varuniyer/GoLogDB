@@ -107,5 +107,28 @@ embedded-run)
 	done
 	say "I $TAG The $DB embedded run is done."
 	cp $OUT/results.txt $B/pub/embedded.done ;;
+syncinprocess-run)
+	TAG=$2
+	: > $OUT/results.txt
+	mkdir -p $D/inprocess /dev/shm/inprocess
+	for dir in $D/inprocess /dev/shm/inprocess; do
+		say "I $TAG The synchronous in-process run is on $dir, which is $(findmnt -no FSTYPE,SOURCE -T $dir | tr ' ' :)."
+		(cd $REPO && GOLOGDB_MEASURE=1 TMPDIR=$dir go test -timeout 60m -run TestMeasureSynchronousWrites -v . 2>&1 | grep -a '^RESULT' | while read -r l; do say "Y $TAG $dir $l"; done)
+	done
+	say "I $TAG The synchronous in-process run is done."
+	cp $OUT/results.txt $B/pub/syncinprocess.done ;;
+readbuffers-run)
+	TAG=$2
+	: > $OUT/results.txt
+	R=$BIG/readbuffers
+	rm -rf $R; mkdir -p $R
+	cp -r $REPO $R/src
+	rm -rf $R/src/.git
+	cp $B/memory-endpoint.go.txt $R/src/memory_endpoint.go
+	(cd $R/src && go build -o $R/gologdb .)
+	say "I $TAG The debug server is built."
+	for round in 1 2 3 4 5; do $B/readbuffers.sh $round 30 $R; done
+	say "I $TAG The read buffers run is done."
+	cp $OUT/results.txt $B/pub/readbuffers.done ;;
 *) echo "This action is unknown."; exit 1 ;;
 esac
