@@ -33,11 +33,19 @@ A put is the byte 0 and these fields:
 | | the value |
 | 4 | the CRC-32C of the key, the version, and the value |
 
-A compressed put is the byte 2 and the fields of a put, with the stored bytes of the value in the place of the value. The stored bytes are 4 bytes of zeros and a deflate stream (RFC 1951) of the value. The store writes a compressed put for a value that deflate shortens, and a put for any other value.
+A compressed put is the byte 2 and the fields of a put, with the stored bytes of the value in the place of the value. The stored bytes are the number of the dictionary that compressed the value in 4 bytes, which is 0 for none, and a deflate stream (RFC 1951) of the value. The store writes a compressed put for a value that deflate shortens, and a put for any other value.
 
 A delete is the byte 1, the key's length in 4 bytes, and the key.
 
 The checksum after a value lets a read verify one value with one positioned read of the file, without the rest of its record. The checksum covers the key, the version, and the value as stored, so a read returns a value only for the key and the version that the index holds for it, and a verification needs no inflation. A value that inflates past 64 MiB is a damaged record.
+
+## Dictionaries
+
+A dictionary is bytes that deflate treats as text that came before a value, so a value that resembles the dictionary compresses to fewer bytes. The store holds the dictionary with the number n as a put of 1 to 32 KiB under the key of a zero byte and n in 4 bytes. A dictionary is raw, and its number is above 0 and above every number stored before it, so the highest number names the newest dictionary. Nothing changes a dictionary after its put.
+
+A commit compresses its values with the highest-numbered dictionary that the commits before it stored, and with none while the store holds none. A commit that stores a dictionary compresses its own values with the earlier one. A read finds the dictionary that a compressed put names by that put's number, through the index, and reads it once. A value keeps the dictionary that compressed it until a later put replaces the value.
+
+`Open` returns the damage error for a log that holds a compressed put that names a dictionary absent from the log. A read of a value whose dictionary is damaged returns the damaged-value error. The store keeps the keys that start with a zero byte for its own records.
 
 ## How a Read Works
 

@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"flag"
 	"fmt"
 	"maps"
@@ -66,6 +67,13 @@ func runModel(seed uint64, operations int, directory string, onDisk, compress bo
 		return 0, err
 	}
 	model := map[string]string{}
+	if compress && seed%2 == 0 {
+		dictionary := bytes.Repeat([]byte("abcdefghijklmnopqrstuvwxyz"), 20)
+		if err := s.Update(func(tx *Transaction) error { return tx.SetCompressionDictionary(1, dictionary) }); err != nil {
+			return 0, err
+		}
+		model[dictionaryKey(1)] = string(dictionary)
+	}
 	key := func() string { return fmt.Sprintf("%c/key%02d", 'a'+random.IntN(3), random.IntN(25)) }
 	value := func() []byte {
 		b := make([]byte, random.IntN(1+random.IntN(300)))
@@ -358,8 +366,8 @@ func TestModelOnDisk(t *testing.T) {
 	t.Logf("5 seeds of 300 operations ran on the real disk with %d restarts.", restarts)
 }
 
-// TestModelCompressed runs the model's operations on a store that compresses values of 16 bytes and more at each level, so
-// the log holds compressed puts beside raw ones, and the model's follower and backups read them.
+// TestModelCompressed runs the model's operations on a store that compresses values of 16 bytes and more at each level, and
+// under a dictionary for the even seeds, so the log holds compressed puts beside raw ones, and the model's follower and backups read them.
 func TestModelCompressed(t *testing.T) {
 	restarts := 0
 	for seed := uint64(1); seed <= 60; seed++ {

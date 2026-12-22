@@ -46,7 +46,7 @@ func referenceReplay(log []byte) (models []map[string]string, ends []int, tail b
 
 // referenceApply applies one payload's changes and reports whether the payload is well formed. A marker has
 // no payload. Each change starts with 0 for a put, 1 for a delete, or 2 for a compressed put, keeps its lengths
-// inside the payload, and verifies a put's checksum. A compressed put's value is the inflation of its stored bytes.
+// inside the payload, and verifies a put's checksum. A compressed put's value is the inflation of its stored bytes under its dictionary.
 func referenceApply(model map[string]string, payload []byte) bool {
 	if len(payload) == 0 {
 		return true
@@ -89,10 +89,18 @@ func referenceApply(model map[string]string, payload []byte) bool {
 		}
 		payload = payload[4:]
 		if tag == 2 {
-			if len(value) < 4 || binary.BigEndian.Uint32(value) != 0 {
+			if len(value) < 4 {
 				return false
 			}
-			inflated, err := io.ReadAll(io.LimitReader(flate.NewReader(bytes.NewReader(value[4:])), 64<<20+1))
+			var dictionary []byte
+			if number := binary.BigEndian.Uint32(value); number != 0 {
+				held, found := model["\x00"+string(value[:4])]
+				if !found {
+					return false
+				}
+				dictionary = []byte(held)
+			}
+			inflated, err := io.ReadAll(io.LimitReader(flate.NewReaderDict(bytes.NewReader(value[4:]), dictionary), 64<<20+1))
 			if err != nil || len(inflated) > 64<<20 {
 				return false
 			}
@@ -111,6 +119,13 @@ var validLog = sync.OnceValue(func() []byte {
 		panic(err)
 	}
 	if err := s.SetCompression(20, 5); err != nil {
+		panic(err)
+	}
+	dictionary := bytes.Repeat([]byte("the quick brown fox jumps over the lazy dog "), 40)
+	if err := s.Update(func(tx *Transaction) error { tx.Put([]byte("early"), dictionary); return nil }); err != nil {
+		panic(err)
+	}
+	if err := s.Update(func(tx *Transaction) error { return tx.SetCompressionDictionary(1, dictionary) }); err != nil {
 		panic(err)
 	}
 	defer func(slack int64) { compactSlack = slack }(compactSlack)
@@ -173,23 +188,29 @@ func TestHugeLength(t *testing.T) {
 	replayed(t, []byte{0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0, 5, 6, 7, 8, 9, 10, 11})
 }
 
-// TestWorkloadLogHoldsRawAndCompressedPuts requires both put types in the log that the fuzz targets start from.
+// TestWorkloadLogHoldsRawAndCompressedPuts requires both put types in the log that the fuzz targets start from, and
+// compressed puts under the dictionary that the log stores first.
 func TestWorkloadLogHoldsRawAndCompressedPuts(t *testing.T) {
 	log := validLog()
-	raw, compressed := 0, 0
+	raw, compressed, named, unnamed := 0, 0, 0, 0
 	_, err := readRecords(bytes.NewReader(log), 0, 0, int64(len(log)), func(r logRecord) error {
 		for _, c := range r.changes {
 			switch {
 			case c.isDelete:
 			case c.storedBytes != nil:
 				compressed++
+				if binary.BigEndian.Uint32(c.storedBytes) == 1 {
+					named++
+				} else {
+					unnamed++
+				}
 			default:
 				raw++
 			}
 		}
 		return nil
 	})
-	if err != nil || raw == 0 || compressed == 0 {
-		t.Errorf("the log holds %d raw puts and %d compressed puts, %v", raw, compressed, err)
+	if err != nil || raw == 0 || named == 0 || unnamed == 0 {
+		t.Errorf("the log holds %d raw puts, %d compressed puts, and %d under the dictionary, and %d under none, %v", raw, compressed, named, unnamed, err)
 	}
 }

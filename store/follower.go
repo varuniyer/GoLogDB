@@ -156,6 +156,7 @@ func (r *Replacement) Finish() error {
 	s.reading.Lock()
 	old, obsolete := s.log, s.path(s.segment)
 	s.log, s.keys, s.deleted, s.segment, s.size, s.chain, s.sequence = r.file, r.keys, r.deleted, r.segment, r.size, r.chain, r.sequence
+	s.dictionaries.Clear()
 	s.notify()
 	s.reading.Unlock()
 	old.Close()

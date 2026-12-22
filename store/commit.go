@@ -80,7 +80,10 @@ func (s *Store) Update(write func(*Transaction) error) error {
 	if err := write(t); err != nil || len(t.changes) == 0 {
 		return err
 	}
-	storedChanges := s.compressChanges(t.changes)
+	storedChanges, err := s.compressChanges(t.changes)
+	if err != nil {
+		return err
+	}
 	encoded, offsets := encodeRecord(t.sequence, storedChanges, s.chain)
 	if len(encoded)-headerBytes > math.MaxUint32 {
 		return errors.New("the commit is larger than a record's length can state")

@@ -18,20 +18,21 @@ import (
 // the index and the log's file. chain is the checksum of the log's last record, sequence is the number
 // of the last commit, and failed is the error after which the store refuses every commit.
 type Store struct {
-	writing     sync.Mutex
-	reading     sync.RWMutex
-	keys        index
-	deleted     *deletedKeys
-	directory   string
-	files       fileSystem
-	segment     uint32
-	log         file
-	size        int64
-	chain       uint32
-	sequence    uint64
-	failed      error
-	changed     chan struct{}
-	compression *compression
+	writing      sync.Mutex
+	reading      sync.RWMutex
+	keys         index
+	deleted      *deletedKeys
+	directory    string
+	files        fileSystem
+	segment      uint32
+	log          file
+	size         int64
+	chain        uint32
+	sequence     uint64
+	failed       error
+	changed      chan struct{}
+	compression  *compression
+	dictionaries sync.Map
 	// lock is the directory's handle, on which Open holds an advisory lock until Close.
 	lock *os.File
 }
@@ -154,10 +155,16 @@ func (s *Store) replay() (good int64, marked bool, err error) {
 	if err != nil {
 		return 0, marked, err
 	}
+	named := map[uint32]bool{}
 	good, err = readRecords(s.log, s.segment, s.segment, size, func(r logRecord) error {
 		if r.isMarker {
 			marked = true
 			return nil
+		}
+		for _, c := range r.changes {
+			if c.storedBytes != nil && binary.BigEndian.Uint32(c.storedBytes) != 0 {
+				named[binary.BigEndian.Uint32(c.storedBytes)] = true
+			}
 		}
 		applyChanges(&s.keys, r.changes, r.offsets, r.start)
 		if first && s.segment > 0 {
@@ -169,6 +176,11 @@ func (s *Store) replay() (good int64, marked bool, err error) {
 		marked, s.chain, s.sequence = false, r.chain, r.sequence
 		return nil
 	})
+	for number := range named {
+		if _, found := s.keys.find(dictionaryKey(number)); err == nil && !found {
+			err = fmt.Errorf("segment %d is damaged: a value is compressed with the dictionary %d, which the log lacks", s.segment, number)
+		}
+	}
 	return good, marked, err
 }
 

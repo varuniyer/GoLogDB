@@ -6,7 +6,7 @@
 - `Open` reads the whole segment, so its time grows with the segment's size.
 - Each commit costs two syncs of the file (see [Log Format and Replay](format.md)), whatever the number of changes it holds (see [Operations](operations.md)).
 - A compaction copies every live value, and commits wait until it ends. Reads run beside a compaction until it replaces the segment.
-- A read of a value is one positioned read of the file and one checksum, and one inflation for a compressed value.
+- A read of a value is one positioned read of the file and one checksum, and one inflation for a compressed value. The store keeps each dictionary in memory after its first read.
 - A commit's record is built in memory before it is written.
 - A backup holds a read buffer of 1 MiB, a write buffer of 1 MiB, and one record in memory at a time, and its file is as large as the segment through its last marker (see [Backup](backup.md)).
 - The deleted-key table holds the newest 100,000 deletes, and a range condition scans at most 1,000,000 keys of the index and the table together, which are the limits of [Conditions on a Range](operations.md#conditions-on-a-range).

@@ -117,7 +117,7 @@ func decodeRecord(payload []byte) (sequence uint64, changes []change, offsets []
 			}
 			c.value, at = payload[start:end], end+4
 			if isCompressed {
-				if len(c.value) < compressedHeaderBytes || binary.BigEndian.Uint32(c.value) != 0 {
+				if len(c.value) < compressedHeaderBytes {
 					return 0, nil, nil, false
 				}
 				c.value, c.storedBytes = nil, payload[start:end]
