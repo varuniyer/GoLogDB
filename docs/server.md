@@ -39,5 +39,5 @@ After each commit the goroutine compacts the log when the compaction is due (see
 
 ## Commands
 
-`gologdb backup -data DIRECTORY -to DIRECTORY` writes a backup of a store's directory into an empty directory, and `gologdb verify DIRECTORY` checks a backup (see [Backup](backup.md)). `gologdb hash` prints a password hash (see [Credentials](credentials.md)), and `gologdb promote -data DIRECTORY` makes a stopped follower's directory a primary's (see [Replication](replication.md)).
+`gologdb backup -data DIRECTORY -to DIRECTORY` writes a backup of a store's directory into an empty directory, and `gologdb verify DIRECTORY` checks a backup (see [Backup](backup.md)). `gologdb verify -index DIRECTORY` also loads the directory's index snapshot, replays the whole segment, and fails unless the two states are equal. `gologdb rebuild-index DIRECTORY` replays the segment of a directory that no server has open and writes a new snapshot. `gologdb hash` prints a password hash (see [Credentials](credentials.md)), and `gologdb promote -data DIRECTORY` makes a stopped follower's directory a primary's (see [Replication](replication.md)).
 

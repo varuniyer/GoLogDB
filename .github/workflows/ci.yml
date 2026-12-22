@@ -45,7 +45,7 @@ jobs:
           go build -C confined/generator -o "$RUNNER_TEMP" ./go-operations
           for architecture in arm64 amd64; do
             GOARCH=$architecture "$RUNNER_TEMP/go-operations" . > "$RUNNER_TEMP/$architecture"
-            GOARCH=$architecture "$RUNNER_TEMP/go-operations" -never-called hashCommand,backupCommand,verifyCommand . > "$RUNNER_TEMP/server-$architecture"
+            GOARCH=$architecture "$RUNNER_TEMP/go-operations" -never-called hashCommand,backupCommand,verifyCommand,rebuildIndexCommand . > "$RUNNER_TEMP/server-$architecture"
             for list in $architecture server-$architecture; do
               if ! diff --unified system-calls/$list "$RUNNER_TEMP/$list"; then
                 echo "::error::system-calls/$list differs from the list this run wrote under $GOTOOLCHAIN. Write the lists again with the commands in docs/system-calls.md under that Go release and commit them."
