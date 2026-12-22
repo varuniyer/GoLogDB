@@ -23,10 +23,11 @@ type node struct {
 }
 
 // An index is a skip list of the store's keys in order. liveBytes is the size of the puts that a
-// log of the index's keys alone holds.
+// log of the index's keys alone holds, and count is the number of keys.
 type index struct {
 	head      *node
 	liveBytes int64
+	count     int
 }
 
 func newIndex() index { return index{head: &node{next: make([]*node, levels)}} }
@@ -68,19 +69,25 @@ func (x *index) set(key string, offset int64, length uint32, version uint64, isC
 		found.offset, found.length, found.isCompressed, found.version = offset, length, isCompressed, version
 		return
 	}
-	height := 1
-	for height < levels && rand.Uint32()&3 == 0 {
-		height++
-	}
-	added := &node{key: key, offset: offset, length: length, isCompressed: isCompressed, version: version, next: make([]*node, height), previous: update[0]}
-	for level := range height {
+	added := x.newNode(key, offset, length, version, isCompressed, update[0])
+	for level := range added.next {
 		added.next[level] = update[level].next[level]
 		update[level].next[level] = added
 	}
 	if added.next[0] != nil {
 		added.next[0].previous = added
 	}
+}
+
+// newNode returns a node of a random height for a key that sorts after previous, and counts the node in the index.
+func (x *index) newNode(key string, offset int64, length uint32, version uint64, isCompressed bool, previous *node) *node {
+	height := 1
+	for height < levels && rand.Uint32()&3 == 0 {
+		height++
+	}
 	x.liveBytes += putBytes(key, length)
+	x.count++
+	return &node{key: key, offset: offset, length: length, isCompressed: isCompressed, version: version, next: make([]*node, height), previous: previous}
 }
 
 func (x *index) remove(key string) {
@@ -96,4 +103,35 @@ func (x *index) remove(key string) {
 		found.next[0].previous = update[0]
 	}
 	x.liveBytes -= putBytes(key, found.length)
+	x.count--
+}
+
+// A builder appends keys that arrive in increasing order to an empty index, which links each node after the
+// last one without a search.
+type builder struct {
+	keys  *index
+	tails [levels]*node
+	last  *node
+}
+
+func newBuilder(keys *index) *builder {
+	b := &builder{keys: keys, last: keys.head}
+	for level := range b.tails {
+		b.tails[level] = keys.head
+	}
+	return b
+}
+
+// add appends a key and reports false for a key that sorts at or before the last one.
+func (b *builder) add(key string, offset int64, length uint32, version uint64, isCompressed bool) bool {
+	if b.last != b.keys.head && key <= b.last.key {
+		return false
+	}
+	added := b.keys.newNode(key, offset, length, version, isCompressed, b.last)
+	for level := range added.next {
+		b.tails[level].next[level] = added
+		b.tails[level] = added
+	}
+	b.last = added
+	return true
 }

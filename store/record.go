@@ -175,6 +175,17 @@ func onlyZeros(r io.Reader) (bool, error) {
 // record to visit, and returns the offset after the last one. The first record's checksum continues
 // chain, which is the segment's number for the bytes of a whole segment.
 func readRecords(r io.Reader, segment, chain uint32, size int64, visit func(logRecord) error) (good int64, err error) {
+	decode := func(record *logRecord) bool {
+		var whole bool
+		record.sequence, record.changes, record.offsets, whole = decodeRecord(record.payload)
+		return whole
+	}
+	return readFrames(r, segment, chain, size, decode, visit)
+}
+
+// readFrames reads the framed records of readRecords, and decode fills a record that is not a marker and
+// reports whether its payload is whole, which is what separates the format of a segment from that of an index snapshot.
+func readFrames(r io.Reader, segment, chain uint32, size int64, decode func(*logRecord) bool, visit func(logRecord) error) (good int64, err error) {
 	buffered := bufio.NewReaderSize(io.LimitReader(r, size), 1<<20)
 	damaged := func() error { return &damageError{segment, good, size} }
 	for size-good >= headerBytes {
@@ -202,8 +213,7 @@ func readRecords(r io.Reader, segment, chain uint32, size int64, visit func(logR
 		checksum := crc32.Update(chain, castagnoli, record.payload)
 		record.isMarker = length == 0 && checksum == binary.BigEndian.Uint32(record.header[8:])
 		if !record.isMarker {
-			var whole bool
-			record.sequence, record.changes, record.offsets, whole = decodeRecord(record.payload)
+			whole := decode(&record)
 			if checksum != binary.BigEndian.Uint32(record.header[8:]) || !whole {
 				zeros, err := onlyZeros(buffered)
 				if err == nil && !zeros {
