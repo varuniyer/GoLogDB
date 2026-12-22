@@ -79,12 +79,12 @@ func TestALeaseReleasesItselfByValue(t *testing.T) {
 
 func TestValueConditionsStayInsideTheProject(t *testing.T) {
 	_, address := startServer(t, nil, keepLimits)
-	a, ab := newProject(t, address, nil, "a"), newProject(t, address, nil, "ab")
+	a, prefixProject := newProject(t, address, nil, "a"), newProject(t, address, nil, "ab")
 	a.must(t, statusOK, putRequest("k", "A"))
-	ab.must(t, statusOK, putRequest("k", "AB"))
+	prefixProject.must(t, statusOK, putRequest("k", "AB"))
 	a.must(t, statusRefused, transactionRequest([]condition{valueIs("k", "AB")}, nil))
 	a.must(t, statusOK, transactionRequest([]condition{valueIs("k", "A")}, nil))
-	ab.must(t, statusOK, transactionRequest([]condition{valueIs("k", "AB")}, deleteEffect("k")))
+	prefixProject.must(t, statusOK, transactionRequest([]condition{valueIs("k", "AB")}, deleteEffect("k")))
 	if value, _, _ := a.get(t, "k"); value != "A" {
 		t.Fatalf("a holds %q", value)
 	}

@@ -73,27 +73,27 @@ func newCertificate(t *testing.T, directory string) (server, client *tls.Config)
 	template := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "gologdb test"},
 		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour), IPAddresses: []net.IP{net.IPv4(127, 0, 0, 1)},
 		KeyUsage: x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign, IsCA: true, BasicConstraintsValid: true}
-	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	certificateEncoding, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
 	if err != nil {
 		t.Fatal(err)
 	}
-	keyDER, err := x509.MarshalPKCS8PrivateKey(key)
+	privateKeyEncoding, err := x509.MarshalPKCS8PrivateKey(key)
 	if err != nil {
 		t.Fatal(err)
 	}
-	certificatePEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
-	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER})
-	for name, content := range map[string][]byte{"certificate.pem": certificatePEM, "key.pem": keyPEM} {
+	certificateFileContent := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: certificateEncoding})
+	privateKeyFileContent := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: privateKeyEncoding})
+	for name, content := range map[string][]byte{"certificate.pem": certificateFileContent, "key.pem": privateKeyFileContent} {
 		if err := os.WriteFile(filepath.Join(directory, name), content, 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	pair, err := tls.X509KeyPair(certificatePEM, keyPEM)
+	pair, err := tls.X509KeyPair(certificateFileContent, privateKeyFileContent)
 	if err != nil {
 		t.Fatal(err)
 	}
 	roots := x509.NewCertPool()
-	roots.AppendCertsFromPEM(certificatePEM)
+	roots.AppendCertsFromPEM(certificateFileContent)
 	return &tls.Config{Certificates: []tls.Certificate{pair}}, &tls.Config{RootCAs: roots}
 }
 

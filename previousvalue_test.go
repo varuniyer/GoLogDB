@@ -72,16 +72,16 @@ func TestPipelinedWritesChainTheirPreviousValues(t *testing.T) {
 
 func TestPreviousValuesStayInsideTheProject(t *testing.T) {
 	_, address := startPrimary(t, nil, keepLimits)
-	a, ab := newProject(t, address, nil, "a"), newProject(t, address, nil, "ab")
+	a, prefixProject := newProject(t, address, nil, "a"), newProject(t, address, nil, "ab")
 	a.must(t, statusOK, putRequest("k", "A"))
-	ab.must(t, statusOK, putRequest("k", "AB"))
-	if _, found, _, value := previous(ab.must(t, statusOK, putReturningPreviousRequest("k", "AB2"))); !found || value != "AB" {
+	prefixProject.must(t, statusOK, putRequest("k", "AB"))
+	if _, found, _, value := previous(prefixProject.must(t, statusOK, putReturningPreviousRequest("k", "AB2"))); !found || value != "AB" {
 		t.Fatalf("ab sees %v and %q", found, value)
 	}
 	if _, found, _, value := previous(a.must(t, statusOK, deleteReturningPreviousRequest("k"))); !found || value != "A" {
 		t.Fatalf("a sees %v and %q", found, value)
 	}
-	if value, _, _ := ab.get(t, "k"); value != "AB2" {
+	if value, _, _ := prefixProject.get(t, "k"); value != "AB2" {
 		t.Fatalf("ab holds %q", value)
 	}
 	admin := login(t, address, nil, adminName, adminPassword)

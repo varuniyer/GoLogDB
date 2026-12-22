@@ -51,9 +51,9 @@ func TestTheBinaryTakesTheIndexFlags(t *testing.T) {
 		if err := process.Wait(); err != nil {
 			t.Fatalf("the server ended with %v after SIGTERM", err)
 		}
-		_, statErr := os.Stat(indexFile)
-		if (statErr == nil) == ignoring {
-			t.Errorf("with -no-index-file %v the index file's stat gave %v", ignoring, statErr)
+		_, fileStatusErr := os.Stat(indexFile)
+		if (fileStatusErr == nil) == ignoring {
+			t.Errorf("with -no-index-file %v the index file's stat gave %v", ignoring, fileStatusErr)
 		}
 		if !ignoring {
 			printed, logged, status := run(t, built, "verify", "-index", data)

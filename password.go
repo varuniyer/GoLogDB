@@ -42,13 +42,13 @@ func hashPassword(password string) (string, error) {
 	return strings.Join([]string{passwordHashName, strconv.Itoa(hashIterations), encode(salt), encode(key)}, "$"), err
 }
 
-// A passwordCheck holds a password hash's fields, and the MAC of the last password that verified, under
+// A passwordCheck holds a password hash's fields, and the authentication code of the last password that verified, under
 // a key made for this process, so a repeated password costs one HMAC in place of the key derivation.
 type passwordCheck struct {
-	iterations int
-	salt, key  []byte
-	macKey     []byte
-	verified   atomic.Pointer[[]byte]
+	iterations        int
+	salt, key         []byte
+	authenticationKey []byte
+	verified          atomic.Pointer[[]byte]
 }
 
 func readPasswordHash(hash string) (*passwordCheck, error) {
@@ -68,15 +68,15 @@ func readPasswordHash(hash string) (*passwordCheck, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &passwordCheck{iterations: iterations, salt: salt, key: key, macKey: randomBytes(sha256.Size)}, nil
+	return &passwordCheck{iterations: iterations, salt: salt, key: key, authenticationKey: randomBytes(sha256.Size)}, nil
 }
 
 // accepts reports whether a password is the hash's. A password other than the last verified one
 // costs a key derivation, whichever hash it is checked against.
 func (check *passwordCheck) accepts(password string) bool {
-	mac := hmac.New(sha256.New, check.macKey)
-	mac.Write([]byte(password))
-	sum := mac.Sum(nil)
+	authenticationCode := hmac.New(sha256.New, check.authenticationKey)
+	authenticationCode.Write([]byte(password))
+	sum := authenticationCode.Sum(nil)
 	matches := func() bool {
 		verified := check.verified.Load()
 		return verified != nil && hmac.Equal(sum, *verified)

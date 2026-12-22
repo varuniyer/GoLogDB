@@ -135,9 +135,9 @@ func (x *transactionClient) readCount() (observation, bool) {
 		return observation{}, x.fail("a send failed")
 	}
 	sequence, err := x.c.receive()
-	counted, err2 := x.c.receive()
-	if err != nil || err2 != nil || len(sequence) != 9 || sequence[0] != statusOK || len(counted) != 9 || counted[0] != statusOK {
-		return observation{}, x.fail("the sequence and the count answered %q and %q, %v, %v", sequence, counted, err, err2)
+	counted, countErr := x.c.receive()
+	if err != nil || countErr != nil || len(sequence) != 9 || sequence[0] != statusOK || len(counted) != 9 || counted[0] != statusOK {
+		return observation{}, x.fail("the sequence and the count answered %q and %q, %v, %v", sequence, counted, err, countErr)
 	}
 	f, g := fields{rest: sequence[1:], whole: true}, fields{rest: counted[1:], whole: true}
 	return observation{onRange: true, isCount: true, first: 0, last: accountCount, since: f.uint64(), count: int(g.uint64())}, true

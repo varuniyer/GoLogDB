@@ -40,12 +40,12 @@ func (c countingConnection) Write(p []byte) (int, error) {
 
 // TLSConfiguration trusts the certificates of one PEM file alone.
 func TLSConfiguration(certificateAuthorityFile string) (*tls.Config, error) {
-	pem, err := os.ReadFile(certificateAuthorityFile)
+	certificateAuthorityFileContent, err := os.ReadFile(certificateAuthorityFile)
 	if err != nil {
 		return nil, err
 	}
 	pool := x509.NewCertPool()
-	if !pool.AppendCertsFromPEM(pem) {
+	if !pool.AppendCertsFromPEM(certificateAuthorityFileContent) {
 		return nil, errors.New("no certificate in " + certificateAuthorityFile)
 	}
 	return &tls.Config{RootCAs: pool}, nil

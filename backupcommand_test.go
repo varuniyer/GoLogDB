@@ -23,16 +23,16 @@ var summaryLine = regexp.MustCompile(`^segment (\d+), sequence (\d+), (\d+) byte
 // run runs the binary and returns its standard output, its standard error, and its exit status.
 func run(t *testing.T, built string, arguments ...string) (printed, logged string, status int) {
 	t.Helper()
-	var out, errs bytes.Buffer
+	var out, standardError bytes.Buffer
 	command := exec.Command(built, arguments...)
-	command.Stdout, command.Stderr = &out, &errs
+	command.Stdout, command.Stderr = &out, &standardError
 	err := command.Run()
 	if exit, isExit := err.(*exec.ExitError); isExit {
-		return out.String(), errs.String(), exit.ExitCode()
+		return out.String(), standardError.String(), exit.ExitCode()
 	} else if err != nil {
 		t.Fatal(err)
 	}
-	return out.String(), errs.String(), 0
+	return out.String(), standardError.String(), 0
 }
 
 // TestBackupCommandBesideAWritingServer runs gologdb backup while eight clients write to a server, past a

@@ -206,17 +206,17 @@ func newFollower(s *server, opened *store.Store, address, name, password, follow
 		return nil, err
 	}
 	f := &follower{server: s, store: opened, address: address, name: name, password: password}
-	if ip, err := netip.ParseAddr(host); err == nil && ip.IsLoopback() && followCertificateAuthorityFile == "" {
+	if hostAddress, err := netip.ParseAddr(host); err == nil && hostAddress.IsLoopback() && followCertificateAuthorityFile == "" {
 		return f, nil
 	}
 	f.encryption = &tls.Config{ServerName: host}
 	if followCertificateAuthorityFile != "" {
-		pem, err := os.ReadFile(followCertificateAuthorityFile)
+		certificateAuthorityFileContent, err := os.ReadFile(followCertificateAuthorityFile)
 		if err != nil {
 			return nil, err
 		}
 		f.encryption.RootCAs = x509.NewCertPool()
-		if !f.encryption.RootCAs.AppendCertsFromPEM(pem) {
+		if !f.encryption.RootCAs.AppendCertsFromPEM(certificateAuthorityFileContent) {
 			return nil, fmt.Errorf("%s holds no certificate in PEM", followCertificateAuthorityFile)
 		}
 	}
