@@ -46,7 +46,7 @@ func TestARangeConditionOverTheWire(t *testing.T) {
 			t.Fatalf("%s left the sequence at %d", name, held)
 		}
 	}
-	// A key that another request of the same burst puts refuses the condition behind it.
+	// A key that another request of the same pipelined requests puts refuses the condition behind it.
 	_, since = c.rangeScan(t, "a/", "b", flagKeysOnly, "", everything)
 	if err := c.send(putRequest("a/9", "x")); err != nil {
 		t.Fatal(err)
@@ -56,7 +56,7 @@ func TestARangeConditionOverTheWire(t *testing.T) {
 	}
 	for _, status := range []byte{statusOK, statusRefused} {
 		if f, err := c.receive(); err != nil || f[0] != status {
-			t.Fatalf("a put and a condition behind it in one burst answered %v with %v, and %d is expected", f, err, status)
+			t.Fatalf("a put and a condition behind it in one set of pipelined requests answered %v with %v, and %d is expected", f, err, status)
 		}
 	}
 }

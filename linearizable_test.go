@@ -85,17 +85,17 @@ var kvModel = porcupine.Model{
 
 func TestConcurrentClientsSeeALinearizableHistory(t *testing.T) {
 	const clients, requestsOfEach = 12, 250
-	serverSide, clientSide := newCertificate(t, t.TempDir())
-	for name, sides := range map[string][2]*tls.Config{"TCP": {nil, nil}, "TLS": {serverSide, clientSide}} {
+	serverTLS, clientTLS := newCertificate(t, t.TempDir())
+	for name, tlsConfigurations := range map[string][2]*tls.Config{"TCP": {nil, nil}, "TLS": {serverTLS, clientTLS}} {
 		t.Run(name, func(t *testing.T) {
-			_, address := startServer(t, sides[0], keepLimits)
-			newProject(t, address, sides[1], "one")
+			_, address := startServer(t, tlsConfigurations[0], keepLimits)
+			newProject(t, address, tlsConfigurations[1], "one")
 			var history []porcupine.Operation
 			var recording sync.Mutex
 			var running sync.WaitGroup
 			start := time.Now()
 			for client := range clients {
-				c := login(t, address, sides[1], "one", "one password")
+				c := login(t, address, tlsConfigurations[1], "one", "one password")
 				random := rand.New(rand.NewPCG(uint64(client), 7))
 				running.Go(func() {
 					seen, seenValue := map[string]uint64{}, map[string]string{}
@@ -165,7 +165,7 @@ func TestConcurrentClientsSeeALinearizableHistory(t *testing.T) {
 			running.Wait()
 			// One more client runs alone, so each of its conditions holds. Ten puts under a version and ten under a value
 			// make the counts below certain, whatever order the concurrent clients ran in.
-			alone, held, previous := login(t, address, sides[1], "one", "one password"), uint64(0), ""
+			alone, held, previous := login(t, address, tlsConfigurations[1], "one", "one password"), uint64(0), ""
 			for i := range 30 {
 				step := kvInput{operation: operationTransaction, key: "k0", value: fmt.Sprint(clients, "-", i), expected: held, onValue: i%3 == 2, expectedValue: previous}
 				required := condition{key: []byte(step.key), version: held}

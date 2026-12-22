@@ -10,9 +10,9 @@ import (
 	"github.com/anishathalye/porcupine"
 )
 
-// A stateOfSlot is the model's state of one slot: whether it holds a value, the value, and the sequence
+// A stateOfAccount is the model's state of one account: whether it holds a value, the value, and the sequence
 // number of its last change, which is the version of a held value. A deletion is a change too.
-type stateOfSlot struct {
+type stateOfAccount struct {
 	found     bool
 	value     string
 	changedAt uint64
@@ -20,16 +20,16 @@ type stateOfSlot struct {
 
 // A storeState is the model's state of the universe and the highest sequence number of any change.
 type storeState struct {
-	slots  [slots]stateOfSlot
+	states [universeKeys]stateOfAccount
 	latest uint64
 }
 
 // A transactionInput is a call of the history: a transaction with the reads that it recorded and the
-// writes that it sent, or, for a setup, the one put of a slot.
+// writes that it sent, or, for a setup, the one put of an account.
 type transactionInput struct {
 	setup  bool
 	reads  []observation
-	writes []slotWrite
+	writes []accountWrite
 }
 
 // A transactionOutput is the commit's reply. A refused transaction has applied false.
@@ -38,47 +38,47 @@ type transactionOutput struct {
 	sequence uint64
 }
 
-// fresh reports whether a read still holds in a state: a point read sees the version it read or the
+// stillCurrent reports whether a read still holds in a state: a point read sees the version it read or the
 // absence it read, and a range read finds no change after its sequence number in the range.
-func (o observation) fresh(held storeState) bool {
+func (o observation) stillCurrent(held storeState) bool {
 	if !o.onRange {
-		s := held.slots[o.slot]
+		s := held.states[o.account]
 		return s.found == o.found && (!o.found || s.changedAt == o.version)
 	}
-	for slot := o.first; slot < o.last; slot++ {
-		if held.slots[slot].changedAt > o.since {
+	for account := o.first; account < o.last; account++ {
+		if held.states[account].changedAt > o.since {
 			return false
 		}
 	}
 	return true
 }
 
-// consistent reports whether a read's result equals the state, which a fresh read does by its
+// consistent reports whether a read's result equals the state, which a still-current read does by its
 // construction when the server is right.
 func (o observation) consistent(held storeState) bool {
 	switch {
 	case o.isCount:
 		count := 0
-		for slot := o.first; slot < o.last; slot++ {
-			if held.slots[slot].found {
+		for account := o.first; account < o.last; account++ {
+			if held.states[account].found {
 				count++
 			}
 		}
 		return count == o.count
 	case o.onRange:
-		for slot := o.first; slot < o.last; slot++ {
-			if held.slots[slot].found != o.present[slot] || o.present[slot] && held.slots[slot].value != o.values[slot] {
+		for account := o.first; account < o.last; account++ {
+			if held.states[account].found != o.present[account] || o.present[account] && held.states[account].value != o.values[account] {
 				return false
 			}
 		}
 		return true
 	}
-	return held.slots[o.slot].found == o.found && (!o.found || held.slots[o.slot].value == o.value)
+	return held.states[o.account].found == o.found && (!o.found || held.states[o.account].value == o.value)
 }
 
-// readSetTransactionModel specifies read-set transactions. A transaction applies when each read is fresh and consistent
+// readSetTransactionModel specifies read-set transactions. A transaction applies when each read is still current and consistent
 // in the state at its commit, and then its writes take the commit's sequence number, and it is refused when some
-// read is stale. The verdict is exact, because the history stays within the deleted-key table's cap.
+// read is outdated. The verdict is exact, because the history stays within the deleted-key table's cap.
 var readSetTransactionModel = porcupine.Model{
 	Init: func() any { return storeState{} },
 	Step: func(state, called, answered any) (bool, any) {
@@ -88,21 +88,21 @@ var readSetTransactionModel = porcupine.Model{
 			if o.sequence <= held.latest {
 				return false, held
 			}
-			held.slots[w.slot], held.latest = stateOfSlot{true, w.value, o.sequence}, o.sequence
+			held.states[w.account], held.latest = stateOfAccount{true, w.value, o.sequence}, o.sequence
 			return true, held
 		}
-		stale := false
+		outdated := false
 		for _, read := range c.reads {
-			if !read.fresh(held) {
-				stale = true
+			if !read.stillCurrent(held) {
+				outdated = true
 			} else if o.applied && !read.consistent(held) {
 				return false, held
 			}
 		}
 		if !o.applied {
-			return stale, held
+			return outdated, held
 		}
-		if stale {
+		if outdated {
 			return false, held
 		}
 		if len(c.writes) == 0 {
@@ -112,7 +112,7 @@ var readSetTransactionModel = porcupine.Model{
 			return false, held
 		}
 		for _, w := range c.writes {
-			held.slots[w.slot] = stateOfSlot{!w.deleted, w.value, o.sequence}
+			held.states[w.account] = stateOfAccount{!w.deleted, w.value, o.sequence}
 		}
 		held.latest = o.sequence
 		return true, held
@@ -125,24 +125,24 @@ func runTransactions(t *testing.T, clients, attempts int) (history []porcupine.O
 	_, address = startServer(t, nil, keepLimits)
 	setup := newProject(t, address, nil, "one")
 	started := time.Now()
-	for slot := range openedAccounts + 1 {
+	for account := range openedAccounts + 1 {
 		value := fmt.Sprint(initialBalance)
-		if slot == openedAccounts {
-			slot, value = accountSlots, fmt.Sprint(openedAccounts)
+		if account == openedAccounts {
+			account, value = accountCount, fmt.Sprint(openedAccounts)
 		}
 		sent := time.Since(started).Nanoseconds()
-		sequence := setup.must(t, statusOK, putRequest(slotKey(slot), value)).uint64()
-		history = append(history, porcupine.Operation{Input: transactionInput{setup: true, writes: []slotWrite{{slot: slot, value: value}}},
+		sequence := setup.must(t, statusOK, putRequest(accountKey(account), value)).uint64()
+		history = append(history, porcupine.Operation{Input: transactionInput{setup: true, writes: []accountWrite{{account: account, value: value}}},
 			Call: sent, Output: transactionOutput{applied: true, sequence: sequence}, Return: time.Since(started).Nanoseconds()})
 	}
 	var recording sync.Mutex
 	var running sync.WaitGroup
 	for client := range clients {
 		c := login(t, address, nil, "one", "one password")
-		x := &transactor{t: t, c: c, random: rand.New(rand.NewPCG(uint64(client), 11)), started: started}
+		x := &transactionClient{t: t, c: c, random: rand.New(rand.NewPCG(uint64(client), 11)), started: started}
 		running.Go(func() {
 			for range attempts {
-				done, ok := x.run(x.random.IntN(typesOfTransaction))
+				done, ok := x.run(x.random.IntN(transactionTypes))
 				if !ok {
 					return
 				}
@@ -198,7 +198,7 @@ func TestConcurrentTransactionsAreSerializable(t *testing.T) {
 		t.Fatal("the model accepts a history in which an applied transaction read a value that the store did not hold")
 	}
 	// An applied transaction with writes that no other applied transaction with writes overlaps in time commits in a
-	// state that no order of the history changes, so the model must find its reads fresh and refuse its refusal.
+	// state that no order of the history changes, so the model must find its reads still current and refuse its refusal.
 	if flipped(func(entry *porcupine.Operation) bool {
 		reply := entry.Output.(transactionOutput)
 		if !reply.applied || len(entry.Input.(transactionInput).writes) == 0 || entry.Input.(transactionInput).setup {
@@ -229,17 +229,17 @@ func TestConcurrentTransactionsAreSerializable(t *testing.T) {
 }
 
 // TestTransactionModelRefusesAnUnnecessaryRefusal checks the model on a history of one setup and one
-// refused transaction whose read is fresh, which no order of the history justifies.
+// refused transaction whose read is still current, which no order of the history justifies.
 func TestTransactionModelRefusesAnUnnecessaryRefusal(t *testing.T) {
-	setup := porcupine.Operation{Input: transactionInput{setup: true, writes: []slotWrite{{slot: 0, value: "1"}}},
+	setup := porcupine.Operation{Input: transactionInput{setup: true, writes: []accountWrite{{account: 0, value: "1"}}},
 		Call: 0, Output: transactionOutput{applied: true, sequence: 1}, Return: 1}
-	refused := porcupine.Operation{ClientId: 1, Input: transactionInput{reads: []observation{{slot: 0, found: true, value: "1", version: 1}}, writes: []slotWrite{{slot: 0, value: "2"}}},
+	refused := porcupine.Operation{ClientId: 1, Input: transactionInput{reads: []observation{{account: 0, found: true, value: "1", version: 1}}, writes: []accountWrite{{account: 0, value: "2"}}},
 		Call: 2, Output: transactionOutput{}, Return: 3}
 	if porcupine.CheckOperations(readSetTransactionModel, []porcupine.Operation{setup, refused}) {
-		t.Fatal("the model accepts a refusal of a transaction whose reads were fresh")
+		t.Fatal("the model accepts a refusal of a transaction whose reads were still current")
 	}
 	refused.Output = transactionOutput{applied: true, sequence: 2}
 	if !porcupine.CheckOperations(readSetTransactionModel, []porcupine.Operation{setup, refused}) {
-		t.Fatal("the model refuses an applied transaction whose reads were fresh")
+		t.Fatal("the model refuses an applied transaction whose reads were still current")
 	}
 }

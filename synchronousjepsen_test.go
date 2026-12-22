@@ -20,22 +20,22 @@ type reply struct {
 	received bool
 }
 
-// A cuttableProxy forwards connections to a target. While cutting is set, it refuses new connections, and closeAll ends the open ones.
-type cuttableProxy struct {
+// A refusingProxy forwards connections to a target. While refusing is set, it refuses new connections, and endAll ends the open ones.
+type refusingProxy struct {
 	listener net.Listener
 	target   string
-	cutting  atomic.Bool
+	refusing atomic.Bool
 	mu       sync.Mutex
 	open     []net.Conn
 }
 
-func startProxy(t *testing.T, target string) *cuttableProxy {
+func startProxy(t *testing.T, target string) *refusingProxy {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := &cuttableProxy{listener: listener, target: target}
-	t.Cleanup(func() { listener.Close(); p.closeAll() })
+	p := &refusingProxy{listener: listener, target: target}
+	t.Cleanup(func() { listener.Close(); p.endAll() })
 	go func() {
 		for {
 			from, err := listener.Accept()
@@ -43,7 +43,7 @@ func startProxy(t *testing.T, target string) *cuttableProxy {
 				return
 			}
 			to, err := net.Dial("tcp", target)
-			if err != nil || p.cutting.Load() {
+			if err != nil || p.refusing.Load() {
 				from.Close()
 				if to != nil {
 					to.Close()
@@ -60,7 +60,7 @@ func startProxy(t *testing.T, target string) *cuttableProxy {
 	return p
 }
 
-func (p *cuttableProxy) closeAll() {
+func (p *refusingProxy) endAll() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	for _, c := range p.open {
@@ -94,7 +94,7 @@ func TestSynchronousWritesSurviveAKilledPrimaryAndAStoppedFollower(t *testing.T)
 				t.Fatal(err)
 			}
 			adminFile, replicationFile, passwordFile := write("admin-hash", adminHash), write("replication-hash", replicationHash), write("password", replicationPassword+"\n")
-			_, clientSide := newCertificate(t, directory)
+			_, clientTLS := newCertificate(t, directory)
 			certificate := filepath.Join(directory, "certificate.pem")
 			primary, primaryAddress := runBinary(t, built, "-data-directory", filepath.Join(directory, "primary"), "-admin-password-hash", adminFile,
 				"-certificate", certificate, "-key", filepath.Join(directory, "key.pem"), "-replication-password-hash", replicationFile,
@@ -103,7 +103,7 @@ func TestSynchronousWritesSurviveAKilledPrimaryAndAStoppedFollower(t *testing.T)
 			followerDirectory := filepath.Join(directory, "follower")
 			following, _ := runBinary(t, built, "-data-directory", followerDirectory, "-admin-password-hash", adminFile, "-follow", proxy.listener.Addr().String(),
 				"-follow-password-file", passwordFile, "-follow-certificate-authority-file", certificate, "-follow-synchronous")
-			admin := login(t, primaryAddress, clientSide, adminName, adminPassword)
+			admin := login(t, primaryAddress, clientTLS, adminName, adminPassword)
 			for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(50 * time.Millisecond) {
 				if reply, err := admin.call(setCredentialRequest("one", "one password")); err == nil && reply[0] == statusOK {
 					break
@@ -115,7 +115,7 @@ func TestSynchronousWritesSurviveAKilledPrimaryAndAStoppedFollower(t *testing.T)
 			outcomes := make([]map[string]reply, clients)
 			var running sync.WaitGroup
 			for i := range clients {
-				c, outcome := login(t, primaryAddress, clientSide, "one", "one password"), map[string]reply{}
+				c, outcome := login(t, primaryAddress, clientTLS, "one", "one password"), map[string]reply{}
 				outcomes[i] = outcome
 				running.Add(1)
 				go func() {
@@ -134,10 +134,10 @@ func TestSynchronousWritesSurviveAKilledPrimaryAndAStoppedFollower(t *testing.T)
 			for range 2 + random.IntN(3) {
 				time.Sleep(time.Duration(300+random.IntN(700)) * time.Millisecond)
 				if random.IntN(2) == 0 {
-					proxy.cutting.Store(true)
-					proxy.closeAll()
+					proxy.refusing.Store(true)
+					proxy.endAll()
 					time.Sleep(time.Duration(300+random.IntN(1500)) * time.Millisecond)
-					proxy.cutting.Store(false)
+					proxy.refusing.Store(false)
 				} else {
 					syscall.Kill(following.Process.Pid, syscall.SIGSTOP)
 					time.Sleep(time.Duration(300+random.IntN(1500)) * time.Millisecond)

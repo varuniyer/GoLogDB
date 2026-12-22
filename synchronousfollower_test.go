@@ -11,21 +11,21 @@ import (
 	"gologdb/store"
 )
 
-func waitForRequests(t *testing.T, p *fakePrimary, count int) []request {
+func waitForRequests(t *testing.T, p *scriptedPrimary, count int) []request {
 	t.Helper()
 	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
 		if got := p.received(); len(got) >= count {
 			return got
 		}
 	}
-	t.Fatalf("the fake primary received %d requests, and the test waits for %d", len(p.received()), count)
+	t.Fatalf("the scripted primary received %d requests, and the test waits for %d", len(p.received()), count)
 	return nil
 }
 
 func TestASynchronousFollowerSendsItsIdentityAndRecordsTheReportedState(t *testing.T) {
 	reported := []byte{store.InSync, 0, 0, 0, 1, 0, 0, 0, 1}
 	var mutex sync.Mutex
-	primary := startFakePrimary(t, func(request) []byte {
+	primary := startScriptedPrimary(t, func(request) []byte {
 		mutex.Lock()
 		defer mutex.Unlock()
 		return streamAnswer(0, reported...)
@@ -56,7 +56,7 @@ func TestASynchronousFollowerSendsItsIdentityAndRecordsTheReportedState(t *testi
 }
 
 func TestAFollowerOutsideTheModeSendsOperation20AndWritesTheFilesNowhere(t *testing.T) {
-	primary := startFakePrimary(t, func(request) []byte { return streamAnswer(0) })
+	primary := startScriptedPrimary(t, func(request) []byte { return streamAnswer(0) })
 	directory := t.TempDir()
 	startFollowerOf(t, directory, primary.address, "", false)
 	for _, r := range waitForRequests(t, primary, 2) {
@@ -72,7 +72,7 @@ func TestAFollowerOutsideTheModeSendsOperation20AndWritesTheFilesNowhere(t *test
 }
 
 func TestASynchronousFollowerRefusesAReplyThatLacksTheThreeFields(t *testing.T) {
-	primary := startFakePrimary(t, func(request) []byte { return streamAnswer(0) })
+	primary := startScriptedPrimary(t, func(request) []byte { return streamAnswer(0) })
 	directory := t.TempDir()
 	startFollowerOf(t, directory, primary.address, "", true)
 	waitForRequests(t, primary, 1)
@@ -87,7 +87,7 @@ func TestASynchronousFollowerRefusesAReplyThatLacksTheThreeFields(t *testing.T) 
 }
 
 func TestASynchronousFollowerRefusesAStateAboveInSync(t *testing.T) {
-	primary := startFakePrimary(t, func(request) []byte { return streamAnswer(0, 3, 0, 0, 0, 1, 0, 0, 0, 1) })
+	primary := startScriptedPrimary(t, func(request) []byte { return streamAnswer(0, 3, 0, 0, 0, 1, 0, 0, 0, 1) })
 	directory := t.TempDir()
 	startFollowerOf(t, directory, primary.address, "", true)
 	waitForRequests(t, primary, 1)

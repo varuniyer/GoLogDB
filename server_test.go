@@ -27,11 +27,11 @@ func newProject(t *testing.T, address string, encryption *tls.Config, name strin
 }
 
 func TestEachOperationOverTCPAndTLS(t *testing.T) {
-	serverSide, clientSide := newCertificate(t, t.TempDir())
-	for name, sides := range map[string][2]*tls.Config{"TCP": {nil, nil}, "TLS": {serverSide, clientSide}} {
+	serverTLS, clientTLS := newCertificate(t, t.TempDir())
+	for name, tlsConfigurations := range map[string][2]*tls.Config{"TCP": {nil, nil}, "TLS": {serverTLS, clientTLS}} {
 		t.Run(name, func(t *testing.T) {
-			_, address := startServer(t, sides[0], keepLimits)
-			c := newProject(t, address, sides[1], "one")
+			_, address := startServer(t, tlsConfigurations[0], keepLimits)
+			c := newProject(t, address, tlsConfigurations[1], "one")
 			first := c.must(t, statusOK, putRequest("a/1", "x")).uint64()
 			second := c.must(t, statusOK, putRequest("a/2", "yy")).uint64()
 			third := c.must(t, statusOK, putRequest("b/1", "zzz")).uint64()

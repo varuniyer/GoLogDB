@@ -234,18 +234,18 @@ func TestAFollowerRefusesAPrimaryOfAnOlderSegment(t *testing.T) {
 
 func TestAFollowerLogsInOverTLSToTheCertificateItTrusts(t *testing.T) {
 	directory := t.TempDir()
-	serverSide, clientSide := newCertificate(t, directory)
-	_, address := startPrimary(t, serverSide, keepLimits)
-	c := newProject(t, address, clientSide, "one")
+	serverTLS, clientTLS := newCertificate(t, directory)
+	_, address := startPrimary(t, serverTLS, keepLimits)
+	c := newProject(t, address, clientTLS, "one")
 	last := c.must(t, statusOK, putRequest("k", "v")).uint64()
 	running := startFollower(t, t.TempDir(), address, filepath.Join(directory, "certificate.pem"))
 	running.waitFor(t, last)
 	// A follower that trusts another certificate fails its login.
 	otherDirectory := t.TempDir()
 	newCertificate(t, otherDirectory)
-	stranger := startFollower(t, t.TempDir(), address, filepath.Join(otherDirectory, "certificate.pem"))
+	untrustedFollower := startFollower(t, t.TempDir(), address, filepath.Join(otherDirectory, "certificate.pem"))
 	time.Sleep(1500 * time.Millisecond)
-	if position, _ := stranger.store.LogPosition(); position.Sequence != 0 || position.Size != 0 {
+	if position, _ := untrustedFollower.store.LogPosition(); position.Sequence != 0 || position.Size != 0 {
 		t.Fatalf("a follower that trusts another certificate holds sequence %d", position.Sequence)
 	}
 }

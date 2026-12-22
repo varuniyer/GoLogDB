@@ -45,7 +45,7 @@ func putFor(dial func() (*client.Conn, error), connections int, stop time.Time) 
 		wait.Add(1)
 		go func() {
 			defer wait.Done()
-			var mine []time.Duration
+			var ownLatencies []time.Duration
 			errs := 0
 			for n := 0; time.Now().Before(stop); n++ {
 				t0 := time.Now()
@@ -53,10 +53,10 @@ func putFor(dial func() (*client.Conn, error), connections int, stop time.Time) 
 					errs++
 					continue
 				}
-				mine = append(mine, time.Since(t0))
+				ownLatencies = append(ownLatencies, time.Since(t0))
 			}
 			mutex.Lock()
-			latencies, failed = append(latencies, mine...), failed+errs
+			latencies, failed = append(latencies, ownLatencies...), failed+errs
 			mutex.Unlock()
 		}()
 	}

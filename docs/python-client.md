@@ -29,7 +29,7 @@ The conditions that the read set sends are these.
 
 - A `get`, `version`, or `multi_get` of a key records an `AtVersion` condition for the version that it read, or `Absent` for a key that the project lacked. A key that reads two versions in one read set raises `ReadSetChanged` at the second read.
 - A `scan` or `scan_range` records a `RangeCondition` with the sequence number of the first reply that it received.
-- A count records a `RangeCondition` for its prefix with the sequence number that operation 11 returned in the same burst of requests.
+- A count records a `RangeCondition` for its prefix with the sequence number that operation 11 returned in the same set of pipelined requests.
 - The range of a scan that the caller read to its end is the whole range. The range of a scan that the caller stopped ends at the last key that the caller took.
 - A key that the read set wrote reads from the held writes and records nothing. The read of a key with a held `add` raises `ValueError`, because the server computes its sum at the commit. A scan or count reads the committed state and leaves out the held writes.
 - One request holds at most `MAX_RANGE_CONDITIONS` range conditions and `MAX_KEY_CONDITIONS` key conditions, and the commit raises `ValueError` before it sends a read set that holds more. Equal ranges share one condition.

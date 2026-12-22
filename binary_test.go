@@ -70,17 +70,17 @@ func TestTheBinaryServesTLSUnderAHashThatItPrinted(t *testing.T) {
 	if err := os.WriteFile(hashFile, hash.Bytes(), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	_, clientSide := newCertificate(t, directory)
+	_, clientTLS := newCertificate(t, directory)
 	_, address := runBinary(t, built, "-data-directory", filepath.Join(directory, "data"), "-admin-password-hash", hashFile,
 		"-certificate", filepath.Join(directory, "certificate.pem"), "-key", filepath.Join(directory, "key.pem"))
-	c := newProject(t, address, clientSide, "one")
+	c := newProject(t, address, clientTLS, "one")
 	c.must(t, statusOK, putRequest("k", "v"))
 	if value, _, _ := c.get(t, "k"); value != "v" {
 		t.Fatalf("k holds %q", value)
 	}
 	// A client that trusts another certificate refuses the server's.
-	_, stranger := newCertificate(t, t.TempDir())
-	if _, err := tls.Dial("tcp", address, stranger); err == nil {
+	_, untrustedCertificateConfig := newCertificate(t, t.TempDir())
+	if _, err := tls.Dial("tcp", address, untrustedCertificateConfig); err == nil {
 		t.Fatal("a client that trusts another certificate completed the handshake")
 	}
 	// A plain connection gets nothing that the protocol defines.

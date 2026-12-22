@@ -44,7 +44,7 @@ func TestGetPutScanDelete(t *testing.T) {
 	}
 }
 
-func TestMultiGetCountTransactionLease(t *testing.T) {
+func TestMultiGetCountAndTransactionAndLeaseOperations(t *testing.T) {
 	var counts client.Counts
 	c, err := client.DialCounting(testserver.Start(t), nil, "ycsb", testserver.ProjectPassword, &counts)
 	if err != nil {

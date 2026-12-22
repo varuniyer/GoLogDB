@@ -37,7 +37,7 @@ func putFor(t *testing.T, address string, connections int, value string, stop ti
 		wait.Add(1)
 		go func() {
 			defer wait.Done()
-			var mine []time.Duration
+			var ownLatencies []time.Duration
 			var began []time.Time
 			for n := 0; time.Now().Before(stop); n++ {
 				start := time.Now()
@@ -46,10 +46,10 @@ func putFor(t *testing.T, address string, connections int, value string, stop ti
 					t.Error(reply, err)
 					return
 				}
-				mine, began = append(mine, time.Since(start)), append(began, start)
+				ownLatencies, began = append(ownLatencies, time.Since(start)), append(began, start)
 			}
 			mutex.Lock()
-			latencies, starts = append(latencies, mine...), append(starts, began...)
+			latencies, starts = append(latencies, ownLatencies...), append(starts, began...)
 			mutex.Unlock()
 		}()
 	}

@@ -16,9 +16,9 @@ func TestUpperBound(t *testing.T) {
 	}
 }
 
-// TestGologdbCases loads two tenants into the server and runs every case for a second each,
+// TestEachBenchmarkCaseRunsOnce loads two tenants into the server and runs every case for a second each,
 // which fails on an operation whose result differs from the case's expectation.
-func TestGologdbCases(t *testing.T) {
+func TestEachBenchmarkCaseRunsOnce(t *testing.T) {
 	tenants = 2
 	e := &env{address: testserver.Start(t), password: testserver.ProjectPassword, runDuration: time.Second}
 	loadGologdb(e)

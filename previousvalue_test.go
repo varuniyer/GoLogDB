@@ -103,11 +103,11 @@ func TestAReturnedValueLimitRefusesTheWriteThatPassesIt(t *testing.T) {
 		t.Fatalf("a write alone returns %v and %q", found, value)
 	}
 	// Two writes in one commit return 350 bytes against the limit of 100, so the second is refused and changes nothing. One socket write holds the three requests, which puts them in one commit.
-	var burst []byte
+	var pipelinedRequests []byte
 	for _, body := range [][]byte{deleteReturningPreviousRequest("a"), deleteReturningPreviousRequest("b"), putRequest("c", "after")} {
-		burst = append(append(burst, uint32Bytes(uint32(len(body)))...), body...)
+		pipelinedRequests = append(append(pipelinedRequests, uint32Bytes(uint32(len(body)))...), body...)
 	}
-	if _, err := c.socket.Write(burst); err != nil {
+	if _, err := c.socket.Write(pipelinedRequests); err != nil {
 		t.Fatal(err)
 	}
 	var statuses []byte

@@ -46,11 +46,11 @@ func TestTheBinaryFollowsRestartsAndPromotes(t *testing.T) {
 		t.Fatal(err)
 	}
 	adminFile, replicationFile, passwordFile := write("admin-hash", adminHash), write("replication-hash", replicationHash), write("password", replicationPassword+"\n")
-	_, clientSide := newCertificate(t, directory)
+	_, clientTLS := newCertificate(t, directory)
 	certificate := filepath.Join(directory, "certificate.pem")
 	_, primaryAddress := runBinary(t, built, "-data-directory", filepath.Join(directory, "primary"), "-admin-password-hash", adminFile,
 		"-certificate", certificate, "-key", filepath.Join(directory, "key.pem"), "-replication-password-hash", replicationFile)
-	c := newProject(t, primaryAddress, clientSide, "one")
+	c := newProject(t, primaryAddress, clientTLS, "one")
 	c.must(t, statusOK, putRequest("first", "1"))
 	followerDirectory := filepath.Join(directory, "follower")
 	followerArguments := []string{"-data-directory", followerDirectory, "-admin-password-hash", adminFile, "-follow", primaryAddress, "-follow-password-file", passwordFile, "-follow-certificate-authority-file", certificate}
@@ -99,11 +99,11 @@ func TestTheBinaryFollowsRestartsAndPromotes(t *testing.T) {
 	if _, logged, status := run(t, built, append([]string{"-listen", "127.0.0.1:0"}, followerArguments...)...); status == 0 || !strings.Contains(logged, "holds files") {
 		t.Fatalf("-follow on a promoted directory ended with status %d and %q", status, logged)
 	}
-	loose := write("loose", replicationPassword)
-	os.Chmod(loose, 0o644)
+	readableByOthers := write("loose", replicationPassword)
+	os.Chmod(readableByOthers, 0o644)
 	empty := filepath.Join(directory, "empty")
 	os.Mkdir(empty, 0o700)
-	if _, logged, status := run(t, built, "-data-directory", empty, "-admin-password-hash", adminFile, "-follow", primaryAddress, "-follow-password-file", loose, "-listen", "127.0.0.1:0"); status == 0 || !strings.Contains(logged, "0600") {
+	if _, logged, status := run(t, built, "-data-directory", empty, "-admin-password-hash", adminFile, "-follow", primaryAddress, "-follow-password-file", readableByOthers, "-listen", "127.0.0.1:0"); status == 0 || !strings.Contains(logged, "0600") {
 		t.Fatalf("a password file with group access ended with status %d and %q", status, logged)
 	}
 	if entries, _ := os.ReadDir(empty); len(entries) != 0 {

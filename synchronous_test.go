@@ -30,22 +30,22 @@ func startWaitingPrimary(t *testing.T, required int) (*server, string, *testClie
 	return s, address, c
 }
 
-// A fakeFollower is a connection that logs in with the replication credential and reports the sequence numbers that
+// A scriptedFollower is a connection that logs in with the replication credential and reports the sequence numbers that
 // the test chooses, which stand for a follower's synced log.
-type fakeFollower struct {
+type scriptedFollower struct {
 	client   *testClient
 	identity []byte
 }
 
-func newFakeFollower(t *testing.T, address string, number byte) *fakeFollower {
+func newScriptedFollower(t *testing.T, address string, number byte) *scriptedFollower {
 	t.Helper()
 	identity := make([]byte, identityBytes)
 	identity[0] = number
-	return &fakeFollower{client: login(t, address, nil, replicationName, replicationPassword), identity: identity}
+	return &scriptedFollower{client: login(t, address, nil, replicationName, replicationPassword), identity: identity}
 }
 
 // report sends operation 21 at the log's start, so the primary answers at once, and returns the reply's three fields.
-func (f *fakeFollower) report(t *testing.T, sequence uint64) (state byte, required, counted uint32) {
+func (f *scriptedFollower) report(t *testing.T, sequence uint64) (state byte, required, counted uint32) {
 	t.Helper()
 	reply := f.client.must(t, statusOK, synchronousStreamRequest(0, 0, nil, f.identity, sequence))
 	reply.byte()
@@ -106,7 +106,7 @@ func TestWritesGetTooFewFollowersWhileNoFollowerIsInSync(t *testing.T) {
 	plain.must(t, statusOK, streamRequest(0, 0, nil))
 	c.must(t, statusTooFewFollowers, putRequest("k", "v"))
 	// A follower below the primary's sequence is catching up, and the primary refuses until it reaches that sequence.
-	follower := newFakeFollower(t, address, 1)
+	follower := newScriptedFollower(t, address, 1)
 	if state, required, counted := follower.report(t, 0); state != 1 || required != 1 || counted != 0 {
 		t.Fatalf("a follower at 0 of %d reports state %d, %d required, %d counted", before, state, required, counted)
 	}
@@ -118,7 +118,7 @@ func TestWritesGetTooFewFollowersWhileNoFollowerIsInSync(t *testing.T) {
 
 func TestAWriteAnswersOKOnlyAfterTheFollowerReportsItsSequence(t *testing.T) {
 	s, address, _ := startWaitingPrimary(t, 1)
-	follower := newFakeFollower(t, address, 1)
+	follower := newScriptedFollower(t, address, 1)
 	follower.report(t, committedSequence(s))
 	replies := callAsync(t, address, putRequest("k", "v"))
 	if reply, answered := receiveWithin(t, replies, testTimeout/3); answered {
@@ -139,7 +139,7 @@ func TestAWriteAnswersOKOnlyAfterTheFollowerReportsItsSequence(t *testing.T) {
 
 func TestAWriteTheFollowerLeavesUnconfirmedAnswersUnconfirmedAndStaysCommitted(t *testing.T) {
 	s, address, c := startWaitingPrimary(t, 1)
-	follower := newFakeFollower(t, address, 1)
+	follower := newScriptedFollower(t, address, 1)
 	follower.report(t, committedSequence(s))
 	started := time.Now()
 	reply := c.must(t, statusUnconfirmed, putRequest("k", "v"))
@@ -162,7 +162,7 @@ func TestAWriteTheFollowerLeavesUnconfirmedAnswersUnconfirmedAndStaysCommitted(t
 
 func TestARefusedTransactionDoesNotWaitForFollowers(t *testing.T) {
 	s, address, c := startWaitingPrimary(t, 1)
-	follower := newFakeFollower(t, address, 1)
+	follower := newScriptedFollower(t, address, 1)
 	follower.report(t, committedSequence(s))
 	started := time.Now()
 	c.must(t, statusRefused, transactionRequest([]condition{{key: []byte("seed"), version: 999}}, []effect{{operation: effectPut, key: []byte("k"), value: []byte("v")}}))
@@ -173,10 +173,10 @@ func TestARefusedTransactionDoesNotWaitForFollowers(t *testing.T) {
 
 func TestWritesWaitForEachRequiredFollowerAndCountOneIdentityOnce(t *testing.T) {
 	s, address, c := startWaitingPrimary(t, 2)
-	first, second := newFakeFollower(t, address, 1), newFakeFollower(t, address, 2)
+	first, second := newScriptedFollower(t, address, 1), newScriptedFollower(t, address, 2)
 	first.report(t, committedSequence(s))
 	// The same identity on a second connection is one follower.
-	sameIdentity := &fakeFollower{client: login(t, address, nil, replicationName, replicationPassword), identity: first.identity}
+	sameIdentity := &scriptedFollower{client: login(t, address, nil, replicationName, replicationPassword), identity: first.identity}
 	sameIdentity.report(t, committedSequence(s))
 	c.must(t, statusTooFewFollowers, putRequest("k", "v"))
 	second.report(t, committedSequence(s))
@@ -198,7 +198,7 @@ func TestWritesWaitForEachRequiredFollowerAndCountOneIdentityOnce(t *testing.T) 
 
 func TestAnEndedConnectionRemovesItsFollowerAtOnce(t *testing.T) {
 	s, address, c := startWaitingPrimary(t, 1)
-	follower := newFakeFollower(t, address, 1)
+	follower := newScriptedFollower(t, address, 1)
 	follower.report(t, committedSequence(s))
 	follower.client.socket.Close()
 	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
@@ -250,7 +250,7 @@ func TestARealSynchronousFollowerHoldsEveryWriteThatWasAcknowledged(t *testing.T
 
 func TestAPrimaryWithoutSynchronousFollowersAnswersZerosToOperation21(t *testing.T) {
 	_, address := startPrimary(t, nil, keepLimits)
-	follower := newFakeFollower(t, address, 1)
+	follower := newScriptedFollower(t, address, 1)
 	if state, required, counted := follower.report(t, 7); state != 0 || required != 0 || counted != 0 {
 		t.Fatalf("the fields are %d, %d, %d", state, required, counted)
 	}

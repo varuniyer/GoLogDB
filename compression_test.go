@@ -106,8 +106,8 @@ func TestTheBinaryTakesTheCompressionFlags(t *testing.T) {
 	}
 }
 
-// shaped returns a JSON-like record whose fields repeat the shape of every other record.
-func shaped(i int) string {
+// jsonLikeRecord returns a JSON-like record whose fields repeat the shape of every other record.
+func jsonLikeRecord(i int) string {
 	return strings.Repeat(fmt.Sprintf(`{"id":%d,"status":"active","labels":["alpha","beta","gamma"],"note":"measurement %d finished"},`, i, i), 6)
 }
 
@@ -119,14 +119,14 @@ func TestTheAdministrativeCredentialSetsTheCompressionDictionary(t *testing.T) {
 		admin := login(t, address, nil, adminName, adminPassword)
 		admin.must(t, statusOK, setCredentialRequest("one", "one password"))
 		if round == 1 {
-			admin.must(t, statusOK, setCompressionDictionaryRequest(1, []byte(shaped(0)+shaped(1))))
+			admin.must(t, statusOK, setCompressionDictionaryRequest(1, []byte(jsonLikeRecord(0)+jsonLikeRecord(1))))
 		}
 		c := login(t, address, nil, "one", "one password")
 		for i := range 200 {
-			c.must(t, statusOK, putRequest(fmt.Sprint("k", i), shaped(i+10)))
+			c.must(t, statusOK, putRequest(fmt.Sprint("k", i), jsonLikeRecord(i+10)))
 		}
 		for _, i := range []int{0, 99, 199} {
-			if value, _, _ := c.get(t, fmt.Sprint("k", i)); value != shaped(i+10) {
+			if value, _, _ := c.get(t, fmt.Sprint("k", i)); value != jsonLikeRecord(i+10) {
 				t.Errorf("round %d: k%d reads back as %d bytes", round, i, len(value))
 			}
 		}

@@ -38,12 +38,12 @@ func TestSequenceReturnsTheLastCommit(t *testing.T) {
 	}
 	first, err := c.receive()
 	if err != nil || len(first) != 9 || first[0] != statusOK {
-		t.Fatalf("the first reply of the burst is %q, %v", first, err)
+		t.Fatalf("the first reply of the pipelined requests is %q, %v", first, err)
 	}
 	second, _ := c.receive()
 	third, _ := c.receive()
 	if before, after, written := fieldsOf(first[1:]).uint64(), fieldsOf(third[1:]).uint64(), fieldsOf(second[1:]).uint64(); before != deleted || after != written || written != deleted+1 {
-		t.Fatalf("the burst answers the sequences %d and %d around a put at %d, and the last commit was %d", before, after, written, deleted)
+		t.Fatalf("the pipelined requests answer the sequences %d and %d around a put at %d, and the last commit was %d", before, after, written, deleted)
 	}
 	admin := login(t, address, nil, adminName, adminPassword)
 	admin.must(t, statusForbidden, []byte{operationSequence})

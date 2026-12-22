@@ -10,9 +10,9 @@ import (
 	"gologdb/store"
 )
 
-// A fakePrimary accepts connections in a loop and serves each on its own goroutine. It answers the login, answers each
+// A scriptedPrimary accepts connections in a loop and serves each on its own goroutine. It answers the login, answers each
 // stream request with the reply that its function returns, and records each request.
-type fakePrimary struct {
+type scriptedPrimary struct {
 	address  string
 	mutex    sync.Mutex
 	requests []request
@@ -25,13 +25,13 @@ func streamAnswer(sequence uint64, extra ...byte) []byte {
 	return append(appendBytes(reply, nil), extra...)
 }
 
-func startFakePrimary(t *testing.T, reply func(r request) []byte) *fakePrimary {
+func startScriptedPrimary(t *testing.T, reply func(r request) []byte) *scriptedPrimary {
 	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := &fakePrimary{address: listener.Addr().String()}
+	p := &scriptedPrimary{address: listener.Addr().String()}
 	t.Cleanup(func() { listener.Close() })
 	go func() {
 		for {
@@ -69,7 +69,7 @@ func startFakePrimary(t *testing.T, reply func(r request) []byte) *fakePrimary {
 	return p
 }
 
-func (p *fakePrimary) received() []request {
+func (p *scriptedPrimary) received() []request {
 	p.mutex.Lock()
 	defer p.mutex.Unlock()
 	return append([]request(nil), p.requests...)

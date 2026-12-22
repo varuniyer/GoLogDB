@@ -29,11 +29,11 @@ func TestTheBinariesAcknowledgeAWriteOnlyOnceTheFollowerHoldsIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	adminFile, replicationFile, passwordFile := write("admin-hash", adminHash), write("replication-hash", replicationHash), write("password", replicationPassword+"\n")
-	_, clientSide := newCertificate(t, directory)
+	_, clientTLS := newCertificate(t, directory)
 	certificate := filepath.Join(directory, "certificate.pem")
 	primary, primaryAddress := runBinary(t, built, "-data-directory", filepath.Join(directory, "primary"), "-admin-password-hash", adminFile,
 		"-certificate", certificate, "-key", filepath.Join(directory, "key.pem"), "-replication-password-hash", replicationFile, "-synchronous-followers", "1")
-	admin := login(t, primaryAddress, clientSide, adminName, adminPassword)
+	admin := login(t, primaryAddress, clientTLS, adminName, adminPassword)
 	admin.must(t, statusTooFewFollowers, setCredentialRequest("one", "one password"))
 	followerDirectory := filepath.Join(directory, "follower")
 	following, _ := runBinary(t, built, "-data-directory", followerDirectory, "-admin-password-hash", adminFile, "-follow", primaryAddress,
@@ -45,7 +45,7 @@ func TestTheBinariesAcknowledgeAWriteOnlyOnceTheFollowerHoldsIt(t *testing.T) {
 			t.Fatalf("the primary answered %v, %v for twenty seconds", reply, err)
 		}
 	}
-	c := login(t, primaryAddress, clientSide, "one", "one password")
+	c := login(t, primaryAddress, clientTLS, "one", "one password")
 	var last uint64
 	for _, key := range []string{"a", "b", "c"} {
 		reply, err := c.call(putRequest(key, "value of "+key))

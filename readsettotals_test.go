@@ -16,7 +16,7 @@ func checkTotals(values map[string]string) error {
 		if err != nil || value < 0 {
 			return fmt.Errorf("%s holds %q", key, text)
 		}
-		if key == slotKey(accountSlots) {
+		if key == accountKey(accountCount) {
 			counted = value
 		} else {
 			sum, accounts = sum+value, accounts+1
@@ -33,20 +33,20 @@ func TestConcurrentTransfersKeepTheSum(t *testing.T) {
 	const clients, writesOfEach = 16, 25
 	_, address := startServer(t, nil, keepLimits)
 	setup := newProject(t, address, nil, "one")
-	for slot := range openedAccounts {
-		setup.must(t, statusOK, putRequest(slotKey(slot), fmt.Sprint(initialBalance)))
+	for account := range openedAccounts {
+		setup.must(t, statusOK, putRequest(accountKey(account), fmt.Sprint(initialBalance)))
 	}
-	setup.must(t, statusOK, putRequest(slotKey(accountSlots), fmt.Sprint(openedAccounts)))
+	setup.must(t, statusOK, putRequest(accountKey(accountCount), fmt.Sprint(openedAccounts)))
 	var mu sync.Mutex
 	applied, refused, readOnlyTransactions := map[int]int{}, 0, 0
 	var running sync.WaitGroup
 	started := time.Now()
 	for client := range clients {
-		x := &transactor{t: t, c: login(t, address, nil, "one", "one password"), random: rand.New(rand.NewPCG(uint64(client), 3)), started: started}
+		x := &transactionClient{t: t, c: login(t, address, nil, "one", "one password"), random: rand.New(rand.NewPCG(uint64(client), 3)), started: started}
 		running.Go(func() {
 			for written := 0; written < writesOfEach; {
-				typeOfTransaction := x.random.IntN(typesOfTransaction)
-				done, ok := x.run(typeOfTransaction)
+				transactionType := x.random.IntN(transactionTypes)
+				done, ok := x.run(transactionType)
 				if !ok {
 					return
 				}
@@ -56,13 +56,13 @@ func TestConcurrentTransfersKeepTheSum(t *testing.T) {
 					refused++
 				case len(done.writes) > 0:
 					written++
-					applied[typeOfTransaction]++
-				case typeOfTransaction == readAllByPoints:
+					applied[transactionType]++
+				case transactionType == readAllByPoints:
 					readOnlyTransactions++
 					values := map[string]string{}
 					for _, o := range done.reads {
 						if o.found {
-							values[slotKey(o.slot)] = o.value
+							values[accountKey(o.account)] = o.value
 						}
 					}
 					if err := checkTotals(values); err != nil {
@@ -75,7 +75,7 @@ func TestConcurrentTransfersKeepTheSum(t *testing.T) {
 	}
 	running.Wait()
 	// A read-only transaction that runs alone always commits, so the check below holds whatever the clients did.
-	alone := &transactor{t: t, c: login(t, address, nil, "one", "one password"), random: rand.New(rand.NewPCG(clients, 3)), started: started}
+	alone := &transactionClient{t: t, c: login(t, address, nil, "one", "one password"), random: rand.New(rand.NewPCG(clients, 3)), started: started}
 	if done, ok := alone.run(readAllByPoints); !ok || !done.applied {
 		t.Fatal("a read-only transaction with no other client running was refused")
 	}

@@ -33,7 +33,7 @@ func TestTheServerWaitsForAConnectionBeyondItsMaximum(t *testing.T) {
 	}
 }
 
-func TestTheServerEndsASilentConnection(t *testing.T) {
+func TestTheServerEndsAnIdleConnection(t *testing.T) {
 	_, address := startServer(t, nil, func(l *limits) {
 		l.authenticationDeadline, l.idleTimeout = 200*time.Millisecond, 400*time.Millisecond
 	})
@@ -41,8 +41,8 @@ func TestTheServerEndsASilentConnection(t *testing.T) {
 		200 * time.Millisecond: func() *testClient { return connect(t, address, nil) },
 		400 * time.Millisecond: func() *testClient { return login(t, address, nil, adminName, adminPassword) },
 	} {
-		silent, start := open(), time.Now()
-		silent.requireEnd(t)
+		idleConnection, start := open(), time.Now()
+		idleConnection.requireEnd(t)
 		if waited := time.Since(start); waited < least-50*time.Millisecond {
 			t.Fatalf("the connection ended after %v, before its limit of %v", waited, least)
 		}
