@@ -49,7 +49,8 @@ func TestBackupCommandBesideAWritingServer(t *testing.T) {
 		t.Fatal(err)
 	}
 	data := filepath.Join(directory, "data")
-	_, address := runBinary(t, built, "-data", data, "-admin-password-hash", hashFile)
+	// The values' size grows the log to a compaction only while the server stores them raw.
+	_, address := runBinary(t, built, "-data", data, "-admin-password-hash", hashFile, "-compress-minimum-bytes", "1000000")
 	login(t, address, nil, adminName, adminPassword).must(t, statusOK, setCredentialRequest("one", "one password"))
 	const clients, interval = 8, 700
 	type put struct{ number, version uint64 }

@@ -27,6 +27,7 @@ Each of these limits is a constant of the server.
 - A condition for a value counts toward the 10,000 conditions for keys.
 - The previous values that the writes of operations 12 and 13 return in one commit hold at most 16 MiB together. A write that would take the commit past that is Invalid and changes nothing, except the first write of a commit that returns a value, which always succeeds. A client that receives Invalid sends the write again, and operation 13 returns its Invalid on the same terms as operation 12.
 - A project that deletes many keys moves the minimum accepted sequence for every project, because the deleted-key table is the store's.
+- The reply caps on this page count the bytes of values as the client sees them, so a compressed value counts at its size before compression.
 - The entries of a scan's or a range scan's reply stop at the first entry that brings them to 8 MiB, and so do the answers of a multi-get's reply, so such a reply exceeds 8 MiB by at most one entry. A grouped count's reply holds every group.
 
 A primary that waits for followers holds one write's connection for each waiting write, so the waiting writes number at most the connections (see [Replication](replication.md#synchronous-mode)).

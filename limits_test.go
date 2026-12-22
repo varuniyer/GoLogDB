@@ -94,6 +94,11 @@ func TestTheServerRefusesAFrameOverItsCapBeforeTheBodyArrives(t *testing.T) {
 
 func TestTheServerCapsTheBytesOfAReply(t *testing.T) {
 	_, address := startServer(t, nil, keepLimits)
+	capReplyBytes(t, address)
+}
+
+// capReplyBytes puts 20 values of 1 MiB under one project and requires every read to stop at the cap of 8 MiB of values.
+func capReplyBytes(t *testing.T, address string) {
 	c := newProject(t, address, nil, "one")
 	var keys [][]byte
 	var names []string

@@ -14,6 +14,7 @@ gologdb -data /var/lib/gologdb -admin-password-hash admin-password-hash -certifi
 | `-listen` | The address that the server listens on. The default is `127.0.0.1:7001`. |
 | `-certificate` and `-key` | The files that hold the TLS certificate chain and its private key in PEM. |
 | `-follow`, `-follow-name`, `-follow-password-file`, and `-follow-ca` | The server follows the primary at the host and port that `-follow` names, which `-follow-password-file` and `-follow-name` log in to, trusting the certificates in `-follow-ca` (see [Replication](replication.md)). |
+| `-compress-minimum-bytes` and `-compression-level` | The server compresses each value of at least that many bytes, 256 by default, with deflate at that level, from 1 to 9 and 5 by default (see [Compression](#compression)). |
 | `-synchronous-followers` and `-synchronous-timeout` | The primary answers a write after that many followers hold it, and answers the status Unconfirmed after the timeout, 10 seconds by default. The first needs `-replication-password-hash` (see [Replication](replication.md#synchronous-mode)). |
 | `-follow-synchronous` | The follower sends operation 21 in place of operation 20, which tells the primary the sequence number of the log that the follower has synced, so the primary counts the follower for the writes that wait for followers (see [Replication](replication.md)). It needs `-follow`. |
 | `-replication-password-hash` and `-replication-networks` | The file that holds the replication credential's password hash, and the networks from which it logs in, as prefixes with commas between them. The default is `127.0.0.0/8,::1/128`. A server admits followers only when it has the hash (see [Replication](replication.md)). |
@@ -23,6 +24,12 @@ With `-certificate` and `-key`, every connection is TLS under Go's default setti
 Without the two flags the server speaks the protocol over plain TCP, and it starts only when `-listen` names a loopback IP address, such as `127.0.0.1:7001` or `[::1]:7001`.
 
 The server writes its log to standard error. Its first line names the address that it listens on, which shows the port when `-listen` asks for port 0. On SIGTERM or SIGINT the server finishes the commit in progress, closes the store, and exits.
+
+## Compression
+
+The server compresses each value of at least `-compress-minimum-bytes` bytes with deflate when it commits the value. A read, a scan, and a value condition see the value as the client wrote it. The log holds a compressed value as a compressed put (see [Log Format and Replay](format.md)), so a backup, a follower, and a compaction copy the compressed bytes and are as small as the log.
+
+The compression suits values of text and structured data, such as JSON. A value condition on a small value keeps its length check, so values under the minimum stay cheap to compare. A store reads compressed puts and raw puts alike.
 
 ## Commits
 

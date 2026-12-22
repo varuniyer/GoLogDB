@@ -117,6 +117,8 @@ func main() {
 	synchronousFollowers := flag.Int("synchronous-followers", 0, "The primary answers a write only after this many followers hold it, at least 1, and it answers the status Too Few Followers while fewer are in sync.")
 	synchronousTimeout := flag.Duration("synchronous-timeout", defaultSynchronousTimeout, "The primary answers the status Unconfirmed to a committed write when fewer than the required followers confirm it within this time.")
 	followSynchronous := flag.Bool("follow-synchronous", false, "The follower tells the primary which sequence number it has synced, so the primary counts it for the writes that wait for followers.")
+	compressMinimum := flag.Int("compress-minimum-bytes", 256, "The server compresses each value of at least this many bytes when it commits it.")
+	compressionLevel := flag.Int("compression-level", 5, "The server compresses values with deflate at this level, from 1 to 9.")
 	flag.Parse()
 	following := *follow != ""
 	waiting, timeoutSet := false, false
@@ -180,6 +182,9 @@ func main() {
 	}
 	opened, err := store.Open(*data)
 	if err != nil {
+		log.Fatal(err)
+	}
+	if err := opened.SetCompression(*compressMinimum, *compressionLevel); err != nil {
 		log.Fatal(err)
 	}
 	s, err := newServer(opened, admin, adminNetworks)
