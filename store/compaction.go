@@ -84,7 +84,14 @@ func (s *Store) compact() error {
 		s.files.Remove(temporary)
 		return err
 	}
+	// A failed write of the snapshot leaves indexed false and the compaction going.
+	indexed := s.useIndexSnapshots
+	if indexed {
+		err = writeIndexFile(s.files, s.directory, next, indexHeaderOf(&s.keys, newDeletedKeys(), s.sequence, written, chain, s.sequence), &s.keys, offsets)
+		indexed = err == nil
+	}
 	if err = s.files.Rename(temporary, s.path(next)); err == nil {
+		indexed = indexed && publishIndexFile(s.files, s.directory, next) == nil
 		err = s.files.SyncDirectory(s.directory)
 	}
 	if err != nil {
@@ -98,11 +105,16 @@ func (s *Store) compact() error {
 		at.offset = offsets[i]
 		i++
 	}
-	old, obsolete := s.log, s.path(s.segment)
-	s.log, s.segment, s.size, s.chain = compacted, next, written, chain
+	old, obsolete, obsoleteIndex := s.log, s.path(s.segment), indexPath(s.directory, s.segment)
+	s.log, s.segment, s.size, s.chain, s.firstSequence = compacted, next, written, chain, s.sequence
+	s.hasSnapshot, s.covered = false, 0
+	if indexed {
+		s.hasSnapshot, s.covered = true, written
+	}
 	s.notify()
 	s.reading.Unlock()
 	old.Close()
 	s.files.Remove(obsolete)
+	s.files.Remove(obsoleteIndex)
 	return s.files.SyncDirectory(s.directory)
 }

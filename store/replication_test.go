@@ -221,7 +221,7 @@ func TestReplacement(t *testing.T) {
 		t.Fatal(err)
 	}
 	names := fm.volatile()
-	if _, held := names["00000000.log"]; held || len(names) != 1 || follower.segment != 1 {
+	if _, held := names["00000000.log"]; held || len(names) != 2 || follower.segment != 1 {
 		t.Fatalf("after the replacement the follower's files are %d and its segment is %d", len(names), follower.segment)
 	}
 }

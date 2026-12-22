@@ -80,6 +80,7 @@ type Replacement struct {
 	tail                []byte
 	sawMarker, atMarker bool
 	started             bool
+	firstSequence       uint64
 }
 
 // BeginReplacement starts a replacement by segment, which is the number of the primary's new segment.
@@ -110,7 +111,7 @@ func (r *Replacement) Append(chunk []byte) error {
 		applyChanges(&r.keys, record.changes, record.offsets, r.size+record.start)
 		if !record.isMarker {
 			if !r.started {
-				r.deleted.minimum = record.sequence
+				r.deleted.minimum, r.firstSequence = record.sequence, record.sequence
 			}
 			r.started = true
 			r.deleted.record(record.changes, record.sequence)
@@ -143,8 +144,14 @@ func (r *Replacement) Finish() error {
 		return s.failed
 	}
 	err := r.file.Sync()
+	indexed := err == nil && s.useIndexSnapshots
+	if indexed {
+		err = writeIndexFile(s.files, s.directory, r.segment, indexHeaderOf(&r.keys, r.deleted, r.firstSequence, r.size, r.chain, r.sequence), &r.keys, nil)
+		indexed, err = err == nil, nil
+	}
 	if err == nil {
 		if err = s.files.Rename(r.temporary, s.path(r.segment)); err == nil {
+			indexed = indexed && publishIndexFile(s.files, s.directory, r.segment) == nil
 			err = s.files.SyncDirectory(s.directory)
 		}
 	}
@@ -154,12 +161,17 @@ func (r *Replacement) Finish() error {
 		return err
 	}
 	s.reading.Lock()
-	old, obsolete := s.log, s.path(s.segment)
+	old, obsolete, obsoleteIndex := s.log, s.path(s.segment), indexPath(s.directory, s.segment)
 	s.log, s.keys, s.deleted, s.segment, s.size, s.chain, s.sequence = r.file, r.keys, r.deleted, r.segment, r.size, r.chain, r.sequence
+	s.firstSequence, s.hasSnapshot, s.covered = r.firstSequence, false, 0
+	if indexed {
+		s.hasSnapshot, s.covered = true, r.size
+	}
 	s.dictionaries.Clear()
 	s.notify()
 	s.reading.Unlock()
 	old.Close()
 	s.files.Remove(obsolete)
+	s.files.Remove(obsoleteIndex)
 	return s.files.SyncDirectory(s.directory)
 }

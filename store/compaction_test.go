@@ -41,7 +41,7 @@ func TestCompactKeepsTheLiveRecordsAndTheirVersions(t *testing.T) {
 		t.Fatal(err)
 	}
 	after, err := os.Stat(s.path(1))
-	if err != nil || !slices.Equal(names(), []string{"00000001.log"}) || after.Size() >= before.Size()-int64(len(large)) {
+	if err != nil || !slices.Equal(names(), []string{"00000001.index-log", "00000001.log"}) || after.Size() >= before.Size()-int64(len(large)) {
 		t.Fatalf("the compaction left %v, from %d to %v bytes, error %v", names(), before.Size(), after, err)
 	}
 	for range 2 {
@@ -109,7 +109,7 @@ func TestCompactIfDueCompactsOnceTheLogOutgrowsItsLiveRecords(t *testing.T) {
 		}
 	}
 	names, err := disk{}.ReadDirectory(directory)
-	if err != nil || len(names) != 1 || names[0] == "00000000.log" {
+	if err != nil || len(names) != 2 || slices.Contains(names, "00000000.log") {
 		t.Errorf("after 40 overwrites the directory holds %v, error %v", names, err)
 	}
 	requireGet(t, s, "a", string(bytes.Repeat([]byte{39}, 100)), 40)

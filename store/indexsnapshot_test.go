@@ -1,0 +1,389 @@
+package store
+
+import (
+	"bytes"
+	"encoding/binary"
+	"fmt"
+	"maps"
+	"slices"
+	"sort"
+	"testing"
+)
+
+// openedBothWays opens copies of files by the index snapshot and by a replay of the whole data log, requires the two
+// states and their contents to be equal, and reports whether the first open used the snapshot.
+func openedBothWays(t *testing.T, files map[string][]byte) bool {
+	t.Helper()
+	indexed, err := openWith(newMemFS(files), "d", true)
+	if err != nil {
+		t.Fatalf("the open with the index fails: %v", err)
+	}
+	replayed, err := openWith(newMemFS(files), "d", false)
+	if err != nil {
+		t.Fatalf("the replay fails: %v", err)
+	}
+	switch {
+	case indexed.size != replayed.size || indexed.chain != replayed.chain || indexed.sequence != replayed.sequence || indexed.firstSequence != replayed.firstSequence:
+		t.Fatal("the open with the index and the replay differ in the size, chain, or sequence number")
+	case indexed.keys.count != replayed.keys.count || indexed.keys.liveBytes != replayed.keys.liveBytes:
+		t.Fatal("the open with the index and the replay differ in the number or size of the keys")
+	case indexed.deleted.minimum != replayed.deleted.minimum || !slices.Equal(indexed.deleted.queue[indexed.deleted.head:], replayed.deleted.queue[replayed.deleted.head:]):
+		t.Fatal("the open with the index and the replay differ in the deleted-key table")
+	}
+	for x, y := indexed.keys.head.next[0], replayed.keys.head.next[0]; x != nil && y != nil; x, y = x.next[0], y.next[0] {
+		if x.key != y.key || x.offset != y.offset || x.length != y.length || x.version != y.version || x.isCompressed != y.isCompressed || x.previous.key != y.previous.key {
+			t.Fatalf("the open with the index and the replay differ in the key %q", x.key)
+		}
+	}
+	if err := checkDeletedKeys(indexed); err != nil {
+		t.Fatal(err)
+	}
+	found, err := contents(indexed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if expected, err := contents(replayed); err != nil || !maps.Equal(found, expected) {
+		t.Fatalf("the open with the index holds %s and the replay %s (%v)", short(found), short(expected), err)
+	}
+	return indexed.hasSnapshot
+}
+
+// smallStore returns the files of a store that holds puts, overwrites, deletes, and a compressed value.
+func smallStore(t *testing.T) map[string][]byte {
+	t.Helper()
+	memory := newMemFS(nil)
+	s, err := openOn(memory, "d")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetCompression(16, 5); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 12 {
+		if err := s.Update(func(tx *Transaction) error {
+			tx.Put([]byte(fmt.Sprintf("key%02d", i)), bytes.Repeat([]byte{byte('a' + i)}, 4+20*(i%3)))
+			tx.Put([]byte(fmt.Sprintf("key%02d", i/2)), []byte("again"))
+			if i%4 == 3 {
+				tx.Delete([]byte(fmt.Sprintf("key%02d", i-2)))
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return memory.volatile()
+}
+
+// TestIndexSnapshotOpenEqualsReplay opens the disk after each step of the workloads and after a close that writes a
+// snapshot of it, by the snapshot and by replay, and requires equal states.
+func TestIndexSnapshotOpenEqualsReplay(t *testing.T) {
+	used, opens := 0, 0
+	for seed := uint64(1); seed <= 3; seed++ {
+		memory := newMemFS(nil)
+		s, err := openOn(memory, "d")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, st := range workload(seed) {
+			if s, err = runStep(s, memory, st); err != nil && err != errCondition {
+				t.Fatalf("workload %d step %d: %v", seed, i, err)
+			}
+			closing := newMemFS(memory.volatile())
+			closed, err := openOn(closing, "d")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := closed.Close(); err != nil {
+				t.Fatal(err)
+			}
+			for _, files := range []map[string][]byte{memory.volatile(), closing.volatile()} {
+				opens++
+				if openedBothWays(t, files) {
+					used++
+				}
+			}
+		}
+	}
+	if used < opens/3 {
+		t.Errorf("only %d of %d opens used a snapshot", used, opens)
+	}
+	t.Logf("%d of %d opens used a snapshot and equaled a replay.", used, opens)
+}
+
+// TestIndexSnapshotWithATail pairs the snapshot of an earlier state with the log of a later one, so Open reads the
+// keys from the snapshot and the commits after its covered position from the log.
+func TestIndexSnapshotWithATail(t *testing.T) {
+	memory := newMemFS(nil)
+	s, err := openOn(memory, "d")
+	if err != nil {
+		t.Fatal(err)
+	}
+	putKeys(t, s, "a", "b", "c")
+	deleteKeys(t, s, "b")
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if s, err = openOn(memory, "d"); err != nil {
+		t.Fatal(err)
+	}
+	covered := int(s.covered)
+	putKeys(t, s, "b", "d", "e")
+	deleteKeys(t, s, "a", "d")
+	files := memory.volatile()
+	indexed, err := openWith(newMemFS(files), "d", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if int(indexed.covered) != covered || indexed.size <= indexed.covered {
+		t.Fatalf("the open covered %d bytes of a log of %d, and the snapshot covers %d", indexed.covered, indexed.size, covered)
+	}
+	if !openedBothWays(t, files) {
+		t.Fatal("the open did not use the snapshot")
+	}
+}
+
+// TestIndexSnapshotThatIsTornOrDamagedFallsBackToReplay cuts the snapshot at each length and changes each of its
+// bytes, and requires an Open that replays the log, holds the log's contents, and writes nothing wrong.
+func TestIndexSnapshotThatIsTornOrDamagedFallsBackToReplay(t *testing.T) {
+	files := smallStore(t)
+	index := files["00000000"+indexFileSuffix]
+	if len(index) == 0 || !openedBothWays(t, files) {
+		t.Fatal("the store left no usable snapshot")
+	}
+	with := func(changed []byte) map[string][]byte {
+		copied := maps.Clone(files)
+		copied["00000000"+indexFileSuffix] = changed
+		return copied
+	}
+	for length := range len(index) {
+		if openedBothWays(t, with(index[:length])) {
+			t.Fatalf("a snapshot cut to %d of %d bytes was used", length, len(index))
+		}
+	}
+	for at := range index {
+		changed := bytes.Clone(index)
+		changed[at] ^= 0xff
+		if openedBothWays(t, with(changed)) {
+			t.Fatalf("a snapshot with byte %d of %d changed was used", at, len(index))
+		}
+	}
+	if openedBothWays(t, with(append(bytes.Clone(index), 0))) {
+		t.Fatal("a snapshot with a byte after its last record was used")
+	}
+}
+
+// recordsOf splits the bytes of an index snapshot into its records.
+func recordsOf(t *testing.T, index []byte) [][]byte {
+	t.Helper()
+	var records [][]byte
+	for at := 0; at < len(index); {
+		end := at + headerBytes + int(binary.BigEndian.Uint32(index[at:]))
+		records = append(records, index[at:end])
+		at = end
+	}
+	return records
+}
+
+// rechained joins payloads into an index snapshot of a segment whose records carry valid headers.
+func rechained(segment uint32, payloads [][]byte) []byte {
+	var joined []byte
+	chain := segment
+	for _, payload := range payloads {
+		record := writeHeader(append(make([]byte, headerBytes), payload...), chain)
+		chain = binary.BigEndian.Uint32(record[8:])
+		joined = append(joined, record...)
+	}
+	return joined
+}
+
+// TestIndexSnapshotThatLiesFallsBackToReplay gives Open snapshots whose records are whole and whose headers hold
+// valid checksums, but whose content describes another log.
+func TestIndexSnapshotThatLiesFallsBackToReplay(t *testing.T) {
+	files := smallStore(t)
+	name := "00000000" + indexFileSuffix
+	records := recordsOf(t, files[name])
+	payloads := make([][]byte, len(records))
+	for i, record := range records {
+		payloads[i] = record[headerBytes:]
+	}
+	const (
+		versionAt = 1 + len(indexMagic)
+		segmentAt = versionAt + 4
+		endAt     = segmentAt + 4
+		chainAt   = endAt + 8
+		keysAt    = chainAt + 4 + 3*8
+	)
+	changed := func(mutate func(payloads [][]byte)) map[string][]byte {
+		copied := make([][]byte, len(payloads))
+		for i := range payloads {
+			copied[i] = bytes.Clone(payloads[i])
+		}
+		mutate(copied)
+		return map[string][]byte{"00000000.log": files["00000000.log"], name: rechained(0, copied)}
+	}
+	cases := map[string]map[string][]byte{
+		"an unknown format version": changed(func(p [][]byte) { binary.BigEndian.PutUint32(p[0][versionAt:], 2) }),
+		"another segment":           changed(func(p [][]byte) { binary.BigEndian.PutUint32(p[0][segmentAt:], 1) }),
+		"a wrong chain":             changed(func(p [][]byte) { p[0][chainAt] ^= 1 }),
+		"an end before the marker":  changed(func(p [][]byte) { binary.BigEndian.PutUint64(p[0][endAt:], uint64(headerBytes)) }),
+		"an end past the log": changed(func(p [][]byte) {
+			binary.BigEndian.PutUint64(p[0][endAt:], uint64(len(files["00000000.log"]))+headerBytes)
+		}),
+		"one key too many":          changed(func(p [][]byte) { binary.BigEndian.PutUint64(p[0][keysAt:], binary.BigEndian.Uint64(p[0][keysAt:])+1) }),
+		"one key too few":           changed(func(p [][]byte) { binary.BigEndian.PutUint64(p[0][keysAt:], binary.BigEndian.Uint64(p[0][keysAt:])-1) }),
+		"a chunk before the header": changed(func(p [][]byte) { p[0], p[1] = p[1], p[0] }),
+		"a second header":           changed(func(p [][]byte) { p[1] = p[0] }),
+	}
+	cases["no key records"] = map[string][]byte{"00000000.log": files["00000000.log"], name: rechained(0, payloads[:1])}
+	cases["a chunk that repeats"] = map[string][]byte{"00000000.log": files["00000000.log"], name: rechained(0, append(slices.Clone(payloads), payloads[1]))}
+	for label, held := range cases {
+		if openedBothWays(t, held) {
+			t.Errorf("a snapshot with %s was used", label)
+		}
+	}
+}
+
+// TestIndexSnapshotOfAnotherLogFallsBackToReplay pairs a snapshot with the log of another history, with a log that
+// ends before the covered position, and with the log of a snapshot's segment under another number.
+func TestIndexSnapshotOfAnotherLogFallsBackToReplay(t *testing.T) {
+	name := "00000000" + indexFileSuffix
+	first, second := smallStore(t), map[string][]byte{}
+	other := newMemFS(nil)
+	s, err := openOn(other, "d")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range 12 {
+		putKeys(t, s, fmt.Sprintf("key%02d", i), fmt.Sprintf("other%02d", i))
+	}
+	s.Close()
+	second = other.volatile()
+	if openedBothWays(t, map[string][]byte{"00000000.log": second["00000000.log"], name: first[name]}) {
+		t.Error("the snapshot of one history was used with the log of another")
+	}
+	log := first["00000000.log"]
+	for _, end := range []int{len(log) - headerBytes, len(log) / 2, headerBytes, 0} {
+		if openedBothWays(t, map[string][]byte{"00000000.log": log[:end], name: first[name]}) {
+			t.Errorf("the snapshot was used with a log cut to %d of %d bytes", end, len(log))
+		}
+	}
+	// A compaction makes segment 1 and its snapshot, and a snapshot of segment 0 beside it is left over.
+	compacted := newMemFS(first)
+	c, err := openOn(compacted, "d")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Compact()
+	c.Close()
+	files := compacted.volatile()
+	files[name] = first[name]
+	again := newMemFS(files)
+	if _, err := openOn(again, "d"); err != nil {
+		t.Fatal(err)
+	}
+	names := slices.Sorted(maps.Keys(again.volatile()))
+	if !slices.Equal(names, []string{"00000001" + indexFileSuffix, "00000001.log"}) {
+		t.Errorf("after the open of segment 1 the directory holds %v", names)
+	}
+}
+
+// TestIndexSnapshotNamesAreSegmentNumbers checks which entries of a directory name an index snapshot.
+func TestIndexSnapshotNamesAreSegmentNumbers(t *testing.T) {
+	for entry, expected := range map[string]bool{
+		"00000007.index-log": true, "0000007.index-log": false, "00000007.index-log.tmp": false, "0000000a.index-log": false,
+		"00000007.log": false, "+0000007.index-log": false, "00000007index-log": false,
+	} {
+		if _, isIndex := indexSegment(entry); isIndex != expected {
+			t.Errorf("indexSegment(%q) says %v", entry, isIndex)
+		}
+	}
+	if segment, _ := indexSegment("00000012.index-log"); segment != 12 {
+		t.Errorf("the segment of 00000012.index-log is %d", segment)
+	}
+}
+
+// TestStoreWithoutIndexSnapshotReadsAndWritesNoSnapshot opens a directory that holds a usable snapshot, commits, and closes.
+func TestStoreWithoutIndexSnapshotReadsAndWritesNoSnapshot(t *testing.T) {
+	files := smallStore(t)
+	name := "00000000" + indexFileSuffix
+	memory := newMemFS(files)
+	s, err := openWith(memory, "d", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.hasSnapshot {
+		t.Fatal("the store read the snapshot")
+	}
+	putKeys(t, s, "later")
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if after := memory.volatile(); !bytes.Equal(after[name], files[name]) {
+		t.Error("the store wrote the snapshot")
+	}
+	// The older snapshot still covers a prefix of the longer log, so a later open takes it and reads the rest.
+	if !openedBothWays(t, memory.volatile()) {
+		t.Error("the older snapshot was not used")
+	}
+}
+
+// TestFollowerWritesItsOwnIndexSnapshot receives a primary's segment with AppendLog and a replacement, and requires
+// each to leave a snapshot that equals a replay.
+func TestFollowerWritesItsOwnIndexSnapshot(t *testing.T) {
+	primaryMemory := newMemFS(nil)
+	primary, err := openOn(primaryMemory, "p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	followerMemory := newMemFS(nil)
+	follower, err := openOn(followerMemory, "f")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range 20 {
+		putKeys(t, primary, fmt.Sprintf("key%02d", i))
+		deleteKeys(t, primary, fmt.Sprintf("key%02d", i/2))
+		chunk := primaryMemory.volatile()["00000000.log"]
+		if err := follower.AppendLog(chunk[follower.size:]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := follower.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if !openedBothWays(t, followerMemory.volatile()) {
+		t.Error("the follower's close left no snapshot")
+	}
+	if err := primary.Compact(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := openOn(newMemFS(followerMemory.volatile()), "f")
+	if err != nil {
+		t.Fatal(err)
+	}
+	replacement, err := reopened.BeginReplacement(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := replacement.Append(primaryMemory.volatile()["00000001.log"]); err != nil {
+		t.Fatal(err)
+	}
+	if err := replacement.Finish(); err != nil {
+		t.Fatal(err)
+	}
+	files := reopened.files.(*memFS).volatile()
+	names := make([]string, 0, len(files))
+	for name := range files {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	if !slices.Equal(names, []string{"00000001" + indexFileSuffix, "00000001.log"}) {
+		t.Fatalf("the replacement left %v", names)
+	}
+	if !openedBothWays(t, files) {
+		t.Error("the replacement's snapshot was not used")
+	}
+}

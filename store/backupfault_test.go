@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -76,7 +77,9 @@ func TestBackupFaults(t *testing.T) {
 						files := destination.volatile()
 						var final string
 						for name := range source.volatile() {
-							final = name
+							if strings.HasSuffix(name, ".log") {
+								final = name
+							}
 						}
 						if err == nil {
 							fail("the backup returned nil")

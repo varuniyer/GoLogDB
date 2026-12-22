@@ -18,29 +18,40 @@ import (
 // the index and the log's file. chain is the checksum of the log's last record, sequence is the number
 // of the last commit, and failed is the error after which the store refuses every commit.
 type Store struct {
-	writing      sync.Mutex
-	reading      sync.RWMutex
-	keys         index
-	deleted      *deletedKeys
-	directory    string
-	files        fileSystem
-	segment      uint32
-	log          file
-	size         int64
-	chain        uint32
-	sequence     uint64
-	failed       error
-	changed      chan struct{}
-	compression  *compression
-	dictionaries sync.Map
+	writing           sync.Mutex
+	reading           sync.RWMutex
+	keys              index
+	deleted           *deletedKeys
+	directory         string
+	files             fileSystem
+	segment           uint32
+	log               file
+	size              int64
+	chain             uint32
+	sequence          uint64
+	failed            error
+	changed           chan struct{}
+	compression       *compression
+	dictionaries      sync.Map
+	useIndexSnapshots bool
+	hasSnapshot       bool
+	covered           int64
+	firstSequence     uint64
 	// lock is the directory's handle, on which Open holds an advisory lock until Close.
 	lock *os.File
 }
 
 // Open opens the store whose log an existing directory holds, and starts an empty log in a directory
-// without one. It returns an error for a log that is damaged before its end, and for a directory
-// that another open store holds, in this process or another.
-func Open(directory string) (*Store, error) {
+// without one. It reads the data log after the position that the index snapshot covers, and it returns an error for
+// a log that is damaged there, and for a directory that another open store holds, in this process or another.
+func Open(directory string) (*Store, error) { return openDirectory(directory, true) }
+
+// OpenWithoutIndexSnapshot opens a store as Open does, except that it reads the whole data log and ignores every index snapshot.
+func OpenWithoutIndexSnapshot(directory string) (*Store, error) {
+	return openDirectory(directory, false)
+}
+
+func openDirectory(directory string, useIndexSnapshots bool) (*Store, error) {
 	lock, err := os.Open(directory)
 	if err != nil {
 		return nil, err
@@ -50,7 +61,7 @@ func Open(directory string) (*Store, error) {
 		lock.Close()
 		return nil, fmt.Errorf("another store holds %s: %w", directory, err)
 	}
-	s, err := openOn(disk{}, directory)
+	s, err := openWith(disk{}, directory, useIndexSnapshots)
 	if err != nil {
 		lock.Close()
 		return nil, err
@@ -60,7 +71,12 @@ func Open(directory string) (*Store, error) {
 }
 
 func openOn(files fileSystem, directory string) (*Store, error) {
-	s := &Store{directory: directory, files: files, keys: newIndex(), deleted: newDeletedKeys(), changed: make(chan struct{})}
+	return openWith(files, directory, true)
+}
+
+func openWith(files fileSystem, directory string, useIndexSnapshots bool) (*Store, error) {
+	s := &Store{directory: directory, files: files, keys: newIndex(), deleted: newDeletedKeys(), changed: make(chan struct{}),
+		useIndexSnapshots: useIndexSnapshots}
 	entries, err := files.ReadDirectory(directory)
 	if err != nil {
 		return nil, err
@@ -89,11 +105,27 @@ func openOn(files fileSystem, directory string) (*Store, error) {
 	} else if len(segments) == 1 {
 		s.segment = segments[0]
 	}
+	// An index snapshot of another segment is left over from a compaction that a crash cut short.
+	for _, entry := range entries {
+		if segment, isIndex := indexSegment(entry); isIndex && segment != s.segment {
+			files.Remove(filepath.Join(directory, entry))
+		}
+	}
 	if s.log, err = files.OpenFile(s.path(s.segment), os.O_CREATE|os.O_RDWR, 0o600); err != nil {
 		return nil, err
 	}
+	size, err := s.log.Seek(0, io.SeekEnd)
+	if err != nil {
+		return nil, err
+	}
+	from := int64(0)
+	if useIndexSnapshots && s.loadIndex(size) {
+		from = s.covered
+	} else {
+		s.chain = s.segment
+	}
 	var marked bool
-	if s.size, marked, err = s.replay(); err != nil {
+	if s.size, marked, err = s.replay(from, size); err != nil {
 		return nil, err
 	}
 	// A commit that a crash cut short ends the log, and the next commit goes in its place.
@@ -142,21 +174,17 @@ func logSegments(entries []string) ([]uint32, error) {
 	return segments, nil
 }
 
-// replay reads the log's records into the index and returns the offset after the last whole record
-// and whether a marker follows that record. A commit that a crash cut short ends the log. Any other
-// bad record, and a failed read, is an error, because the records after it are lost.
-func (s *Store) replay() (good int64, marked bool, err error) {
-	size, err := s.log.Seek(0, io.SeekEnd)
-	if err == nil {
-		_, err = s.log.Seek(0, io.SeekStart)
+// replay reads the log's records from offset from, where chain is the checksum of the record before it, into the
+// index. It returns the offset after the last whole record and whether a marker follows that record. A commit that a
+// crash cut short ends the log. Any other bad record, and a failed read, is an error, because the records after it are lost.
+func (s *Store) replay(from, size int64) (good int64, marked bool, err error) {
+	if _, err = s.log.Seek(from, io.SeekStart); err != nil {
+		return from, true, err
 	}
-	s.chain, marked = s.segment, true
-	first := true
-	if err != nil {
-		return 0, marked, err
-	}
+	marked = true
+	first := from == 0
 	named := map[uint32]bool{}
-	good, err = readRecords(s.log, s.segment, s.segment, size, func(r logRecord) error {
+	good, err = readRecords(s.log, s.segment, s.chain, size-from, func(r logRecord) error {
 		if r.isMarker {
 			marked = true
 			return nil
@@ -166,22 +194,26 @@ func (s *Store) replay() (good int64, marked bool, err error) {
 				named[binary.BigEndian.Uint32(c.storedBytes)] = true
 			}
 		}
-		applyChanges(&s.keys, r.changes, r.offsets, r.start)
+		applyChanges(&s.keys, r.changes, r.offsets, from+r.start)
 		if first && s.segment > 0 {
 			// A compacted segment holds no delete, so no change before its first record's sequence is known.
-			s.deleted.minimum = r.sequence
+			s.deleted.minimum, s.firstSequence = r.sequence, r.sequence
 		}
 		first = false
 		s.deleted.record(r.changes, r.sequence)
 		marked, s.chain, s.sequence = false, r.chain, r.sequence
 		return nil
 	})
+	var damage *damageError
+	if errors.As(err, &damage) {
+		damage.offset, damage.size = damage.offset+from, damage.size+from
+	}
 	for number := range named {
 		if _, found := s.keys.find(dictionaryKey(number)); err == nil && !found {
 			err = fmt.Errorf("segment %d is damaged: a value is compressed with the dictionary %d, which the log lacks", s.segment, number)
 		}
 	}
-	return good, marked, err
+	return from + good, marked, err
 }
 
 // applyChanges puts the changes of a record that starts at base in the log into an index.
@@ -195,19 +227,23 @@ func applyChanges(keys *index, changes []change, offsets []int64, base int64) {
 	}
 }
 
-// Close closes the log's file. A closed store refuses every commit.
+// A closed store refuses every commit.
 func (s *Store) Close() error {
 	s.writing.Lock()
 	defer s.writing.Unlock()
 	s.reading.Lock()
 	defer s.reading.Unlock()
+	var indexErr error
+	if s.failed == nil && s.useIndexSnapshots && (!s.hasSnapshot || s.covered < s.size) {
+		indexErr = s.writeIndexSnapshot()
+	}
 	if s.failed == nil {
 		s.failed = errors.New("the store is closed")
 	}
 	if s.lock != nil {
 		defer s.lock.Close()
 	}
-	return s.log.Close()
+	return errors.Join(indexErr, s.log.Close())
 }
 
 // A Reader reads one state of the store, which no commit changes while View runs.
