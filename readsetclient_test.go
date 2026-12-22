@@ -44,18 +44,18 @@ type observation struct {
 
 // condition returns the condition of the read set that this read adds. A range condition with an empty end
 // reaches the end of the project's keys, which a read that includes n uses.
-func (o observation) condition() condition {
+func (observed observation) condition() condition {
 	switch {
-	case o.onRange:
+	case observed.onRange:
 		var end []byte
-		if o.last < universeKeys {
-			end = []byte(accountKey(o.last))
+		if observed.last < universeKeys {
+			end = []byte(accountKey(observed.last))
 		}
-		return condition{key: []byte(accountKey(o.first)), end: end, onRange: true, since: o.since}
-	case o.found:
-		return condition{key: []byte(accountKey(o.account)), version: o.version}
+		return condition{key: []byte(accountKey(observed.first)), end: end, onRange: true, since: observed.since}
+	case observed.found:
+		return condition{key: []byte(accountKey(observed.account)), version: observed.version}
 	}
-	return condition{key: []byte(accountKey(o.account)), absent: true}
+	return condition{key: []byte(accountKey(observed.account)), absent: true}
 }
 
 // An accountWrite is one effect of a transaction on an account.
@@ -83,97 +83,97 @@ type transactionClient struct {
 	started time.Time
 }
 
-func (x *transactionClient) fail(format string, arguments ...any) bool {
-	x.t.Errorf(format, arguments...)
+func (client *transactionClient) fail(format string, arguments ...any) bool {
+	client.t.Errorf(format, arguments...)
 	return false
 }
 
-func (x *transactionClient) readPoint(account int) (observation, bool) {
-	reply, err := x.c.call(getRequest(accountKey(account)))
+func (client *transactionClient) readPoint(account int) (observation, bool) {
+	reply, err := client.c.call(getRequest(accountKey(account)))
 	if err != nil || len(reply) == 0 || reply[0] != statusOK {
-		return observation{}, x.fail("a get of %s answered %q, %v", accountKey(account), reply, err)
+		return observation{}, client.fail("a get of %s answered %q, %v", accountKey(account), reply, err)
 	}
-	f := fields{rest: reply[1:], whole: true}
-	o := observation{account: account, found: f.byte() == 1}
-	if o.found {
-		o.version = f.uint64()
-		f.byte()
-		o.value = string(f.bytes())
+	frameFields := fields{rest: reply[1:], whole: true}
+	observed := observation{account: account, found: frameFields.byte() == 1}
+	if observed.found {
+		observed.version = frameFields.uint64()
+		frameFields.byte()
+		observed.value = string(frameFields.bytes())
 	}
-	return o, true
+	return observed, true
 }
 
 // readRange reads the accounts from first to last, exclusive, in one range scan.
-func (x *transactionClient) readRange(first, last int) (observation, bool) {
+func (client *transactionClient) readRange(first, last int) (observation, bool) {
 	end := ""
 	if last < universeKeys {
 		end = accountKey(last)
 	}
-	reply, err := x.c.call(rangeScanRequest(accountKey(first), end, 0, "", everything))
+	reply, err := client.c.call(rangeScanRequest(accountKey(first), end, 0, "", everything))
 	if err != nil || len(reply) == 0 || reply[0] != statusOK {
-		return observation{}, x.fail("a range scan answered %q, %v", reply, err)
+		return observation{}, client.fail("a range scan answered %q, %v", reply, err)
 	}
-	f := fields{rest: reply[1:], whole: true}
-	o := observation{onRange: true, first: first, last: last, since: f.uint64()}
-	f.byte()
-	for range f.uint32() {
-		key := string(f.bytes())
-		f.uint64()
-		value := string(f.bytes())
+	frameFields := fields{rest: reply[1:], whole: true}
+	observed := observation{onRange: true, first: first, last: last, since: frameFields.uint64()}
+	frameFields.byte()
+	for range frameFields.uint32() {
+		key := string(frameFields.bytes())
+		frameFields.uint64()
+		value := string(frameFields.bytes())
 		for account := range universeKeys {
 			if accountKey(account) == key {
-				o.present[account], o.values[account] = true, value
+				observed.present[account], observed.values[account] = true, value
 			}
 		}
 	}
-	return o, true
+	return observed, true
 }
 
 // readCount counts the keys of the accounts, which the Sequence request and the count request answer as pipelined requests.
-func (x *transactionClient) readCount() (observation, bool) {
-	if x.c.send([]byte{operationSequence}) != nil || x.c.send(countRequest("acct/", groupingNone, 0)) != nil {
-		return observation{}, x.fail("a send failed")
+func (client *transactionClient) readCount() (observation, bool) {
+	if client.c.send([]byte{operationSequence}) != nil || client.c.send(countRequest("acct/", groupingNone, 0)) != nil {
+		return observation{}, client.fail("a send failed")
 	}
-	sequence, err := x.c.receive()
-	counted, countErr := x.c.receive()
+	sequence, err := client.c.receive()
+	counted, countErr := client.c.receive()
 	if err != nil || countErr != nil || len(sequence) != 9 || sequence[0] != statusOK || len(counted) != 9 || counted[0] != statusOK {
-		return observation{}, x.fail("the sequence and the count answered %q and %q, %v, %v", sequence, counted, err, countErr)
+		return observation{}, client.fail("the sequence and the count answered %q and %q, %v, %v", sequence, counted, err, countErr)
 	}
-	f, g := fields{rest: sequence[1:], whole: true}, fields{rest: counted[1:], whole: true}
-	return observation{onRange: true, isCount: true, first: 0, last: accountCount, since: f.uint64(), count: int(g.uint64())}, true
+	sequenceFields, countFields := fields{rest: sequence[1:], whole: true}, fields{rest: counted[1:], whole: true}
+	return observation{onRange: true, isCount: true, first: 0, last: accountCount, since: sequenceFields.uint64(), count: int(countFields.uint64())}, true
 }
 
 // commit sends the transaction's read set and writes and returns the transaction.
-func (x *transactionClient) commit(reads []observation, writes []accountWrite) (transactionResult, bool) {
+func (client *transactionClient) commit(reads []observation, writes []accountWrite) (transactionResult, bool) {
 	var conditions []condition
-	for _, o := range reads {
-		conditions = append(conditions, o.condition())
+	for _, observed := range reads {
+		conditions = append(conditions, observed.condition())
 	}
 	var effects []effect
-	for _, w := range writes {
-		if w.deleted {
-			effects = append(effects, effect{operation: effectDelete, key: []byte(accountKey(w.account))})
+	for _, balanceWrite := range writes {
+		if balanceWrite.deleted {
+			effects = append(effects, effect{operation: effectDelete, key: []byte(accountKey(balanceWrite.account))})
 		} else {
-			effects = append(effects, effect{operation: effectPut, key: []byte(accountKey(w.account)), value: []byte(w.value)})
+			effects = append(effects, effect{operation: effectPut, key: []byte(accountKey(balanceWrite.account)), value: []byte(balanceWrite.value)})
 		}
 	}
-	made := transactionResult{reads: reads, writes: writes, sent: time.Since(x.started).Nanoseconds()}
-	reply, err := x.c.call(transactionRequest(conditions, effects))
-	made.returned = time.Since(x.started).Nanoseconds()
+	made := transactionResult{reads: reads, writes: writes, sent: time.Since(client.started).Nanoseconds()}
+	reply, err := client.c.call(transactionRequest(conditions, effects))
+	made.returned = time.Since(client.started).Nanoseconds()
 	if err != nil || len(reply) == 0 || reply[0] > statusRefused {
-		return made, x.fail("a transaction answered %q, %v", reply, err)
+		return made, client.fail("a transaction answered %q, %v", reply, err)
 	}
 	if made.applied = reply[0] == statusOK; made.applied && len(writes) > 0 {
-		f := fields{rest: reply[1:], whole: true}
-		made.sequence = f.uint64()
+		frameFields := fields{rest: reply[1:], whole: true}
+		made.sequence = frameFields.uint64()
 	}
 	return made, true
 }
 
-func balance(o observation, account int) (int, bool) {
-	value, found := o.value, o.found
-	if o.onRange {
-		value, found = o.values[account], o.present[account]
+func balance(observed observation, account int) (int, bool) {
+	value, found := observed.value, observed.found
+	if observed.onRange {
+		value, found = observed.values[account], observed.present[account]
 	}
 	if !found {
 		return 0, false
@@ -193,56 +193,56 @@ const (
 )
 
 // run makes one transaction of a type, and reports false when a request failed.
-func (x *transactionClient) run(transactionType int) (transactionResult, bool) {
+func (client *transactionClient) run(transactionType int) (transactionResult, bool) {
 	switch transactionType {
 	case transferByPoints:
-		from, to := x.random.IntN(accountCount), x.random.IntN(accountCount)
-		fromRead, ok := x.readPoint(from)
+		from, to := client.random.IntN(accountCount), client.random.IntN(accountCount)
+		fromRead, ok := client.readPoint(from)
 		if !ok {
 			return transactionResult{}, false
 		}
-		toRead, ok := x.readPoint(to)
+		toRead, ok := client.readPoint(to)
 		if !ok {
 			return transactionResult{}, false
 		}
 		reads := []observation{fromRead, toRead}
 		have, found := balance(fromRead, 0)
 		if _, there := balance(toRead, 0); from == to || !found || !there || have == 0 {
-			return x.commit(reads, nil)
+			return client.commit(reads, nil)
 		}
-		amount := 1 + x.random.IntN(have)
+		amount := 1 + client.random.IntN(have)
 		other, _ := balance(toRead, 0)
-		return x.commit(reads, []accountWrite{{account: from, value: fmt.Sprint(have - amount)}, {account: to, value: fmt.Sprint(other + amount)}})
+		return client.commit(reads, []accountWrite{{account: from, value: fmt.Sprint(have - amount)}, {account: to, value: fmt.Sprint(other + amount)}})
 	case transferByRange:
-		first, last := x.random.IntN(accountCount), 1+x.random.IntN(accountCount)
+		first, last := client.random.IntN(accountCount), 1+client.random.IntN(accountCount)
 		if first >= last {
 			first, last = 0, accountCount
 		}
-		o, ok := x.readRange(first, last)
+		observed, ok := client.readRange(first, last)
 		if !ok {
 			return transactionResult{}, false
 		}
-		from, to := first+x.random.IntN(last-first), first+x.random.IntN(last-first)
-		have, found := balance(o, from)
-		other, there := balance(o, to)
+		from, to := first+client.random.IntN(last-first), first+client.random.IntN(last-first)
+		have, found := balance(observed, from)
+		other, there := balance(observed, to)
 		if from == to || !found || !there || have == 0 {
-			return x.commit([]observation{o}, nil)
+			return client.commit([]observation{observed}, nil)
 		}
-		amount := 1 + x.random.IntN(have)
-		return x.commit([]observation{o}, []accountWrite{{account: from, value: fmt.Sprint(have - amount)}, {account: to, value: fmt.Sprint(other + amount)}})
+		amount := 1 + client.random.IntN(have)
+		return client.commit([]observation{observed}, []accountWrite{{account: from, value: fmt.Sprint(have - amount)}, {account: to, value: fmt.Sprint(other + amount)}})
 	case openOrClose:
-		total, ok := x.readPoint(accountCount)
+		total, ok := client.readPoint(accountCount)
 		if !ok {
 			return transactionResult{}, false
 		}
-		o, ok := x.readRange(0, accountCount)
+		observed, ok := client.readRange(0, accountCount)
 		if !ok {
 			return transactionResult{}, false
 		}
-		reads := []observation{total, o}
+		reads := []observation{total, observed}
 		var open, closed []int
 		for account := range accountCount {
-			if o.present[account] {
+			if observed.present[account] {
 				open = append(open, account)
 			} else {
 				closed = append(closed, account)
@@ -250,38 +250,38 @@ func (x *transactionClient) run(transactionType int) (transactionResult, bool) {
 		}
 		count := len(open)
 		if !total.found || total.value != fmt.Sprint(count) || count == 0 {
-			return x.commit(reads, nil)
+			return client.commit(reads, nil)
 		}
-		other := open[x.random.IntN(count)]
-		held, _ := balance(o, other)
-		if len(closed) == 0 || count > 2 && x.random.IntN(2) == 0 {
+		other := open[client.random.IntN(count)]
+		held, _ := balance(observed, other)
+		if len(closed) == 0 || count > 2 && client.random.IntN(2) == 0 {
 			if count == 1 {
-				return x.commit(reads, nil)
+				return client.commit(reads, nil)
 			}
-			gone := open[x.random.IntN(count)]
+			gone := open[client.random.IntN(count)]
 			for gone == other {
-				gone = open[x.random.IntN(count)]
+				gone = open[client.random.IntN(count)]
 			}
-			moved, _ := balance(o, gone)
-			return x.commit(reads, []accountWrite{{account: gone, deleted: true}, {account: other, value: fmt.Sprint(held + moved)}, {account: accountCount, value: fmt.Sprint(count - 1)}})
+			moved, _ := balance(observed, gone)
+			return client.commit(reads, []accountWrite{{account: gone, deleted: true}, {account: other, value: fmt.Sprint(held + moved)}, {account: accountCount, value: fmt.Sprint(count - 1)}})
 		}
-		made := closed[x.random.IntN(len(closed))]
+		made := closed[client.random.IntN(len(closed))]
 		half := held / 2
-		return x.commit(reads, []accountWrite{{account: made, value: fmt.Sprint(half)}, {account: other, value: fmt.Sprint(held - half)}, {account: accountCount, value: fmt.Sprint(count + 1)}})
+		return client.commit(reads, []accountWrite{{account: made, value: fmt.Sprint(half)}, {account: other, value: fmt.Sprint(held - half)}, {account: accountCount, value: fmt.Sprint(count + 1)}})
 	case readAllByPoints:
 		var reads []observation
-		for _, account := range x.random.Perm(universeKeys) {
-			o, ok := x.readPoint(account)
+		for _, account := range client.random.Perm(universeKeys) {
+			observed, ok := client.readPoint(account)
 			if !ok {
 				return transactionResult{}, false
 			}
-			reads = append(reads, o)
+			reads = append(reads, observed)
 		}
-		return x.commit(reads, nil)
+		return client.commit(reads, nil)
 	}
-	o, ok := x.readCount()
+	observed, ok := client.readCount()
 	if !ok {
 		return transactionResult{}, false
 	}
-	return x.commit([]observation{o}, nil)
+	return client.commit([]observation{observed}, nil)
 }
