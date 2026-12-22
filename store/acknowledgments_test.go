@@ -69,33 +69,33 @@ func TestAWriteWaitsForRequiredDistinctFollowers(t *testing.T) {
 	}
 }
 
-func TestAFollowerCountsOnceItReachesThePrimaryAndWhileItIsHeard(t *testing.T) {
+func TestAFollowerCountsOnceItReachesThePrimaryAndWhileItIsAlive(t *testing.T) {
 	clock := newClock()
 	table := NewAcknowledgments(1, 10*time.Second, clock.now)
-	if table.Ready() {
-		t.Fatal("a table without followers is ready")
+	if table.HasEnoughFollowers() {
+		t.Fatal("a table without followers has enough followers")
 	}
-	if state := table.Report(firstFollower, 1, 3, 10); state != CatchingUp || table.Ready() {
-		t.Fatalf("a follower at 3 of 10 is in state %d, ready %v", state, table.Ready())
+	if state := table.Report(firstFollower, 1, 3, 10); state != Behind || table.HasEnoughFollowers() {
+		t.Fatalf("a follower at 3 of 10 is in state %d, enough followers %v", state, table.HasEnoughFollowers())
 	}
-	if state := table.Report(firstFollower, 1, 10, 10); state != InSync || !table.Ready() {
-		t.Fatalf("a follower at 10 of 10 is in state %d, ready %v", state, table.Ready())
+	if state := table.Report(firstFollower, 1, 10, 10); state != UpToDate || !table.HasEnoughFollowers() {
+		t.Fatalf("a follower at 10 of 10 is in state %d, enough followers %v", state, table.HasEnoughFollowers())
 	}
-	// A follower stays in sync while the primary moves ahead, because it keeps asking.
+	// A follower stays up to date while the primary moves ahead, because it keeps asking.
 	clock.advance(9 * time.Second)
-	if state := table.Report(firstFollower, 1, 10, 40); state != InSync || !table.Ready() {
+	if state := table.Report(firstFollower, 1, 10, 40); state != UpToDate || !table.HasEnoughFollowers() {
 		t.Fatalf("a follower behind a moving primary is in state %d", state)
 	}
 	clock.advance(10 * time.Second)
-	if !table.Ready() {
-		t.Fatal("a follower heard 10 seconds ago leaves the count")
+	if !table.HasEnoughFollowers() {
+		t.Fatal("a follower alive 10 seconds ago leaves the count")
 	}
 	clock.advance(time.Millisecond)
-	if table.Ready() || table.CountInSync() != 0 {
+	if table.HasEnoughFollowers() || table.CountUpToDate() != 0 {
 		t.Fatal("a follower silent for more than 10 seconds stays in the count")
 	}
-	table.Heard(firstFollower, 1)
-	if !table.Ready() {
+	table.RecordAlive(firstFollower, 1)
+	if !table.HasEnoughFollowers() {
 		t.Fatal("an answer to the follower's waiting request does not renew it")
 	}
 }
@@ -103,24 +103,24 @@ func TestAFollowerCountsOnceItReachesThePrimaryAndWhileItIsHeard(t *testing.T) {
 func TestAReconnectedFollowerMustCatchUpAgain(t *testing.T) {
 	table := NewAcknowledgments(1, 10*time.Second, newClock().now)
 	table.Report(firstFollower, 1, 10, 10)
-	if state := table.Report(firstFollower, 2, 6, 12); state != CatchingUp || table.Ready() {
+	if state := table.Report(firstFollower, 2, 6, 12); state != Behind || table.HasEnoughFollowers() {
 		t.Fatalf("a follower on a new connection at 6 of 12 is in state %d", state)
 	}
-	if state := table.Report(firstFollower, 2, 12, 12); state != InSync {
+	if state := table.Report(firstFollower, 2, 12, 12); state != UpToDate {
 		t.Fatalf("the follower at 12 of 12 is in state %d", state)
 	}
 }
 
-func TestLeaveRemovesTheFollowerOfThatConnectionAlone(t *testing.T) {
+func TestRemoveFollowerRemovesTheFollowerOfThatConnectionAlone(t *testing.T) {
 	table := NewAcknowledgments(1, 10*time.Second, newClock().now)
 	table.Report(firstFollower, 1, 10, 10)
 	table.Report(firstFollower, 2, 10, 10)
-	table.Leave(firstFollower, 1)
-	if !table.Ready() {
+	table.RemoveFollower(firstFollower, 1)
+	if !table.HasEnoughFollowers() {
 		t.Fatal("the end of the first connection removed the follower of the second")
 	}
-	table.Leave(firstFollower, 2)
-	if table.Ready() || table.Confirmed(1) {
+	table.RemoveFollower(firstFollower, 2)
+	if table.HasEnoughFollowers() || table.Confirmed(1) {
 		t.Fatal("a follower stays after its last connection ended")
 	}
 }

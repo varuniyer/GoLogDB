@@ -23,8 +23,8 @@ func randomIndex(random *rand.Rand, count int) (*index, []int64) {
 		keys.set(key, next, length, 1+uint64(random.IntN(1000)), random.IntN(3) == 0)
 		next += int64(length) + 4 + int64(random.IntN(40))
 	}
-	for at := keys.head.next[0]; at != nil; at = at.next[0] {
-		offsets = append(offsets, at.offset)
+	for currentNode := keys.head.next[0]; currentNode != nil; currentNode = currentNode.next[0] {
+		offsets = append(offsets, currentNode.offset)
 	}
 	return &keys, offsets
 }
@@ -96,18 +96,18 @@ func TestIndexFileUsesGivenOffsets(t *testing.T) {
 		t.Fatal("readIndex refused the file")
 	}
 	i := 0
-	for at := loaded.keys.head.next[0]; at != nil; at = at.next[0] {
-		if at.offset != moved[i] {
-			t.Fatalf("key %d has the offset %d, and the caller gave %d", i, at.offset, moved[i])
+	for currentNode := loaded.keys.head.next[0]; currentNode != nil; currentNode = currentNode.next[0] {
+		if currentNode.offset != moved[i] {
+			t.Fatalf("key %d has the offset %d, and the caller gave %d", i, currentNode.offset, moved[i])
 		}
 		i++
 	}
 }
 
-// TestBuilderRefusesKeysOutOfOrder requires add to refuse a key that equals or sorts before the last one.
-func TestBuilderRefusesKeysOutOfOrder(t *testing.T) {
+// TestSortedIndexBuilderRefusesKeysOutOfOrder requires add to refuse a key that equals or sorts before the last one.
+func TestSortedIndexBuilderRefusesKeysOutOfOrder(t *testing.T) {
 	keys := newIndex()
-	build := newBuilder(&keys)
+	build := newSortedIndexBuilder(&keys)
 	for _, key := range []string{"b", "c"} {
 		if !build.add(key, 12, 1, 1, false) {
 			t.Fatalf("add refused %q", key)

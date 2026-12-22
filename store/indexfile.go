@@ -10,7 +10,7 @@ import (
 
 // An index file is the file NNNNNNNN.index-log of a segment. It holds the segment's keys in order with
 // the place of each value, so Open reads the keys from it and replays only the data log after the position it covers.
-// The file's records are framed as record.go frames the data log's, with chained checksums that start at the segment's number.
+// The file's records are length-prefixed as record.go's are, with chained checksums that start at the segment's number.
 const (
 	indexHeaderTag  = 3
 	indexChunkTag   = 1
@@ -75,27 +75,27 @@ func writeIndex(w io.Writer, segment uint32, c indexHeader, keys *index, offsets
 	}
 	chunk, previousKey, previousOffset := append(make([]byte, headerBytes, bufferBytes), indexChunkTag), "", int64(0)
 	i := 0
-	for at := keys.head.next[0]; at != nil; at = at.next[0] {
-		offset := at.offset
+	for currentNode := keys.head.next[0]; currentNode != nil; currentNode = currentNode.next[0] {
+		offset := currentNode.offset
 		if offsets != nil {
 			offset = offsets[i]
 		}
 		i++
 		shared := 0
-		for shared < len(previousKey) && shared < len(at.key) && previousKey[shared] == at.key[shared] {
+		for shared < len(previousKey) && shared < len(currentNode.key) && previousKey[shared] == currentNode.key[shared] {
 			shared++
 		}
 		chunk = binary.AppendUvarint(chunk, uint64(shared))
-		chunk = binary.AppendUvarint(chunk, uint64(len(at.key)-shared))
-		chunk = append(chunk, at.key[shared:]...)
+		chunk = binary.AppendUvarint(chunk, uint64(len(currentNode.key)-shared))
+		chunk = append(chunk, currentNode.key[shared:]...)
 		chunk = binary.AppendVarint(chunk, offset-previousOffset)
 		compressed := uint64(0)
-		if at.isCompressed {
+		if currentNode.isCompressed {
 			compressed = 1
 		}
-		chunk = binary.AppendUvarint(chunk, uint64(at.length)<<1|compressed)
-		chunk = binary.AppendUvarint(chunk, at.version)
-		previousKey, previousOffset = at.key, offset
+		chunk = binary.AppendUvarint(chunk, uint64(currentNode.length)<<1|compressed)
+		chunk = binary.AppendUvarint(chunk, currentNode.version)
+		previousKey, previousOffset = currentNode.key, offset
 		if len(chunk) >= indexChunkBytes {
 			if err := emit(chunk); err != nil {
 				return written, err
@@ -130,11 +130,11 @@ func readIndex(opened file, segment uint32, accept func(indexHeader) bool) *load
 		return nil
 	}
 	loaded := &loadedIndex{keys: newIndex(), deleted: newDeletedKeys(), size: size}
-	var build *builder
+	var build *sortedIndexBuilder
 	var key []byte
 	var offset int64
 	refused := errors.New("the index file is refused")
-	good, err := readFrames(opened, segment, segment, size, func(*logRecord) bool { return true }, func(r logRecord) error {
+	good, err := readPrefixedRecords(opened, segment, segment, size, func(*logRecord) bool { return true }, func(r logRecord) error {
 		if r.isMarker {
 			return refused
 		}
@@ -142,7 +142,7 @@ func readIndex(opened file, segment uint32, accept func(indexHeader) bool) *load
 			if r.payload[0] != indexHeaderTag || !decodeIndexHeader(r.payload, segment, loaded) || !accept(loaded.header) {
 				return refused
 			}
-			build = newBuilder(&loaded.keys)
+			build = newSortedIndexBuilder(&loaded.keys)
 			return nil
 		}
 		if r.payload[0] != indexChunkTag {

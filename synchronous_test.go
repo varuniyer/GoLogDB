@@ -90,7 +90,7 @@ func receiveWithin(t *testing.T, replies <-chan []byte, wait time.Duration) ([]b
 	}
 }
 
-func TestWritesGetTooFewFollowersWhileNoFollowerIsInSync(t *testing.T) {
+func TestWritesGetTooFewFollowersWhileNoFollowerIsUpToDate(t *testing.T) {
 	s, address, c := startWaitingPrimary(t, 1)
 	before := committedSequence(s)
 	c.must(t, statusTooFewFollowers, putRequest("k", "v"))
@@ -105,7 +105,7 @@ func TestWritesGetTooFewFollowersWhileNoFollowerIsInSync(t *testing.T) {
 	plain := login(t, address, nil, replicationName, replicationPassword)
 	plain.must(t, statusOK, streamRequest(0, 0, nil))
 	c.must(t, statusTooFewFollowers, putRequest("k", "v"))
-	// A follower below the primary's sequence is catching up, and the primary refuses until it reaches that sequence.
+	// A follower below the primary's sequence is behind, and the primary refuses until it reaches that sequence.
 	follower := newScriptedFollower(t, address, 1)
 	if state, required, counted := follower.report(t, 0); state != 1 || required != 1 || counted != 0 {
 		t.Fatalf("a follower at 0 of %d reports state %d, %d required, %d counted", before, state, required, counted)
@@ -152,7 +152,7 @@ func TestAWriteTheFollowerLeavesUnconfirmedAnswersUnconfirmedAndStaysCommitted(t
 	if value, _, found := c.get(t, "k"); !found || value != "v" {
 		t.Fatalf("the primary reads k as %q, %v after the status Unconfirmed", value, found)
 	}
-	// The follower stays counted while it is heard, so the next write waits again and the connection stays open.
+	// The follower stays counted while it is alive, so the next write waits again and the connection stays open.
 	follower.report(t, committedSequence(s)-1)
 	c.must(t, statusUnconfirmed, putRequest("k", "w"))
 	// A follower silent for longer than the liveness window leaves the count.

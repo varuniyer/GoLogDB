@@ -106,7 +106,7 @@ func TestTheBinaryTakesTheCompressionFlags(t *testing.T) {
 	}
 }
 
-// jsonLikeRecord returns a JSON-like record whose fields repeat the shape of every other record.
+// jsonLikeRecord returns a JSON-like record whose fields repeat the layout of every other record.
 func jsonLikeRecord(i int) string {
 	return strings.Repeat(fmt.Sprintf(`{"id":%d,"status":"active","labels":["alpha","beta","gamma"],"note":"measurement %d finished"},`, i, i), 6)
 }

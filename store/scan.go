@@ -34,32 +34,32 @@ func (selected Range) bounds() (start, end string, bounded bool) {
 func (r Reader) Scan(selected Range, keysOnly bool, limit int) (entries []Entry, more bool, err error) {
 	keys := &r.store.keys
 	start, end, bounded := selected.bounds()
-	at, following := keys.atOrAfter(start), func(n *node) *node { return n.next[0] }
+	currentNode, following := keys.atOrAfter(start), func(n *node) *node { return n.next[0] }
 	if selected.Reverse {
-		at, following = keys.head, func(n *node) *node { return n.previous }
+		currentNode, following = keys.head, func(n *node) *node { return n.previous }
 		if bounded {
-			at = keys.before(end)[0]
+			currentNode = keys.nodesBefore(end)[0]
 		}
-		for level := levels - 1; level >= 0 && !bounded; level-- {
-			for at.next[level] != nil {
-				at = at.next[level]
+		for level := skipListLevels - 1; level >= 0 && !bounded; level-- {
+			for currentNode.next[level] != nil {
+				currentNode = currentNode.next[level]
 			}
 		}
 	}
-	if after := string(selected.After); selected.Resume && selected.Reverse && after <= at.key {
-		at = keys.before(after)[0]
+	if after := string(selected.After); selected.Resume && selected.Reverse && after <= currentNode.key {
+		currentNode = keys.nodesBefore(after)[0]
 	} else if selected.Resume && !selected.Reverse && after >= start {
-		if at = keys.atOrAfter(after); at != nil && at.key == after {
-			at = at.next[0]
+		if currentNode = keys.atOrAfter(after); currentNode != nil && currentNode.key == after {
+			currentNode = currentNode.next[0]
 		}
 	}
-	for ; at != nil && at != keys.head && at.key >= start && (!bounded || at.key < end); at = following(at) {
+	for ; currentNode != nil && currentNode != keys.head && currentNode.key >= start && (!bounded || currentNode.key < end); currentNode = following(currentNode) {
 		if len(entries) == limit {
 			return entries, true, nil
 		}
-		entry := Entry{Key: []byte(at.key), Version: at.version}
+		entry := Entry{Key: []byte(currentNode.key), Version: currentNode.version}
 		if !keysOnly {
-			if entry.Value, err = r.store.value(at); err != nil {
+			if entry.Value, err = r.store.value(currentNode); err != nil {
 				return nil, false, err
 			}
 		}

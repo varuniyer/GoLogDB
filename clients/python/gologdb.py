@@ -100,7 +100,7 @@ class ServerError(Exception):
 
 
 class TooFewFollowers(ServerError):
-    """The primary refused a write before it committed it, because fewer followers are in sync than its
+    """The primary refused a write before it committed it, because fewer followers are up to date than its
     -synchronous-followers flag requires."""
 
     def __init__(self, text: str) -> None:

@@ -16,11 +16,11 @@ func (t *Transaction) DeleteRange(selected Range, limit int) (deleted int, last 
 	}
 	slices.Sort(put)
 	var keys []string
-	at := t.store.keys.atOrAfter(start)
+	currentNode := t.store.keys.atOrAfter(start)
 	for len(keys) <= limit {
-		if at != nil && (!bounded || at.key < end) && (len(put) == 0 || at.key <= put[0]) {
-			key := at.key
-			at = at.next[0]
+		if currentNode != nil && (!bounded || currentNode.key < end) && (len(put) == 0 || currentNode.key <= put[0]) {
+			key := currentNode.key
+			currentNode = currentNode.next[0]
 			if len(put) > 0 && put[0] == key {
 				put = put[1:]
 			}

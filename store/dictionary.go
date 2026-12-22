@@ -43,7 +43,7 @@ func (t *Transaction) SetCompressionDictionary(number uint32, dictionary []byte)
 
 // highestDictionary returns the number of the highest-numbered dictionary that the index holds, which is 0 for a store without one.
 func (s *Store) highestDictionary() uint32 {
-	last := s.keys.before("\x01")[0]
+	last := s.keys.nodesBefore("\x01")[0]
 	if last == s.keys.head || !isDictionaryKey(last.key) {
 		return 0
 	}
@@ -55,11 +55,11 @@ func (s *Store) dictionary(number uint32) ([]byte, error) {
 	if kept, ok := s.dictionaries.Load(number); ok {
 		return kept.([]byte), nil
 	}
-	at, found := s.keys.find(dictionaryKey(number))
-	if !found || at.isCompressed {
+	currentNode, found := s.keys.find(dictionaryKey(number))
+	if !found || currentNode.isCompressed {
 		return nil, fmt.Errorf("the store holds no dictionary numbered %d", number)
 	}
-	dictionary, err := s.appendStored(nil, at)
+	dictionary, err := s.appendStored(nil, currentNode)
 	if err != nil {
 		return nil, err
 	}

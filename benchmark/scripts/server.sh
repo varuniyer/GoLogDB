@@ -25,7 +25,7 @@ start)
 		waitport 7001 || exit 1
 		$B/bin/gladmin -address 127.0.0.1:7001 -certificate-authority-file $B/pub/ca.pem -admin-password-file $B/adminpw -password-file $B/pub/projpw || exit 1 ;;
 	gologdb-sync)
-		# The primary answers no write before the follower is in sync, so the follower starts before the project's credential is set.
+		# The primary answers no write before the follower is up to date, so the follower starts before the project's credential is set.
 		launch $B/bin/gologdb -data-directory $D -admin-password-hash $B/adminhash -listen 0.0.0.0:7001 -certificate $B/server.pem -key $B/server.key -replication-password-hash $B/replhash -replication-networks 172.31.0.0/16 -synchronous-followers 1
 		waitport 7001 || exit 1
 		echo $3 > $B/follower.ip
@@ -35,7 +35,7 @@ start)
 			if $B/bin/gladmin -address 127.0.0.1:7001 -certificate-authority-file $B/pub/ca.pem -admin-password-file $B/adminpw -password-file $B/pub/projpw > /dev/null 2>&1; then ok=1; break; fi
 			sleep 1
 		done
-		[ $ok = 1 ] || { echo "The follower never came in sync."; exit 1; } ;;
+		[ $ok = 1 ] || { echo "The follower never became up to date."; exit 1; } ;;
 	valkey-always)
 		launch $B/bin/valkey-server --port 0 --tls-port 6379 --tls-cert-file $B/server.pem --tls-key-file $B/server.key --tls-ca-cert-file $B/pub/ca.pem --tls-auth-clients no --bind 0.0.0.0 --protected-mode no --dir $D --appendonly yes --appendfsync always --save ''
 		waitport 6379 || exit 1 ;;

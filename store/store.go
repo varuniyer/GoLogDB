@@ -282,10 +282,10 @@ func (s *Store) appendStored(dst []byte, n *node) ([]byte, error) {
 
 // Get returns the value of a key and its version, the sequence number of its commit at the put.
 func (r Reader) Get(key []byte) (value []byte, version uint64, found bool, err error) {
-	at, found := r.store.keys.find(string(key))
+	currentNode, found := r.store.keys.find(string(key))
 	if !found {
 		return nil, 0, false, nil
 	}
-	value, err = r.store.value(at)
-	return value, at.version, true, err
+	value, err = r.store.value(currentNode)
+	return value, currentNode.version, true, err
 }

@@ -6,8 +6,8 @@ import (
 )
 
 // A compaction writes groupBytes of keys and values to a record, and one is due once the log passes
-// four times the live bytes plus compactSlack. Both are variables so that a test can lower them.
-var groupBytes, compactSlack = 1 << 20, int64(64 << 20)
+// four times the live bytes plus compactionMinimumExtraBytes. Both are variables so that a test can lower them.
+var groupBytes, compactionMinimumExtraBytes = 1 << 20, int64(64 << 20)
 
 // Compact writes the live records to a new segment that replaces the log.
 func (s *Store) Compact() error {
@@ -27,7 +27,7 @@ func (s *Store) CompactIfDue() error {
 	if s.failed != nil {
 		return s.failed
 	}
-	if s.size > 4*s.keys.liveBytes+compactSlack {
+	if s.size > 4*s.keys.liveBytes+compactionMinimumExtraBytes {
 		return s.compact()
 	}
 	return s.writeIndexIfDue()
@@ -58,15 +58,15 @@ func (s *Store) compact() error {
 		_, err := compacted.Write(encoded)
 		return err
 	}
-	for at := s.keys.head.next[0]; at != nil && err == nil; at = at.next[0] {
+	for currentNode := s.keys.head.next[0]; currentNode != nil && err == nil; currentNode = currentNode.next[0] {
 		var storedBytes []byte
-		if storedBytes, err = s.appendStored(nil, at); err == nil {
-			moved := change{key: at.key, value: storedBytes, version: at.version}
-			if at.isCompressed {
+		if storedBytes, err = s.appendStored(nil, currentNode); err == nil {
+			moved := change{key: currentNode.key, value: storedBytes, version: currentNode.version}
+			if currentNode.isCompressed {
 				moved.value, moved.storedBytes = nil, storedBytes
 			}
 			group = append(group, moved)
-			if groupSize += len(at.key) + len(storedBytes); groupSize > groupBytes {
+			if groupSize += len(currentNode.key) + len(storedBytes); groupSize > groupBytes {
 				err = flush()
 			}
 		}
@@ -105,8 +105,8 @@ func (s *Store) compact() error {
 	}
 	s.reading.Lock()
 	i := 0
-	for at := s.keys.head.next[0]; at != nil; at = at.next[0] {
-		at.offset = offsets[i]
+	for currentNode := s.keys.head.next[0]; currentNode != nil; currentNode = currentNode.next[0] {
+		currentNode.offset = offsets[i]
 		i++
 	}
 	old, obsolete, obsoleteIndex := s.log, s.path(s.segment), indexPath(s.directory, s.segment)

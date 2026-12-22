@@ -9,18 +9,18 @@ import (
 // A follower's state in the primary's count, as an operation 21 reply reports it.
 const (
 	NotCounted = iota
-	CatchingUp
-	InSync
+	Behind
+	UpToDate
 )
 
 // A FollowerIdentity names a follower across its connections.
 type FollowerIdentity [16]byte
 
 type acknowledged struct {
-	connection uint64
-	sequence   uint64
-	heard      time.Time
-	caughtUp   bool
+	connection  uint64
+	sequence    uint64
+	lastAliveAt time.Time
+	upToDate    bool
 }
 
 // Acknowledgments holds, for each follower, the sequence number of the log that the follower last reported as
@@ -35,7 +35,7 @@ type Acknowledgments struct {
 }
 
 // NewAcknowledgments makes the table of a primary whose writes wait for required followers. A follower counts as
-// in sync while it was heard within liveness of the time that now returns.
+// up to date while it was alive within liveness of the time that now returns.
 func NewAcknowledgments(required int, liveness time.Duration, now func() time.Time) *Acknowledgments {
 	return &Acknowledgments{required: required, liveness: liveness, now: now, followers: map[FollowerIdentity]*acknowledged{}, changed: make(chan struct{})}
 }
@@ -54,26 +54,26 @@ func (a *Acknowledgments) Report(identity FollowerIdentity, connection, sequence
 		held = &acknowledged{}
 		a.followers[identity] = held
 	}
-	// A follower that reconnects starts over, so it counts as in sync again only when it reaches the primary's sequence.
-	held.caughtUp = held.caughtUp && held.connection == connection
-	held.connection, held.sequence, held.heard = connection, sequence, a.now()
-	held.caughtUp = held.caughtUp || sequence >= committed
+	// A follower that reconnects starts over, so it counts as up to date again only when it reaches the primary's sequence.
+	held.upToDate = held.upToDate && held.connection == connection
+	held.connection, held.sequence, held.lastAliveAt = connection, sequence, a.now()
+	held.upToDate = held.upToDate || sequence >= committed
 	close(a.changed)
 	a.changed = make(chan struct{})
 	return a.stateOf(held)
 }
 
-// Heard records that a follower's connection is alive, as when the primary answers a request that waited.
-func (a *Acknowledgments) Heard(identity FollowerIdentity, connection uint64) {
+// RecordAlive records that a follower's connection is alive, as when the primary answers a request that waited.
+func (a *Acknowledgments) RecordAlive(identity FollowerIdentity, connection uint64) {
 	a.mutex.Lock()
 	defer a.mutex.Unlock()
 	if held, found := a.followers[identity]; found && held.connection == connection {
-		held.heard = a.now()
+		held.lastAliveAt = a.now()
 	}
 }
 
-// Leave removes a follower whose connection ended, unless the follower already reports on another connection.
-func (a *Acknowledgments) Leave(identity FollowerIdentity, connection uint64) {
+// RemoveFollower removes a follower whose connection ended, unless the follower already reports on another connection.
+func (a *Acknowledgments) RemoveFollower(identity FollowerIdentity, connection uint64) {
 	a.mutex.Lock()
 	defer a.mutex.Unlock()
 	if held, found := a.followers[identity]; found && held.connection == connection {
@@ -82,27 +82,27 @@ func (a *Acknowledgments) Leave(identity FollowerIdentity, connection uint64) {
 }
 
 func (a *Acknowledgments) stateOf(held *acknowledged) byte {
-	if held.caughtUp && a.now().Sub(held.heard) <= a.liveness {
-		return InSync
+	if held.upToDate && a.now().Sub(held.lastAliveAt) <= a.liveness {
+		return UpToDate
 	}
-	return CatchingUp
+	return Behind
 }
 
-// CountInSync returns the number of followers that are in sync.
-func (a *Acknowledgments) CountInSync() int {
+// CountUpToDate returns the number of followers that are up to date.
+func (a *Acknowledgments) CountUpToDate() int {
 	a.mutex.Lock()
 	defer a.mutex.Unlock()
 	counted := 0
 	for _, held := range a.followers {
-		if a.stateOf(held) == InSync {
+		if a.stateOf(held) == UpToDate {
 			counted++
 		}
 	}
 	return counted
 }
 
-// Ready reports whether enough followers are in sync for a write to start.
-func (a *Acknowledgments) Ready() bool { return a.CountInSync() >= a.required }
+// HasEnoughFollowers reports whether enough followers are up to date for a write to start.
+func (a *Acknowledgments) HasEnoughFollowers() bool { return a.CountUpToDate() >= a.required }
 
 // Confirmed reports whether required followers hold the log through sequence.
 func (a *Acknowledgments) Confirmed(sequence uint64) bool {

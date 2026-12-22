@@ -11,15 +11,15 @@ import (
 
 // Backup copies the newest segment of the directory data into the empty directory to. The directory data
 // can be open in another process, and a failed backup removes the segment's name from to.
-func Backup(data, to string) (Summary, error) { return backupOn(disk{}, disk{}, data, to) }
+func Backup(data, to string) (SegmentSummary, error) { return backupOn(disk{}, disk{}, data, to) }
 
-func backupOn(source, destination fileSystem, data, to string) (Summary, error) {
+func backupOn(source, destination fileSystem, data, to string) (SegmentSummary, error) {
 	existing, err := destination.ReadDirectory(to)
 	if err != nil {
-		return Summary{}, err
+		return SegmentSummary{}, err
 	}
 	if len(existing) > 0 {
-		return Summary{}, fmt.Errorf("%s is not empty", to)
+		return SegmentSummary{}, fmt.Errorf("%s is not empty", to)
 	}
 	// A bad record that bytes follow is damage, and a second read tells it from a read that raced a writer.
 	for attempt := 0; ; attempt++ {
@@ -32,7 +32,7 @@ func backupOn(source, destination fileSystem, data, to string) (Summary, error) 
 
 // backupSegment is one attempt of a backup, a function of its own because its deferred cleanup runs when the
 // attempt ends. It reads at most the size that the segment has when the read starts.
-func backupSegment(source, destination fileSystem, data, to string) (summary Summary, err error) {
+func backupSegment(source, destination fileSystem, data, to string) (summary SegmentSummary, err error) {
 	var segment uint32
 	var segmentFile file
 	// A compaction that removes the segment between the listing and the open sends the backup back to the listing.

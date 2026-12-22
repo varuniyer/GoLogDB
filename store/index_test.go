@@ -35,9 +35,9 @@ func TestIndexMatchesMap(t *testing.T) {
 	}
 	var listed []string
 	live := int64(0)
-	for at := keys.head.next[0]; at != nil; at = at.next[0] {
-		listed = append(listed, at.key)
-		encoded, _ := encodeRecord(0, []change{{key: at.key, value: make([]byte, at.length)}}, 0)
+	for currentNode := keys.head.next[0]; currentNode != nil; currentNode = currentNode.next[0] {
+		listed = append(listed, currentNode.key)
+		encoded, _ := encodeRecord(0, []change{{key: currentNode.key, value: make([]byte, currentNode.length)}}, 0)
 		live += int64(len(encoded) - headerBytes - 8)
 	}
 	expected := make([]string, 0, len(model))

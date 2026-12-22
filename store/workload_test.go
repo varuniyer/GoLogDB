@@ -258,7 +258,7 @@ func TestMain(m *testing.M) {
 		os.Exit(0)
 	}
 	// The low limits make a compaction write many records and make one due in a small workload.
-	groupBytes, compactSlack = 64, 64
+	groupBytes, compactionMinimumExtraBytes = 64, 64
 	os.Exit(m.Run())
 }
 

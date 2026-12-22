@@ -5,7 +5,7 @@ import (
 	"strings"
 )
 
-const levels = 20
+const skipListLevels = 20
 
 // putBytes returns the bytes that encodeRecord writes for a put of a key and a value of a length.
 func putBytes(key string, length uint32) int64 { return int64(len(key)) + int64(length) + 21 }
@@ -30,19 +30,19 @@ type index struct {
 	count     int
 }
 
-func newIndex() index { return index{head: &node{next: make([]*node, levels)}} }
+func newIndex() index { return index{head: &node{next: make([]*node, skipListLevels)}} }
 
-// before returns, for each level, the last node whose key sorts before key.
-func (x *index) before(key string) [levels]*node {
-	var update [levels]*node
-	at := x.head
-	for level := levels - 1; level >= 0; level-- {
-		for at.next[level] != nil && at.next[level].key < key {
-			at = at.next[level]
+// nodesBefore returns, for each level, the last node whose key sorts before key.
+func (x *index) nodesBefore(key string) [skipListLevels]*node {
+	var previousNodes [skipListLevels]*node
+	currentNode := x.head
+	for level := skipListLevels - 1; level >= 0; level-- {
+		for currentNode.next[level] != nil && currentNode.next[level].key < key {
+			currentNode = currentNode.next[level]
 		}
-		update[level] = at
+		previousNodes[level] = currentNode
 	}
-	return update
+	return previousNodes
 }
 
 // prefixEnd returns the key that ends the keys with a prefix, which is the prefix without its trailing
@@ -55,7 +55,7 @@ func prefixEnd(prefix string) (end string, bounded bool) {
 }
 
 // atOrAfter returns the first node whose key is key or sorts after it.
-func (x *index) atOrAfter(key string) *node { return x.before(key)[0].next[0] }
+func (x *index) atOrAfter(key string) *node { return x.nodesBefore(key)[0].next[0] }
 
 func (x *index) find(key string) (*node, bool) {
 	found := x.atOrAfter(key)
@@ -63,16 +63,16 @@ func (x *index) find(key string) (*node, bool) {
 }
 
 func (x *index) set(key string, offset int64, length uint32, version uint64, isCompressed bool) {
-	update := x.before(key)
-	if found := update[0].next[0]; found != nil && found.key == key {
+	previousNodes := x.nodesBefore(key)
+	if found := previousNodes[0].next[0]; found != nil && found.key == key {
 		x.liveBytes += putBytes(key, length) - putBytes(key, found.length)
 		found.offset, found.length, found.isCompressed, found.version = offset, length, isCompressed, version
 		return
 	}
-	added := x.newNode(key, offset, length, version, isCompressed, update[0])
+	added := x.newNode(key, offset, length, version, isCompressed, previousNodes[0])
 	for level := range added.next {
-		added.next[level] = update[level].next[level]
-		update[level].next[level] = added
+		added.next[level] = previousNodes[level].next[level]
+		previousNodes[level].next[level] = added
 	}
 	if added.next[0] != nil {
 		added.next[0].previous = added
@@ -82,7 +82,7 @@ func (x *index) set(key string, offset int64, length uint32, version uint64, isC
 // newNode returns a node of a random height for a key that sorts after previous, and counts the node in the index.
 func (x *index) newNode(key string, offset int64, length uint32, version uint64, isCompressed bool, previous *node) *node {
 	height := 1
-	for height < levels && rand.Uint32()&3 == 0 {
+	for height < skipListLevels && rand.Uint32()&3 == 0 {
 		height++
 	}
 	x.liveBytes += putBytes(key, length)
@@ -91,46 +91,46 @@ func (x *index) newNode(key string, offset int64, length uint32, version uint64,
 }
 
 func (x *index) remove(key string) {
-	update := x.before(key)
-	found := update[0].next[0]
+	previousNodes := x.nodesBefore(key)
+	found := previousNodes[0].next[0]
 	if found == nil || found.key != key {
 		return
 	}
 	for level := range found.next {
-		update[level].next[level] = found.next[level]
+		previousNodes[level].next[level] = found.next[level]
 	}
 	if found.next[0] != nil {
-		found.next[0].previous = update[0]
+		found.next[0].previous = previousNodes[0]
 	}
 	x.liveBytes -= putBytes(key, found.length)
 	x.count--
 }
 
-// A builder appends keys that arrive in increasing order to an empty index, which links each node after the
+// A sortedIndexBuilder appends keys that arrive in increasing order to an empty index, which links each node after the
 // last one without a search.
-type builder struct {
-	keys  *index
-	tails [levels]*node
-	last  *node
+type sortedIndexBuilder struct {
+	keys        *index
+	lastOnLevel [skipListLevels]*node
+	last        *node
 }
 
-func newBuilder(keys *index) *builder {
-	b := &builder{keys: keys, last: keys.head}
-	for level := range b.tails {
-		b.tails[level] = keys.head
+func newSortedIndexBuilder(keys *index) *sortedIndexBuilder {
+	b := &sortedIndexBuilder{keys: keys, last: keys.head}
+	for level := range b.lastOnLevel {
+		b.lastOnLevel[level] = keys.head
 	}
 	return b
 }
 
 // add appends a key and reports false for a key that sorts at or before the last one.
-func (b *builder) add(key string, offset int64, length uint32, version uint64, isCompressed bool) bool {
+func (b *sortedIndexBuilder) add(key string, offset int64, length uint32, version uint64, isCompressed bool) bool {
 	if b.last != b.keys.head && key <= b.last.key {
 		return false
 	}
 	added := b.keys.newNode(key, offset, length, version, isCompressed, b.last)
 	for level := range added.next {
-		b.tails[level].next[level] = added
-		b.tails[level] = added
+		b.lastOnLevel[level].next[level] = added
+		b.lastOnLevel[level] = added
 	}
 	b.last = added
 	return true

@@ -128,8 +128,8 @@ var validLog = sync.OnceValue(func() []byte {
 	if err := s.Update(func(tx *Transaction) error { return tx.SetCompressionDictionary(1, dictionary) }); err != nil {
 		panic(err)
 	}
-	defer func(slack int64) { compactSlack = slack }(compactSlack)
-	compactSlack = 1 << 40
+	defer func(slack int64) { compactionMinimumExtraBytes = slack }(compactionMinimumExtraBytes)
+	compactionMinimumExtraBytes = 1 << 40
 	for _, st := range workload(7) {
 		if st.name == "commit" {
 			if err := commitStep(s, st); err != nil && err != errCondition {

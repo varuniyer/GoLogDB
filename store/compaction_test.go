@@ -90,8 +90,8 @@ func TestCompactKeepsTheSequenceNumberOfAnEmptyStore(t *testing.T) {
 }
 
 func TestCompactIfDueCompactsOnceTheLogOutgrowsItsLiveRecords(t *testing.T) {
-	defer func(slack int64) { compactSlack = slack }(compactSlack)
-	compactSlack = 1000
+	defer func(slack int64) { compactionMinimumExtraBytes = slack }(compactionMinimumExtraBytes)
+	compactionMinimumExtraBytes = 1000
 	directory := t.TempDir()
 	s, err := Open(directory)
 	if err != nil {

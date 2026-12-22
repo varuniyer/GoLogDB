@@ -22,8 +22,8 @@ func (t *Transaction) changedSince(start, end string, bounded bool, since uint64
 		return true, nil
 	}
 	for _, listed := range []*index{&t.store.keys, &t.store.deleted.keys} {
-		for at := listed.atOrAfter(start); at != nil && (!bounded || at.key < end); at = at.next[0] {
-			if at.version > since {
+		for currentNode := listed.atOrAfter(start); currentNode != nil && (!bounded || currentNode.key < end); currentNode = currentNode.next[0] {
+			if currentNode.version > since {
 				return true, nil
 			}
 			if *scanned++; *scanned > maxScannedKeys {
@@ -38,6 +38,6 @@ func (t *Transaction) changedSince(start, end string, bounded bool, since uint64
 		}
 		t.changedKeys = &changed
 	}
-	at := t.changedKeys.atOrAfter(start)
-	return at != nil && (!bounded || at.key < end), nil
+	currentNode := t.changedKeys.atOrAfter(start)
+	return currentNode != nil && (!bounded || currentNode.key < end), nil
 }

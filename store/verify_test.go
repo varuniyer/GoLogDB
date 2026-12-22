@@ -37,7 +37,7 @@ func compactedLog(t *testing.T) (uint32, []byte) {
 	return 0, nil
 }
 
-func verifyBytes(segment uint32, log []byte) (Summary, error) {
+func verifyBytes(segment uint32, log []byte) (SegmentSummary, error) {
 	return verifyOn(newMemoryFileSystem(map[string][]byte{fmt.Sprintf("%08d.log", segment): log}), "d")
 }
 

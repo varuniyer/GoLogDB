@@ -27,25 +27,25 @@ func (r Reader) MultiGet(keys [][]byte) (entries []Entry, missing [][]byte, err 
 // appends are the bytes that Get returns. A failed read or a damaged value returns the error and dst
 // as it was.
 func (r Reader) AppendValue(dst, key []byte) (extended []byte, version uint64, found bool, err error) {
-	at, found := r.store.keys.find(string(key))
+	currentNode, found := r.store.keys.find(string(key))
 	if !found {
 		return dst, 0, false, nil
 	}
-	extended, err = r.store.appendValue(dst, at)
-	return extended, at.version, true, err
+	extended, err = r.store.appendValue(dst, currentNode)
+	return extended, currentNode.version, true, err
 }
 
 // AppendValueIfVersionDiffers does what AppendValue does, except that it returns dst unchanged when
 // the key's version equals the caller's, so a caller that holds that version's value reads only the
 // version from the index.
 func (r Reader) AppendValueIfVersionDiffers(dst, key []byte, version uint64) (extended []byte, current uint64, found bool, err error) {
-	at, found := r.store.keys.find(string(key))
+	currentNode, found := r.store.keys.find(string(key))
 	if !found {
 		return dst, 0, false, nil
 	}
-	if at.version == version {
-		return dst, at.version, true, nil
+	if currentNode.version == version {
+		return dst, currentNode.version, true, nil
 	}
-	extended, err = r.store.appendValue(dst, at)
-	return extended, at.version, true, err
+	extended, err = r.store.appendValue(dst, currentNode)
+	return extended, currentNode.version, true, err
 }

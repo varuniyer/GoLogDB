@@ -34,13 +34,13 @@ type submission struct {
 	through uint64
 }
 
-// commitGroups runs without end. It collects submissions for store.GroupWindow from the first one, or
+// commitGroups runs without end. It collects submissions for store.GroupCommitWait from the first one, or
 // until they hold groupBytes, and commits them together, so their writes share the commit's syncs.
 func (s *server) commitGroups() {
 	for {
 		group := []*submission{<-s.pending}
 		size := group[0].size
-		timer := time.NewTimer(store.GroupWindow)
+		timer := time.NewTimer(store.GroupCommitWait)
 	collect:
 		for size < s.limits.groupBytes {
 			select {

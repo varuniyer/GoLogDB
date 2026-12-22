@@ -34,7 +34,7 @@ func (s *server) stream(r *request, followed *followerConnection) []byte {
 		return refusal(err)
 	}
 	if followed.reporting {
-		acknowledgments.Heard(followed.identity, followed.connection)
+		acknowledgments.RecordAlive(followed.identity, followed.connection)
 	}
 	reply := binary.BigEndian.AppendUint32([]byte{statusOK, read.State}, read.Segment)
 	reply = binary.BigEndian.AppendUint64(binary.BigEndian.AppendUint64(reply, uint64(read.Size)), read.Sequence)
@@ -42,7 +42,7 @@ func (s *server) stream(r *request, followed *followerConnection) []byte {
 	if r.operation == operationStreamSynchronous {
 		var required, counted int
 		if acknowledgments != nil {
-			required, counted = acknowledgments.Required(), acknowledgments.CountInSync()
+			required, counted = acknowledgments.Required(), acknowledgments.CountUpToDate()
 		}
 		reply = binary.BigEndian.AppendUint32(binary.BigEndian.AppendUint32(append(reply, state), uint32(required)), uint32(counted))
 	}
@@ -59,7 +59,7 @@ type followerConnection struct {
 
 func (c *followerConnection) leave(s *server) {
 	if c.reporting {
-		s.acknowledgments.Load().Leave(c.identity, c.connection)
+		s.acknowledgments.Load().RemoveFollower(c.identity, c.connection)
 	}
 }
 

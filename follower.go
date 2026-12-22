@@ -66,8 +66,8 @@ func promoteRefusals(state synchronousState, found bool, sequence uint64, primar
 	switch {
 	case !found:
 		reasons = append(reasons, "the follower holds no "+synchronousStateFile+" file")
-	case state.state != store.InSync:
-		reasons = append(reasons, fmt.Sprintf("the primary last reported the follower as state %d, and state %d is in sync", state.state, store.InSync))
+	case state.state != store.UpToDate:
+		reasons = append(reasons, fmt.Sprintf("the primary last reported the follower as state %d, and state %d is up to date", state.state, store.UpToDate))
 	case state.required == 0:
 		reasons = append(reasons, "the primary's writes waited for no follower")
 	}
@@ -373,7 +373,7 @@ func (f *follower) ask(call func([]byte, uint32) ([]byte, error), segment uint32
 	if f.synchronous {
 		received.synchronous = synchronousState{state: parsed.byte(), required: parsed.uint32(), counted: parsed.uint32(), sequence: stored}
 	}
-	if !parsed.whole || len(parsed.rest) > 0 || received.state > store.LogDiverged || received.synchronous.state > store.InSync {
+	if !parsed.whole || len(parsed.rest) > 0 || received.state > store.LogDiverged || received.synchronous.state > store.UpToDate {
 		return answer{}, errors.New("the primary sent a stream reply of another shape than the protocol's")
 	}
 	if f.synchronous {

@@ -10,7 +10,7 @@ import (
 )
 
 func TestPromoteRefusalsFollowTheStateTheSequencesAndTheCount(t *testing.T) {
-	inSync := synchronousState{state: store.InSync, required: 1, counted: 1}
+	upToDate := synchronousState{state: store.UpToDate, required: 1, counted: 1}
 	five, nine := uint64(5), uint64(9)
 	for name, c := range map[string]struct {
 		state    synchronousState
@@ -20,16 +20,16 @@ func TestPromoteRefusalsFollowTheStateTheSequencesAndTheCount(t *testing.T) {
 		others   []uint64
 		want     int
 	}{
-		"in sync with nothing else known":    {inSync, true, 5, nil, nil, 0},
+		"up to date with nothing else known": {upToDate, true, 5, nil, nil, 0},
 		"no state file":                      {synchronousState{}, false, 5, nil, nil, 1},
-		"catching up":                        {synchronousState{state: store.CatchingUp, required: 1, counted: 1}, true, 5, nil, nil, 1},
-		"a primary that waited for nobody":   {synchronousState{state: store.InSync}, true, 5, nil, nil, 1},
-		"the primary's sequence is held":     {inSync, true, 5, &five, nil, 0},
-		"the primary's sequence is above":    {inSync, true, 5, &nine, nil, 1},
-		"counted above required, none given": {synchronousState{state: store.InSync, required: 1, counted: 2}, true, 5, nil, nil, 1},
-		"counted above required, one given":  {synchronousState{state: store.InSync, required: 1, counted: 2}, true, 5, nil, []uint64{4}, 0},
-		"another follower is above":          {synchronousState{state: store.InSync, required: 1, counted: 2}, true, 5, nil, []uint64{9}, 1},
-		"three counted for two":              {synchronousState{state: store.InSync, required: 2, counted: 3}, true, 5, nil, []uint64{5}, 0},
+		"behind":                             {synchronousState{state: store.Behind, required: 1, counted: 1}, true, 5, nil, nil, 1},
+		"a primary that waited for nobody":   {synchronousState{state: store.UpToDate}, true, 5, nil, nil, 1},
+		"the primary's sequence is held":     {upToDate, true, 5, &five, nil, 0},
+		"the primary's sequence is above":    {upToDate, true, 5, &nine, nil, 1},
+		"counted above required, none given": {synchronousState{state: store.UpToDate, required: 1, counted: 2}, true, 5, nil, nil, 1},
+		"counted above required, one given":  {synchronousState{state: store.UpToDate, required: 1, counted: 2}, true, 5, nil, []uint64{4}, 0},
+		"another follower is above":          {synchronousState{state: store.UpToDate, required: 1, counted: 2}, true, 5, nil, []uint64{9}, 1},
+		"three counted for two":              {synchronousState{state: store.UpToDate, required: 2, counted: 3}, true, 5, nil, []uint64{5}, 0},
 	} {
 		if got := promoteRefusals(c.state, c.found, c.sequence, c.primary, c.others); len(got) != c.want {
 			t.Errorf("%s: %d reasons, %q", name, len(got), got)
@@ -68,7 +68,7 @@ func TestPromoteTakesTheSequencesThatItIsGiven(t *testing.T) {
 		arguments []string
 		promoted  bool
 	}{
-		"in sync":                     {"2 1 1 0\n", nil, true},
+		"up to date":                  {"2 1 1 0\n", nil, true},
 		"a state file that is absent": {"", nil, false},
 		"an old primary above":        {"2 1 1 0\n", []string{"-primary-sequence", "3"}, false},
 		"an old primary held":         {"2 1 1 0\n", []string{"-primary-sequence", "0"}, true},

@@ -51,7 +51,7 @@ func (creator) Create(p *properties.Properties) (ycsb.DB, error) {
 func (d *db) commitGroups() {
 	for {
 		group := []pendingWrite{<-d.pending}
-		timer := time.NewTimer(store.GroupWindow)
+		timer := time.NewTimer(store.GroupCommitWait)
 	collect:
 		for {
 			select {

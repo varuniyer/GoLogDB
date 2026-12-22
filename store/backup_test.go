@@ -11,7 +11,7 @@ import (
 
 // backedUp runs a backup on a memory disk that holds a segment, into an empty memory disk, and
 // returns the destination's files.
-func backedUp(segment uint32, log []byte) (Summary, map[string][]byte, error) {
+func backedUp(segment uint32, log []byte) (SegmentSummary, map[string][]byte, error) {
 	destination := newMemoryFileSystem(nil)
 	summary, err := backupOn(newMemoryFileSystem(map[string][]byte{fmt.Sprintf("%08d.log", segment): log}), destination, "d", "b")
 	return summary, destination.volatile(), err

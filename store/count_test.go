@@ -63,7 +63,7 @@ func TestGroupedCountsMatchAMap(t *testing.T) {
 				byLength[key[:min(length, len(key))]]++
 			}
 		}
-		listed := func(groups []Group) map[string]int {
+		listed := func(groups []PrefixCount) map[string]int {
 			counts := map[string]int{}
 			for i, group := range groups {
 				if i > 0 && bytes.Compare(groups[i-1].Key, group.Key) >= 0 {

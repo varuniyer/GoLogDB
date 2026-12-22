@@ -36,7 +36,7 @@ func writerStep(i int) step {
 // each commit's number once the store acknowledges it, and requests a compaction every 100 commits.
 // It prints a line before and after its open and around each requested compaction.
 func writer(directory, backups string) {
-	groupBytes, compactSlack = 8192, 1<<20
+	groupBytes, compactionMinimumExtraBytes = 8192, 1<<20
 	var files fileSystem = disk{}
 	if os.Getenv("GOLOGDB_WRITER_SYNC_DOES_NOTHING") != "" {
 		// A store whose sync does nothing is the control, which the power-cut tests must fail.

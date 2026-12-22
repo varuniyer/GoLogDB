@@ -43,9 +43,9 @@ The guarantee covers acknowledged writes: every write that the primary answered 
 
 ### Counting Followers
 
-The primary counts distinct follower identities, so a follower that reconnects before its old connection times out counts once. A follower is in sync after it reported the primary's sequence number on its current connection, and it stays in sync while its requests arrive within 10 seconds of each other, twice the stream wait. Each report replaces the follower's earlier number, so a follower with a replaced disk counts only the commits that it holds again. A primary that starts in this mode has no followers in sync and answers status 10 to every write until N followers caught up. `-synchronous-followers` refuses a follower's command line (see [Server](server.md) for its other requirement). The number changes only by restarting the primary.
+The primary counts distinct follower identities, so a follower that reconnects before its old connection times out counts once. A follower is up to date after it reported the primary's sequence number on its current connection, and it stays up to date while its requests arrive within 10 seconds of each other, twice the stream wait. Each report replaces the follower's earlier number, so a follower with a replaced disk counts only the commits that it holds again. A primary that starts in this mode has no followers up to date and answers status 10 to every write until N followers caught up. `-synchronous-followers` refuses a follower's command line (see [Server](server.md) for its other requirement). The number changes only by restarting the primary.
 
-The primary logs once a minute how many followers are in sync and the sequence number that each reported.
+The primary logs once a minute how many followers are up to date and the sequence number that each reported.
 
 ### Statuses
 
@@ -81,7 +81,7 @@ A follower that counts for the primary's writes (see [Protocol](protocol.md), op
 
 Promotion is manual. A promoted follower holds the primary's commits through its own sequence number, and every commit above that number is lost. The command prints that warning. A promoted server gives a lost commit's sequence number to another write, so a client's condition for a version can hold for a different value than the one it read, and a condition for a value holds only for the bytes that the client names.
 
-`gologdb promote` refuses a promotion in which an acknowledged write may be lost, and `-accept-loss` promotes anyway. It refuses when `synchronous-state` is missing, when the primary last reported the follower as catching up or not counted, and when the primary's writes waited for no follower. `-primary-sequence S` and `-primary-data DIRECTORY` give the old primary's sequence number, the second by the number that `gologdb verify` prints for the directory, and the command refuses a follower below it. When the primary counted more followers than its writes waited for, `-other-sequences A,B` gives the other followers' sequence numbers. The command then refuses when fewer than the difference were given or when one is above the follower's own (see [Choosing a Follower After the Primary Fails](#choosing-a-follower-after-the-primary-fails)).
+`gologdb promote` refuses a promotion in which an acknowledged write may be lost, and `-accept-loss` promotes anyway. It refuses when `synchronous-state` is missing, when the primary last reported the follower as behind or not counted, and when the primary's writes waited for no follower. `-primary-sequence S` and `-primary-data DIRECTORY` give the old primary's sequence number, the second by the number that `gologdb verify` prints for the directory, and the command refuses a follower below it. When the primary counted more followers than its writes waited for, `-other-sequences A,B` gives the other followers' sequence numbers. The command then refuses when fewer than the difference were given or when one is above the follower's own (see [Choosing a Follower After the Primary Fails](#choosing-a-follower-after-the-primary-fails)).
 
 ## Two Primaries
 

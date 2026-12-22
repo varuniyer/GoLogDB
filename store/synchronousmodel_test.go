@@ -483,8 +483,8 @@ func promotedHolds(x *run, m eventState, subset []int) error {
 // the highest sequence among each set of F - N + 1 followers. Promoting one fixed follower of two with N equal to 1
 // loses an acknowledged commit under some schedule.
 func TestTheSelectionRulePromotesAFollowerThatHoldsEveryAcknowledgedWrite(t *testing.T) {
-	for _, shape := range [][2]int{{2, 1}, {3, 2}, {3, 1}} {
-		followers, required := shape[0], shape[1]
+	for _, followerCounts := range [][2]int{{2, 1}, {3, 2}, {3, 1}} {
+		followers, required := followerCounts[0], followerCounts[1]
 		for _, s := range schedules(5) {
 			x := newRun(t, followers, required, reportAfterAppend, s, func(m *memoryFileSystem) fileSystem { return m })
 			x.work(workload(5))

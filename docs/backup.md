@@ -10,9 +10,9 @@ A backup holds every commit that the store acknowledged before the read began (s
 
 ## Go Functions
 
-`store.Backup(data, to)` takes the directory `data` of a store and an existing empty directory `to`, and returns a `Summary`. It writes `NNNNNNNN.log.tmp` in `to` with mode 0600 and reads at most the bytes that the segment holds when the read starts. It cuts the file at the last marker, syncs it, verifies it, renames it to the segment's name, and syncs `to`. A failure removes the temporary file and the segment's name from `to`.
+`store.Backup(data, to)` takes the directory `data` of a store and an existing empty directory `to`, and returns a `SegmentSummary`. It writes `NNNNNNNN.log.tmp` in `to` with mode 0600 and reads at most the bytes that the segment holds when the read starts. It cuts the file at the last marker, syncs it, verifies it, renames it to the segment's name, and syncs `to`. A failure removes the temporary file and the segment's name from `to`.
 
-`store.Verify(directory)` returns a `Summary` for a directory that holds one whole segment. It returns an error for a segment that damage or an unfinished commit leaves, and for a directory that holds another number of segments.
+`store.Verify(directory)` returns a `SegmentSummary` for a directory that holds one whole segment. It returns an error for a segment that damage or an unfinished commit leaves, and for a directory that holds another number of segments.
 
 ## Commands
 

@@ -8,8 +8,8 @@ import (
 	"time"
 )
 
-// GroupWindow is how long a committer that shares one commit among concurrent writers collects writes after the first.
-const GroupWindow = 2 * time.Millisecond
+// GroupCommitWait is how long a committer that shares one commit among concurrent writers collects writes after the first.
+const GroupCommitWait = 2 * time.Millisecond
 
 // A Transaction collects the changes of one commit and reads them back. latest maps each changed key
 // to the place of its last change. changedKeys holds the same keys in order once a range check needs them.
@@ -35,11 +35,11 @@ func (t *Transaction) Version(key []byte) (version uint64, found bool) {
 	if at, changed := t.latest[string(key)]; changed {
 		return t.changes[at].version, !t.changes[at].isDelete
 	}
-	at, found := t.store.keys.find(string(key))
+	currentNode, found := t.store.keys.find(string(key))
 	if !found {
 		return 0, false
 	}
-	return at.version, true
+	return currentNode.version, true
 }
 
 // Sequence returns the commit's last sequence number, which is the version of each key that it

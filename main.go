@@ -118,7 +118,7 @@ func main() {
 	followName := flag.String("follow-name", replicationName, "The follower logs in to the primary with this credential name.")
 	followPasswordFile := flag.String("follow-password-file", "", "This file holds the follower's password in its first line, and its mode grants access to its owner alone.")
 	followCertificateAuthorityFile := flag.String("follow-certificate-authority-file", "", "This file holds the certificates in PEM that the follower trusts for the primary, in place of the system's.")
-	synchronousFollowers := flag.Int("synchronous-followers", 0, "The primary answers a write only after this many followers hold it, at least 1, and it answers the status Too Few Followers while fewer are in sync.")
+	synchronousFollowers := flag.Int("synchronous-followers", 0, "The primary answers a write only after this many followers hold it, at least 1, and it answers the status Too Few Followers while fewer are up to date.")
 	synchronousTimeout := flag.Duration("synchronous-timeout", defaultSynchronousTimeout, "The primary answers the status Unconfirmed to a committed write when fewer than the required followers confirm it within this time.")
 	followSynchronous := flag.Bool("follow-synchronous", false, "The follower tells the primary which sequence number it has synced, so the primary counts it for the writes that wait for followers.")
 	compressMinimum := flag.Int("compress-minimum-bytes", 256, "The server compresses each value of at least this many bytes when it commits it.")

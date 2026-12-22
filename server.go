@@ -149,17 +149,17 @@ func (s *server) waitForFollowers(required int) {
 func (s *server) logFollowers() {
 	for range time.Tick(time.Minute) {
 		acknowledgments := s.acknowledgments.Load()
-		log.Printf("%d of the %d followers that writes wait for are in sync, and the followers reported the sequence numbers %v.",
-			acknowledgments.CountInSync(), acknowledgments.Required(), acknowledgments.Sequences())
+		log.Printf("%d of the %d followers that writes wait for are up to date, and the followers reported the sequence numbers %v.",
+			acknowledgments.CountUpToDate(), acknowledgments.Required(), acknowledgments.Sequences())
 	}
 }
 
 // submit queues a submission and waits for its commit, and with synchronous followers it answers the status Too Few
-// Followers before the commit when fewer than the required followers are in sync, and the status Unconfirmed after it
+// Followers before the commit when fewer than the required followers are up to date, and the status Unconfirmed after it
 // when the required followers do not confirm the commit within the timeout.
 func (s *server) submit(submitted *submission) {
 	acknowledgments := s.acknowledgments.Load()
-	if acknowledgments != nil && !acknowledgments.Ready() {
+	if acknowledgments != nil && !acknowledgments.HasEnoughFollowers() {
 		for _, queued := range submitted.writes {
 			queued.reply = []byte{statusTooFewFollowers}
 		}
@@ -489,7 +489,7 @@ func (s *server) read(r *request, from *credential, buffer []byte) (reply []byte
 			reply = binary.BigEndian.AppendUint64(reply, reader.CommittedSequence())
 		case operationCount:
 			prefix := from.stored(r.key)
-			var groups []store.Group
+			var groups []store.PrefixCount
 			switch r.grouping {
 			case groupingNone:
 				reply = binary.BigEndian.AppendUint64(reply, uint64(reader.Count(prefix)))

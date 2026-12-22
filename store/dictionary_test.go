@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-// jsonLike returns n bytes of one JSON-like record shape with the number i in each field, so values of
+// jsonLike returns n bytes of one JSON-like record layout with the number i in each field, so values of
 // different i resemble each other.
 func jsonLike(i, n int) []byte {
 	record := fmt.Sprintf(`{"id":%d,"status":"active","owner":"user%d@example.org","labels":["alpha","beta","gamma"],"note":"measurement %d finished"},`, i, i%7, i)
@@ -24,11 +24,11 @@ func setDictionary(t testing.TB, s *Store, number uint32, dictionary []byte) err
 // headerOf returns the dictionary number that a stored value names.
 func headerOf(t testing.TB, s *Store, key string) uint32 {
 	t.Helper()
-	at, found := s.keys.find(key)
-	if !found || !at.isCompressed {
+	currentNode, found := s.keys.find(key)
+	if !found || !currentNode.isCompressed {
 		t.Fatalf("%q is not a compressed value", key)
 	}
-	stored, err := s.appendStored(nil, at)
+	stored, err := s.appendStored(nil, currentNode)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -164,8 +164,8 @@ func TestDamagedDictionaryFailsEveryValueThatNamesIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	put(t, s, "a", jsonLike(3, 500))
-	at := s.keys.mustFind(dictionaryKey(1))
-	for offset := at.offset; offset < at.offset+int64(at.length); offset++ {
+	currentNode := s.keys.mustFind(dictionaryKey(1))
+	for offset := currentNode.offset; offset < currentNode.offset+int64(currentNode.length); offset++ {
 		for bit := range 8 {
 			damagedMemory := newMemoryFileSystem(memory.volatile())
 			cold, err := openOn(damagedMemory, "d")
@@ -176,7 +176,7 @@ func TestDamagedDictionaryFailsEveryValueThatNamesIt(t *testing.T) {
 			damagedMemory.names["00000000.log"].data[offset] ^= 1 << bit
 			damagedMemory.mu.Unlock()
 			if value, _, _, err := getFrom(cold, "a"); err == nil {
-				t.Fatalf("flipping bit %d of byte %d of the dictionary left a read that returned %d bytes", bit, offset-at.offset, len(value))
+				t.Fatalf("flipping bit %d of byte %d of the dictionary left a read that returned %d bytes", bit, offset-currentNode.offset, len(value))
 			}
 		}
 	}

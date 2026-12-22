@@ -23,7 +23,7 @@ func waitForRequests(t *testing.T, p *scriptedPrimary, count int) []request {
 }
 
 func TestASynchronousFollowerSendsItsIdentityAndRecordsTheReportedState(t *testing.T) {
-	reported := []byte{store.InSync, 0, 0, 0, 1, 0, 0, 0, 1}
+	reported := []byte{store.UpToDate, 0, 0, 0, 1, 0, 0, 0, 1}
 	var mutex sync.Mutex
 	primary := startScriptedPrimary(t, func(request) []byte {
 		mutex.Lock()
@@ -37,15 +37,15 @@ func TestASynchronousFollowerSendsItsIdentityAndRecordsTheReportedState(t *testi
 		t.Fatalf("the first request is operation %d with identity %x and sequence %d", got[0].operation, got[0].identity, got[0].storedSequence)
 	}
 	state, found, err := readSynchronousState(directory)
-	if err != nil || !found || state != (synchronousState{state: store.InSync, required: 1, counted: 1}) {
+	if err != nil || !found || state != (synchronousState{state: store.UpToDate, required: 1, counted: 1}) {
 		t.Fatalf("the state file holds %v, %v, %v", state, found, err)
 	}
 	// A change of the reported state replaces the file.
 	mutex.Lock()
-	reported = []byte{store.CatchingUp, 0, 0, 0, 1, 0, 0, 0, 0}
+	reported = []byte{store.Behind, 0, 0, 0, 1, 0, 0, 0, 0}
 	mutex.Unlock()
 	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
-		if state, _, _ := readSynchronousState(directory); state.state == store.CatchingUp {
+		if state, _, _ := readSynchronousState(directory); state.state == store.Behind {
 			if state.counted != 0 || state.required != 1 {
 				t.Fatalf("the state file holds %v after the change", state)
 			}
@@ -86,7 +86,7 @@ func TestASynchronousFollowerRefusesAReplyThatLacksTheThreeFields(t *testing.T) 
 	}
 }
 
-func TestASynchronousFollowerRefusesAStateAboveInSync(t *testing.T) {
+func TestASynchronousFollowerRefusesAStateAboveUpToDate(t *testing.T) {
 	primary := startScriptedPrimary(t, func(request) []byte { return streamAnswer(0, 3, 0, 0, 0, 1, 0, 0, 0, 1) })
 	directory := t.TempDir()
 	startFollowerOf(t, directory, primary.address, "", true)

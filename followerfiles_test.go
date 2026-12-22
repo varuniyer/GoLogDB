@@ -69,7 +69,7 @@ func TestTheStateRoundTripsAndRejectsOtherContent(t *testing.T) {
 		"a count over 32 bits": "2 4294967296 1 5\n",
 		"a second line":        "2 1 1 5\n2 1 1 5\n",
 		"no line end":          "2 1 1 5",
-		"text":                 "in sync\n",
+		"text":                 "up to date\n",
 	} {
 		if err := os.WriteFile(filepath.Join(directory, synchronousStateFile), []byte(content), 0o600); err != nil {
 			t.Fatal(err)
