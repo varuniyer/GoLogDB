@@ -12,8 +12,8 @@ import (
 	"testing"
 )
 
-// openedBothWays opens copies of files by the index snapshot and by a replay of the whole data log, requires the two
-// states and their contents to be equal, and reports whether the first open used the snapshot.
+// openedBothWays opens copies of files by the index file and by a replay of the whole data log, requires the two
+// states and their contents to be equal, and reports whether the first open used the index file.
 func openedBothWays(t *testing.T, files map[string][]byte) bool {
 	t.Helper()
 	indexed, err := openWith(newMemFS(files), "d", true)
@@ -37,7 +37,7 @@ func openedBothWays(t *testing.T, files map[string][]byte) bool {
 	return indexed.covered > 0
 }
 
-// closedCopy opens a copy of files, closes it so that it writes its index snapshot, and returns the files that result.
+// closedCopy opens a copy of files, closes it so that it writes its index file, and returns the files that result.
 func closedCopy(t *testing.T, files map[string][]byte) map[string][]byte {
 	t.Helper()
 	memory := newMemFS(files)
@@ -80,9 +80,9 @@ func smallStore(t *testing.T) map[string][]byte {
 	return memory.volatile()
 }
 
-// TestIndexSnapshotOpenEqualsReplay opens the disk after each step of the workloads and after a close that writes a
-// snapshot of it, by the snapshot and by replay, and requires equal states.
-func TestIndexSnapshotOpenEqualsReplay(t *testing.T) {
+// TestIndexFileOpenEqualsReplay opens the disk after each step of the workloads and after a close that writes an
+// index file of it, by the index file and by replay, and requires equal states.
+func TestIndexFileOpenEqualsReplay(t *testing.T) {
 	used, opens := 0, 0
 	for seed := uint64(1); seed <= 3; seed++ {
 		memory := newMemFS(nil)
@@ -103,14 +103,14 @@ func TestIndexSnapshotOpenEqualsReplay(t *testing.T) {
 		}
 	}
 	if used < opens/3 {
-		t.Errorf("only %d of %d opens used a snapshot", used, opens)
+		t.Errorf("only %d of %d opens used an index file", used, opens)
 	}
-	t.Logf("%d of %d opens used a snapshot and equaled a replay.", used, opens)
+	t.Logf("%d of %d opens used an index file and equaled a replay.", used, opens)
 }
 
-// TestIndexSnapshotWithATail pairs the snapshot of an earlier state with the log of a later one, so Open reads the
-// keys from the snapshot and the commits after its covered position from the log.
-func TestIndexSnapshotWithATail(t *testing.T) {
+// TestIndexFileWithATail pairs the index file of an earlier state with the log of a later one, so Open reads the
+// keys from the index file and the commits after its covered position from the log.
+func TestIndexFileWithATail(t *testing.T) {
 	memory := newMemFS(nil)
 	s, err := openOn(memory, "d")
 	if err != nil {
@@ -133,20 +133,20 @@ func TestIndexSnapshotWithATail(t *testing.T) {
 		t.Fatal(err)
 	}
 	if int(indexed.covered) != covered || indexed.size <= indexed.covered {
-		t.Fatalf("the open covered %d bytes of a log of %d, and the snapshot covers %d", indexed.covered, indexed.size, covered)
+		t.Fatalf("the open covered %d bytes of a log of %d, and the index file covers %d", indexed.covered, indexed.size, covered)
 	}
 	if !openedBothWays(t, files) {
-		t.Fatal("the open did not use the snapshot")
+		t.Fatal("the open did not use the index file")
 	}
 }
 
-// TestIndexSnapshotThatIsTornOrDamagedFallsBackToReplay cuts the snapshot at each length and changes each of its
+// TestIndexFileThatIsTornOrDamagedFallsBackToReplay cuts the index file at each length and changes each of its
 // bytes, and requires an Open that replays the log, holds the log's contents, and writes nothing wrong.
-func TestIndexSnapshotThatIsTornOrDamagedFallsBackToReplay(t *testing.T) {
+func TestIndexFileThatIsTornOrDamagedFallsBackToReplay(t *testing.T) {
 	files := smallStore(t)
 	index := files["00000000"+indexFileSuffix]
 	if len(index) == 0 || !openedBothWays(t, files) {
-		t.Fatal("the store left no usable snapshot")
+		t.Fatal("the store left no usable index file")
 	}
 	with := func(changed []byte) map[string][]byte {
 		copied := maps.Clone(files)
@@ -155,22 +155,22 @@ func TestIndexSnapshotThatIsTornOrDamagedFallsBackToReplay(t *testing.T) {
 	}
 	for length := range len(index) {
 		if openedBothWays(t, with(index[:length])) {
-			t.Fatalf("a snapshot cut to %d of %d bytes was used", length, len(index))
+			t.Fatalf("an index file cut to %d of %d bytes was used", length, len(index))
 		}
 	}
 	for at := range index {
 		changed := bytes.Clone(index)
 		changed[at] ^= 0xff
 		if openedBothWays(t, with(changed)) {
-			t.Fatalf("a snapshot with byte %d of %d changed was used", at, len(index))
+			t.Fatalf("an index file with byte %d of %d changed was used", at, len(index))
 		}
 	}
 	if openedBothWays(t, with(append(bytes.Clone(index), 0))) {
-		t.Fatal("a snapshot with a byte after its last record was used")
+		t.Fatal("an index file with a byte after its last record was used")
 	}
 }
 
-// recordsOf splits the bytes of an index snapshot into its records.
+// recordsOf splits the bytes of an index file into its records.
 func recordsOf(t *testing.T, index []byte) [][]byte {
 	t.Helper()
 	var records [][]byte
@@ -182,7 +182,7 @@ func recordsOf(t *testing.T, index []byte) [][]byte {
 	return records
 }
 
-// rechained joins payloads into an index snapshot of a segment whose records carry valid headers.
+// rechained joins payloads into an index file of a segment whose records carry valid headers.
 func rechained(segment uint32, payloads [][]byte) []byte {
 	var joined []byte
 	chain := segment
@@ -194,9 +194,9 @@ func rechained(segment uint32, payloads [][]byte) []byte {
 	return joined
 }
 
-// TestIndexSnapshotThatLiesFallsBackToReplay gives Open snapshots whose records are whole and whose headers hold
+// TestIndexFileThatLiesFallsBackToReplay gives Open index files whose records are whole and whose headers hold
 // valid checksums, but whose content describes another log.
-func TestIndexSnapshotThatLiesFallsBackToReplay(t *testing.T) {
+func TestIndexFileThatLiesFallsBackToReplay(t *testing.T) {
 	files := smallStore(t)
 	name := "00000000" + indexFileSuffix
 	records := recordsOf(t, files[name])
@@ -236,14 +236,14 @@ func TestIndexSnapshotThatLiesFallsBackToReplay(t *testing.T) {
 	cases["a chunk that repeats"] = map[string][]byte{"00000000.log": files["00000000.log"], name: rechained(0, append(slices.Clone(payloads), payloads[1]))}
 	for label, held := range cases {
 		if openedBothWays(t, held) {
-			t.Errorf("a snapshot with %s was used", label)
+			t.Errorf("an index file with %s was used", label)
 		}
 	}
 }
 
-// TestIndexSnapshotOfAnotherLogFallsBackToReplay pairs a snapshot with the log of another history, with a log that
-// ends before the covered position, and with the log of a snapshot's segment under another number.
-func TestIndexSnapshotOfAnotherLogFallsBackToReplay(t *testing.T) {
+// TestIndexFileOfAnotherLogFallsBackToReplay pairs an index file with the log of another history, with a log that
+// ends before the covered position, and with the log of an index file's segment under another number.
+func TestIndexFileOfAnotherLogFallsBackToReplay(t *testing.T) {
 	name := "00000000" + indexFileSuffix
 	first, second := smallStore(t), map[string][]byte{}
 	other := newMemFS(nil)
@@ -257,15 +257,15 @@ func TestIndexSnapshotOfAnotherLogFallsBackToReplay(t *testing.T) {
 	s.Close()
 	second = other.volatile()
 	if openedBothWays(t, map[string][]byte{"00000000.log": second["00000000.log"], name: first[name]}) {
-		t.Error("the snapshot of one history was used with the log of another")
+		t.Error("the index file of one history was used with the log of another")
 	}
 	log := first["00000000.log"]
 	for _, end := range []int{len(log) - headerBytes, len(log) / 2, headerBytes, 0} {
 		if openedBothWays(t, map[string][]byte{"00000000.log": log[:end], name: first[name]}) {
-			t.Errorf("the snapshot was used with a log cut to %d of %d bytes", end, len(log))
+			t.Errorf("the index file was used with a log cut to %d of %d bytes", end, len(log))
 		}
 	}
-	// A compaction makes segment 1 and its snapshot, and a snapshot of segment 0 beside it is left over.
+	// A compaction makes segment 1 and its index file, and an index file of segment 0 beside it is left over.
 	compacted := newMemFS(first)
 	c, err := openOn(compacted, "d")
 	if err != nil {
@@ -285,8 +285,8 @@ func TestIndexSnapshotOfAnotherLogFallsBackToReplay(t *testing.T) {
 	}
 }
 
-// TestIndexSnapshotNamesAreSegmentNumbers checks which entries of a directory name an index snapshot.
-func TestIndexSnapshotNamesAreSegmentNumbers(t *testing.T) {
+// TestIndexFileNamesAreSegmentNumbers checks which entries of a directory name an index file.
+func TestIndexFileNamesAreSegmentNumbers(t *testing.T) {
 	for entry, expected := range map[string]bool{
 		"00000007.index-log": true, "0000007.index-log": false, "00000007.index-log.tmp": false, "0000000a.index-log": false,
 		"00000007.log": false, "+0000007.index-log": false, "00000007index-log": false,
@@ -300,24 +300,24 @@ func TestIndexSnapshotNamesAreSegmentNumbers(t *testing.T) {
 	}
 }
 
-// TestIndexSnapshotIsDueAfterEnoughGrowth lowers the thresholds and requires a snapshot once the log has grown by the
-// sync bytes and by the rewrite ratio times the snapshot's size, and none while the store ignores the index.
-func TestIndexSnapshotIsDueAfterEnoughGrowth(t *testing.T) {
+// TestIndexFileIsDueAfterEnoughGrowth lowers the thresholds and requires an index file once the log has grown by the
+// sync bytes and by the rewrite ratio times the index file's size, and none while the store ignores the index.
+func TestIndexFileIsDueAfterEnoughGrowth(t *testing.T) {
 	memory := newMemFS(nil)
 	s, err := openOn(memory, "d")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SetIndexSnapshot(0, 1); err == nil {
+	if err := s.SetIndexFile(0, 1); err == nil {
 		t.Error("sync bytes of 0 were accepted")
 	}
-	if err := s.SetIndexSnapshot(100, -1); err == nil {
+	if err := s.SetIndexFile(100, -1); err == nil {
 		t.Error("a negative ratio was accepted")
 	}
-	if err := s.SetIndexSnapshot(300, 2); err != nil {
+	if err := s.SetIndexFile(300, 2); err != nil {
 		t.Fatal(err)
 	}
-	snapshots := 0
+	indexFiles := 0
 	var last, lastSize int64
 	for i := range 60 {
 		putKeys(t, s, fmt.Sprintf("key%03d", i))
@@ -325,18 +325,18 @@ func TestIndexSnapshotIsDueAfterEnoughGrowth(t *testing.T) {
 			t.Fatal(err)
 		}
 		if s.covered != last {
-			snapshots++
+			indexFiles++
 			if growth := s.covered - last; growth < 300 || growth < 2*lastSize {
-				t.Errorf("the snapshot at %d came after a growth of %d bytes, and the one before it was %d bytes", s.covered, growth, lastSize)
+				t.Errorf("the index file at %d came after a growth of %d bytes, and the one before it was %d bytes", s.covered, growth, lastSize)
 			}
 			last, lastSize = s.covered, s.indexSize
 		}
 	}
-	if snapshots < 2 {
-		t.Fatalf("the log grew to %d bytes and %d snapshots followed", s.size, snapshots)
+	if indexFiles < 2 {
+		t.Fatalf("the log grew to %d bytes and %d index files followed", s.size, indexFiles)
 	}
 	if !openedBothWays(t, memory.volatile()) {
-		t.Error("the open did not use the snapshot")
+		t.Error("the open did not use the index file")
 	}
 	ignoring, err := openWith(newMemFS(memory.volatile()), "d", false)
 	if err != nil {
@@ -351,8 +351,8 @@ func TestIndexSnapshotIsDueAfterEnoughGrowth(t *testing.T) {
 	}
 }
 
-// TestStoreWithoutIndexSnapshotReadsAndWritesNoSnapshot opens a directory that holds a usable snapshot, commits, and closes.
-func TestStoreWithoutIndexSnapshotReadsAndWritesNoSnapshot(t *testing.T) {
+// TestStoreWithoutIndexFileReadsAndWritesNoIndexFile opens a directory that holds a usable index file, commits, and closes.
+func TestStoreWithoutIndexFileReadsAndWritesNoIndexFile(t *testing.T) {
 	files := smallStore(t)
 	name := "00000000" + indexFileSuffix
 	memory := newMemFS(files)
@@ -361,22 +361,22 @@ func TestStoreWithoutIndexSnapshotReadsAndWritesNoSnapshot(t *testing.T) {
 		t.Fatal(err)
 	}
 	if s.covered != 0 {
-		t.Fatal("the store read the snapshot")
+		t.Fatal("the store read the index file")
 	}
 	putKeys(t, s, "later")
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
 	if after := memory.volatile(); !bytes.Equal(after[name], files[name]) {
-		t.Error("the store wrote the snapshot")
+		t.Error("the store wrote the index file")
 	}
-	// The older snapshot still covers a prefix of the longer log, so a later open takes it and reads the rest.
+	// The older index file still covers a prefix of the longer log, so a later open takes it and reads the rest.
 	if !openedBothWays(t, memory.volatile()) {
-		t.Error("the older snapshot was not used")
+		t.Error("the older index file was not used")
 	}
 }
 
-// TestVerifyIndexOnDisk verifies a directory's snapshot, then changes a version in it and tears it, and rebuilds it.
+// TestVerifyIndexOnDisk verifies a directory's index file, then changes a version in it and tears it, and rebuilds it.
 func TestVerifyIndexOnDisk(t *testing.T) {
 	directory := t.TempDir()
 	s, err := Open(directory)
@@ -400,7 +400,7 @@ func TestVerifyIndexOnDisk(t *testing.T) {
 	if _, _, err := VerifyIndex(directory); err != nil {
 		t.Fatal(err)
 	}
-	// A snapshot whose records are whole but state another version for a key.
+	// An index file whose records are whole but state another version for a key.
 	index, err := os.ReadFile(indexPath(directory, 0))
 	if err != nil {
 		t.Fatal(err)
@@ -421,13 +421,13 @@ func TestVerifyIndexOnDisk(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, _, err := VerifyIndex(directory); err == nil || !strings.Contains(err.Error(), "differ") {
-		t.Errorf("a snapshot with a wrong version verified: %v", err)
+		t.Errorf("an index file with a wrong version verified: %v", err)
 	}
 	if err := os.WriteFile(indexPath(directory, 0), index[:len(index)/2], 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := VerifyIndex(directory); err == nil {
-		t.Error("a torn snapshot verified")
+		t.Error("a torn index file verified")
 	}
 	if err := RebuildIndex(directory); err != nil {
 		t.Fatal(err)
@@ -437,10 +437,10 @@ func TestVerifyIndexOnDisk(t *testing.T) {
 	}
 }
 
-// TestDamagedMiddleWithAnIndexSnapshot flips each bit of each record header of a log that a snapshot covers. Open
+// TestDamagedMiddleWithAnIndexFile flips each bit of each record header of a log that an index file covers. Open
 // reads only the records after the covered position, so it holds every record or, when the flip is in the marker that ends the
 // log, replays and refuses. Verify refuses every flip.
-func TestDamagedMiddleWithAnIndexSnapshot(t *testing.T) {
+func TestDamagedMiddleWithAnIndexFile(t *testing.T) {
 	files := smallStore(t)
 	valid, index := files["00000000.log"], files["00000000"+indexFileSuffix]
 	models, ends, _ := referenceReplay(valid)
@@ -457,12 +457,12 @@ func TestDamagedMiddleWithAnIndexSnapshot(t *testing.T) {
 			if err != nil {
 				refused++
 				if entry < len(ends)-2 {
-					t.Fatalf("bit %d of entry %d flipped, and Open refused a log that the snapshot covers: %v", bit, entry, err)
+					t.Fatalf("bit %d of entry %d flipped, and Open refused a log that the index file covers: %v", bit, entry, err)
 				}
 				continue
 			}
 			opened++
-			if found, _ := contents(s); !maps.Equal(found, full) && s.hasSnapshot {
+			if found, _ := contents(s); !maps.Equal(found, full) && s.hasIndexFile {
 				if entry >= len(ends)-2 {
 					continue
 				}
@@ -473,9 +473,9 @@ func TestDamagedMiddleWithAnIndexSnapshot(t *testing.T) {
 	t.Logf("Open refused %d damaged logs and opened %d.", refused, opened)
 }
 
-// FuzzIndexSnapshot gives Open a valid log with a snapshot that the script changes, or with the script's bytes in
-// place of the snapshot. Open must succeed and hold what a replay of the log holds.
-func FuzzIndexSnapshot(f *testing.F) {
+// FuzzIndexFile gives Open a valid log with an index file that the script changes, or with the script's bytes in
+// place of the index file. Open must succeed and hold what a replay of the log holds.
+func FuzzIndexFile(f *testing.F) {
 	f.Add([]byte{0, 0, 40, 3})
 	f.Add([]byte{1, 0, 99, 0})
 	f.Add([]byte{0x80, 'G', 'L', 'I', 'X'})
@@ -522,9 +522,9 @@ func FuzzIndexSnapshot(f *testing.F) {
 	})
 }
 
-// TestFollowerWritesItsOwnIndexSnapshot receives a primary's segment with AppendLog and a replacement, and requires
-// each to leave a snapshot that equals a replay.
-func TestFollowerWritesItsOwnIndexSnapshot(t *testing.T) {
+// TestFollowerWritesItsOwnIndexFile receives a primary's segment with AppendLog and a replacement, and requires
+// each to leave an index file that equals a replay.
+func TestFollowerWritesItsOwnIndexFile(t *testing.T) {
 	primaryMemory := newMemFS(nil)
 	primary, err := openOn(primaryMemory, "p")
 	if err != nil {
@@ -547,7 +547,7 @@ func TestFollowerWritesItsOwnIndexSnapshot(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !openedBothWays(t, followerMemory.volatile()) {
-		t.Error("the follower's close left no snapshot")
+		t.Error("the follower's close left no index file")
 	}
 	if err := primary.Compact(); err != nil {
 		t.Fatal(err)
@@ -576,6 +576,6 @@ func TestFollowerWritesItsOwnIndexSnapshot(t *testing.T) {
 		t.Fatalf("the replacement left %v", names)
 	}
 	if !openedBothWays(t, files) {
-		t.Error("the replacement's snapshot was not used")
+		t.Error("the replacement's index file was not used")
 	}
 }

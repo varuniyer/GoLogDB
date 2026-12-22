@@ -19,7 +19,7 @@ func (s *Store) Compact() error {
 	return s.compact()
 }
 
-// CompactIfDue compacts a log that has outgrown its live records, and otherwise writes an index snapshot that is due.
+// CompactIfDue compacts a log that has outgrown its live records, and otherwise writes an index file that is due.
 // It returns the error of that work. A caller runs it after its commits, which stay committed whatever it returns.
 func (s *Store) CompactIfDue() error {
 	s.writing.Lock()
@@ -87,9 +87,9 @@ func (s *Store) compact() error {
 		s.files.Remove(temporary)
 		return err
 	}
-	// A failed write of the snapshot leaves indexed false and the compaction going.
+	// A failed write of the index file leaves indexed false and the compaction going.
 	var indexSize int64
-	indexed := s.useIndexSnapshots
+	indexed := s.useIndexFiles
 	if indexed {
 		indexSize, err = writeIndexFile(s.files, s.directory, next, indexHeaderOf(&s.keys, newDeletedKeys(), s.sequence, written, chain, s.sequence), &s.keys, offsets)
 		indexed = err == nil
@@ -111,9 +111,9 @@ func (s *Store) compact() error {
 	}
 	old, obsolete, obsoleteIndex := s.log, s.path(s.segment), indexPath(s.directory, s.segment)
 	s.log, s.segment, s.size, s.chain, s.firstSequence = compacted, next, written, chain, s.sequence
-	s.hasSnapshot, s.covered, s.indexSize, s.indexFailed = false, 0, 0, false
+	s.hasIndexFile, s.covered, s.indexSize, s.indexFailed = false, 0, 0, false
 	if indexed {
-		s.hasSnapshot, s.covered, s.indexSize = true, written, indexSize
+		s.hasIndexFile, s.covered, s.indexSize = true, written, indexSize
 	}
 	s.notify()
 	s.reading.Unlock()

@@ -33,10 +33,10 @@ type Store struct {
 	changed            chan struct{}
 	compression        *compression
 	dictionaries       sync.Map
-	useIndexSnapshots  bool
+	useIndexFiles      bool
 	indexSyncBytes     int64
 	indexRewriteRatio  float64
-	hasSnapshot        bool
+	hasIndexFile       bool
 	covered, indexSize int64
 	indexFailed        bool
 	indexFailedAt      int64
@@ -46,16 +46,16 @@ type Store struct {
 }
 
 // Open opens the store whose log an existing directory holds, and starts an empty log in a directory
-// without one. It reads the data log after the position that the index snapshot covers, and it returns an error for
+// without one. It reads the data log after the position that the index file covers, and it returns an error for
 // a log that is damaged there, and for a directory that another open store holds, in this process or another.
 func Open(directory string) (*Store, error) { return openDirectory(directory, true) }
 
-// OpenWithoutIndexSnapshot opens a store as Open does, except that it reads the whole data log and ignores every index snapshot.
-func OpenWithoutIndexSnapshot(directory string) (*Store, error) {
+// OpenWithoutIndexFile opens a store as Open does, except that it reads the whole data log and ignores every index file.
+func OpenWithoutIndexFile(directory string) (*Store, error) {
 	return openDirectory(directory, false)
 }
 
-func openDirectory(directory string, useIndexSnapshots bool) (*Store, error) {
+func openDirectory(directory string, useIndexFiles bool) (*Store, error) {
 	lock, err := os.Open(directory)
 	if err != nil {
 		return nil, err
@@ -65,7 +65,7 @@ func openDirectory(directory string, useIndexSnapshots bool) (*Store, error) {
 		lock.Close()
 		return nil, fmt.Errorf("another store holds %s: %w", directory, err)
 	}
-	s, err := openWith(disk{}, directory, useIndexSnapshots)
+	s, err := openWith(disk{}, directory, useIndexFiles)
 	if err != nil {
 		lock.Close()
 		return nil, err
@@ -78,9 +78,9 @@ func openOn(files fileSystem, directory string) (*Store, error) {
 	return openWith(files, directory, true)
 }
 
-func openWith(files fileSystem, directory string, useIndexSnapshots bool) (*Store, error) {
+func openWith(files fileSystem, directory string, useIndexFiles bool) (*Store, error) {
 	s := &Store{directory: directory, files: files, keys: newIndex(), deleted: newDeletedKeys(), changed: make(chan struct{}),
-		useIndexSnapshots: useIndexSnapshots, indexSyncBytes: DefaultIndexSyncBytes, indexRewriteRatio: DefaultIndexRewriteRatio}
+		useIndexFiles: useIndexFiles, indexSyncBytes: DefaultIndexSyncBytes, indexRewriteRatio: DefaultIndexRewriteRatio}
 	entries, err := files.ReadDirectory(directory)
 	if err != nil {
 		return nil, err
@@ -109,7 +109,7 @@ func openWith(files fileSystem, directory string, useIndexSnapshots bool) (*Stor
 	} else if len(segments) == 1 {
 		s.segment = segments[0]
 	}
-	// An index snapshot of another segment is left over from a compaction that a crash cut short.
+	// An index file of another segment is left over from a compaction that a crash cut short.
 	for _, entry := range entries {
 		if segment, isIndex := indexSegment(entry); isIndex && segment != s.segment {
 			files.Remove(filepath.Join(directory, entry))
@@ -123,7 +123,7 @@ func openWith(files fileSystem, directory string, useIndexSnapshots bool) (*Stor
 		return nil, err
 	}
 	from := int64(0)
-	if useIndexSnapshots && s.loadIndex(size) {
+	if useIndexFiles && s.loadIndex(size) {
 		from = s.covered
 	} else {
 		s.chain = s.segment
@@ -238,8 +238,8 @@ func (s *Store) Close() error {
 	s.reading.Lock()
 	defer s.reading.Unlock()
 	var indexErr error
-	if s.failed == nil && s.useIndexSnapshots && (!s.hasSnapshot || s.covered < s.size) {
-		indexErr = s.writeIndexSnapshot()
+	if s.failed == nil && s.useIndexFiles && (!s.hasIndexFile || s.covered < s.size) {
+		indexErr = s.replaceIndexFile()
 	}
 	if s.failed == nil {
 		s.failed = errors.New("the store is closed")

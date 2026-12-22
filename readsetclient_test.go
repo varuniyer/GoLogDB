@@ -187,8 +187,8 @@ const (
 	transferByPoints = iota
 	transferByRange
 	openOrClose
-	snapshotByPoints
-	snapshotByCount
+	readAllByPoints
+	readAllByCount
 	typesOfTransaction
 )
 
@@ -268,7 +268,7 @@ func (x *transactor) run(typeOfTransaction int) (transaction, bool) {
 		made := closed[x.random.IntN(len(closed))]
 		half := held / 2
 		return x.commit(reads, []slotWrite{{slot: made, value: fmt.Sprint(half)}, {slot: other, value: fmt.Sprint(held - half)}, {slot: accountSlots, value: fmt.Sprint(count + 1)}})
-	case snapshotByPoints:
+	case readAllByPoints:
 		var reads []observation
 		for _, slot := range x.random.Perm(slots) {
 			o, ok := x.readPoint(slot)

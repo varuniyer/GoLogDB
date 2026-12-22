@@ -28,7 +28,7 @@ func checkTotals(values map[string]string) error {
 	return nil
 }
 
-// TestConcurrentTransfersKeepTheSum requires the invariants at every committed snapshot and at the end.
+// TestConcurrentTransfersKeepTheSum requires the invariants at every committed read-only transaction and at the end.
 func TestConcurrentTransfersKeepTheSum(t *testing.T) {
 	const clients, writesOfEach = 16, 25
 	_, address := startServer(t, nil, keepLimits)
@@ -38,7 +38,7 @@ func TestConcurrentTransfersKeepTheSum(t *testing.T) {
 	}
 	setup.must(t, statusOK, putRequest(slotKey(accountSlots), fmt.Sprint(openedAccounts)))
 	var mu sync.Mutex
-	applied, refused, snapshots := map[int]int{}, 0, 0
+	applied, refused, readOnlyTransactions := map[int]int{}, 0, 0
 	var running sync.WaitGroup
 	started := time.Now()
 	for client := range clients {
@@ -57,8 +57,8 @@ func TestConcurrentTransfersKeepTheSum(t *testing.T) {
 				case len(done.writes) > 0:
 					written++
 					applied[typeOfTransaction]++
-				case typeOfTransaction == snapshotByPoints:
-					snapshots++
+				case typeOfTransaction == readAllByPoints:
+					readOnlyTransactions++
 					values := map[string]string{}
 					for _, o := range done.reads {
 						if o.found {
@@ -66,7 +66,7 @@ func TestConcurrentTransfersKeepTheSum(t *testing.T) {
 						}
 					}
 					if err := checkTotals(values); err != nil {
-						t.Errorf("a committed snapshot: %v", err)
+						t.Errorf("a committed read-only transaction: %v", err)
 					}
 				}
 				mu.Unlock()
@@ -74,12 +74,12 @@ func TestConcurrentTransfersKeepTheSum(t *testing.T) {
 		})
 	}
 	running.Wait()
-	// A snapshot that runs alone always commits, so the check below holds whatever the clients did.
+	// A read-only transaction that runs alone always commits, so the check below holds whatever the clients did.
 	alone := &transactor{t: t, c: login(t, address, nil, "one", "one password"), random: rand.New(rand.NewPCG(clients, 3)), started: started}
-	if done, ok := alone.run(snapshotByPoints); !ok || !done.applied {
-		t.Fatal("a snapshot with no other client running was refused")
+	if done, ok := alone.run(readAllByPoints); !ok || !done.applied {
+		t.Fatal("a read-only transaction with no other client running was refused")
 	}
-	snapshots++
+	readOnlyTransactions++
 	values := map[string]string{}
 	listed := setup.scan(t, "", 0, "", everything)
 	for i, key := range listed.keys {
@@ -88,8 +88,8 @@ func TestConcurrentTransfersKeepTheSum(t *testing.T) {
 	if err := checkTotals(values); err != nil {
 		t.Fatal(err)
 	}
-	if applied[transferByPoints] == 0 || applied[transferByRange] == 0 || applied[openOrClose] == 0 || snapshots == 0 || refused == 0 {
-		t.Fatalf("the clients applied %v transactions with writes and %d snapshots, and %d were refused", applied, snapshots, refused)
+	if applied[transferByPoints] == 0 || applied[transferByRange] == 0 || applied[openOrClose] == 0 || readOnlyTransactions == 0 || refused == 0 {
+		t.Fatalf("the clients applied %v transactions with writes and %d read-only transactions, and %d were refused", applied, readOnlyTransactions, refused)
 	}
-	t.Logf("The clients applied %v transactions with writes, committed %d snapshots, and met %d refusals.", applied, snapshots, refused)
+	t.Logf("The clients applied %v transactions with writes, committed %d read-only transactions, and met %d refusals.", applied, readOnlyTransactions, refused)
 }

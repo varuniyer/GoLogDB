@@ -74,7 +74,7 @@ func verifyFile(opened file, segment uint32) (Summary, error) {
 	return summary, nil
 }
 
-// An IndexSummary describes an index snapshot that VerifyIndex found equal to a replay of the data log: the
+// An IndexSummary describes an index file that VerifyIndex found equal to a replay of the data log: the
 // covered position in bytes, and the number of keys.
 type IndexSummary struct {
 	Covered int64
@@ -82,10 +82,10 @@ type IndexSummary struct {
 }
 
 func (s IndexSummary) String() string {
-	return fmt.Sprintf("index snapshot covers %d bytes and %d keys and equals a replay of the data log", s.Covered, s.Keys)
+	return fmt.Sprintf("index file covers %d bytes and %d keys and equals a replay of the data log", s.Covered, s.Keys)
 }
 
-// VerifyIndex verifies the directory's segment as Verify does, then loads the segment's index snapshot and its
+// VerifyIndex verifies the directory's segment as Verify does, then loads the segment's index file and its
 // remaining data log, replays the whole data log, and requires the two states to be equal.
 func VerifyIndex(directory string) (Summary, IndexSummary, error) {
 	summary, err := Verify(directory)
@@ -105,13 +105,13 @@ func VerifyIndex(directory string) (Summary, IndexSummary, error) {
 		return summary, IndexSummary{}, err
 	}
 	if !indexed.loadIndex(summary.Size) {
-		return summary, IndexSummary{}, fmt.Errorf("segment %d has no index snapshot that matches its data log", summary.Segment)
+		return summary, IndexSummary{}, fmt.Errorf("segment %d has no index file that matches its data log", summary.Segment)
 	}
 	if _, _, err = indexed.replay(indexed.covered, summary.Size); err != nil {
 		return summary, IndexSummary{}, err
 	}
 	if difference := compareStores(replayed, indexed); difference != "" {
-		return summary, IndexSummary{}, fmt.Errorf("segment %d: an open from the index snapshot and a replay differ in %s", summary.Segment, difference)
+		return summary, IndexSummary{}, fmt.Errorf("segment %d: an open from the index file and a replay differ in %s", summary.Segment, difference)
 	}
 	return summary, IndexSummary{Covered: indexed.covered, Keys: indexed.keys.count}, nil
 }

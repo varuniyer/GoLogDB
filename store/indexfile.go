@@ -8,7 +8,7 @@ import (
 	"math"
 )
 
-// An index snapshot is the file NNNNNNNN.index-log of a segment. It holds the segment's keys in order with
+// An index file is the file NNNNNNNN.index-log of a segment. It holds the segment's keys in order with
 // the place of each value, so Open reads the keys from it and replays only the data log after the position it covers.
 // The file's records are framed as record.go frames the data log's, with a checksum chain that starts at the segment's number.
 const (
@@ -19,7 +19,7 @@ const (
 	indexMagic      = "GLIX"
 )
 
-// An indexHeader is what an index snapshot states about the data log besides the keys: the covered position, which
+// An indexHeader is what an index file states about the data log besides the keys: the covered position, which
 // is the end offset of a marker with the log's chain checksum there, the last sequence number, and the deleted-key table.
 type indexHeader struct {
 	covered       int64
@@ -43,10 +43,10 @@ func indexHeaderOf(keys *index, deleted *deletedKeys, firstSequence uint64, cove
 	return c
 }
 
-// writeIndex writes an index snapshot of keys to w and returns its size. A non-nil offsets gives the value offset of
+// writeIndex writes an index file of keys to w and returns its size. A non-nil offsets gives the value offset of
 // each key in order in place of the node's.
 func writeIndex(w io.Writer, segment uint32, c indexHeader, keys *index, offsets []int64) (int64, error) {
-	// A small snapshot takes small buffers, so that a store of a few keys allocates little.
+	// A small index file takes small buffers, so that a store of a few keys allocates little.
 	bufferBytes := min(indexChunkBytes, 4096+keys.count*40)
 	buffered := bufio.NewWriterSize(w, bufferBytes)
 	chain, written := segment, int64(0)
@@ -111,7 +111,7 @@ func writeIndex(w io.Writer, segment uint32, c indexHeader, keys *index, offsets
 	return written, buffered.Flush()
 }
 
-// A loadedIndex is what readIndex builds from an index snapshot, and size is the file's size.
+// A loadedIndex is what readIndex builds from an index file, and size is the file's size.
 type loadedIndex struct {
 	header  indexHeader
 	keys    index
@@ -119,7 +119,7 @@ type loadedIndex struct {
 	size    int64
 }
 
-// readIndex reads an index snapshot of a segment. It returns nil for a file that is torn, damaged, of another
+// readIndex reads an index file of a segment. It returns nil for a file that is torn, damaged, of another
 // segment or format, or whose header accept refuses, because the index is derived data and Open then replays the log.
 func readIndex(opened file, segment uint32, accept func(indexHeader) bool) *loadedIndex {
 	size, err := opened.Seek(0, io.SeekEnd)
@@ -133,7 +133,7 @@ func readIndex(opened file, segment uint32, accept func(indexHeader) bool) *load
 	var build *builder
 	var key []byte
 	var offset int64
-	refused := errors.New("the index snapshot is refused")
+	refused := errors.New("the index file is refused")
 	good, err := readFrames(opened, segment, segment, size, func(*logRecord) bool { return true }, func(r logRecord) error {
 		if r.isMarker {
 			return refused

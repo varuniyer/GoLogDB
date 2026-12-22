@@ -145,7 +145,7 @@ func (r *Replacement) Finish() error {
 	}
 	err := r.file.Sync()
 	var indexSize int64
-	indexed := err == nil && s.useIndexSnapshots
+	indexed := err == nil && s.useIndexFiles
 	if indexed {
 		indexSize, err = writeIndexFile(s.files, s.directory, r.segment, indexHeaderOf(&r.keys, r.deleted, r.firstSequence, r.size, r.chain, r.sequence), &r.keys, nil)
 		indexed, err = err == nil, nil
@@ -164,9 +164,9 @@ func (r *Replacement) Finish() error {
 	s.reading.Lock()
 	old, obsolete, obsoleteIndex := s.log, s.path(s.segment), indexPath(s.directory, s.segment)
 	s.log, s.keys, s.deleted, s.segment, s.size, s.chain, s.sequence = r.file, r.keys, r.deleted, r.segment, r.size, r.chain, r.sequence
-	s.firstSequence, s.hasSnapshot, s.covered, s.indexSize, s.indexFailed = r.firstSequence, false, 0, 0, false
+	s.firstSequence, s.hasIndexFile, s.covered, s.indexSize, s.indexFailed = r.firstSequence, false, 0, 0, false
 	if indexed {
-		s.hasSnapshot, s.covered, s.indexSize = true, r.size, indexSize
+		s.hasIndexFile, s.covered, s.indexSize = true, r.size, indexSize
 	}
 	s.dictionaries.Clear()
 	s.notify()

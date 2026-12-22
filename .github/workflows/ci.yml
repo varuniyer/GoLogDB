@@ -64,7 +64,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [FuzzReplay, FuzzReplayFramed, FuzzMutatedLog, FuzzVerify, FuzzBackupMutatedLog, FuzzChunk, FuzzIndexSnapshot]
+        target: [FuzzReplay, FuzzReplayFramed, FuzzMutatedLog, FuzzVerify, FuzzBackupMutatedLog, FuzzChunk, FuzzIndexFile]
         package: [./store]
         include:
           - target: FuzzDecodeRequest

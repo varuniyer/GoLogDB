@@ -13,9 +13,9 @@ import (
 	"gologdb/store"
 )
 
-// TestTheBinaryTakesTheIndexFlags runs the server with low sync bytes and a rewrite ratio of 0 until it writes an index snapshot,
+// TestTheBinaryTakesTheIndexFlags runs the server with low sync bytes and a rewrite ratio of 0 until it writes an index file,
 // stops it with SIGTERM, which writes a final one, and checks the directory with gologdb verify -index. A second server
-// that takes -no-index-log leaves no snapshot, and the server refuses 0 sync bytes and a negative ratio.
+// that takes -no-index-log leaves no index file, and the server refuses 0 sync bytes and a negative ratio.
 func TestTheBinaryTakesTheIndexFlags(t *testing.T) {
 	built, directory := buildBinary(t), t.TempDir()
 	hash, err := hashPassword(adminPassword)
@@ -38,10 +38,10 @@ func TestTheBinaryTakesTheIndexFlags(t *testing.T) {
 		for i := range 40 {
 			c.must(t, statusOK, putRequest(fmt.Sprint("key", i), strings.Repeat("v", 50)))
 		}
-		snapshot := filepath.Join(data, "00000000.index-log")
+		indexFile := filepath.Join(data, "00000000.index-log")
 		if !ignoring {
 			deadline := time.Now().Add(10 * time.Second)
-			for _, err := os.Stat(snapshot); err != nil && time.Now().Before(deadline); _, err = os.Stat(snapshot) {
+			for _, err := os.Stat(indexFile); err != nil && time.Now().Before(deadline); _, err = os.Stat(indexFile) {
 				time.Sleep(10 * time.Millisecond)
 			}
 		}
@@ -51,9 +51,9 @@ func TestTheBinaryTakesTheIndexFlags(t *testing.T) {
 		if err := process.Wait(); err != nil {
 			t.Fatalf("the server ended with %v after SIGTERM", err)
 		}
-		_, statErr := os.Stat(snapshot)
+		_, statErr := os.Stat(indexFile)
 		if (statErr == nil) == ignoring {
-			t.Errorf("with -no-index-log %v the snapshot file's stat gave %v", ignoring, statErr)
+			t.Errorf("with -no-index-log %v the index file's stat gave %v", ignoring, statErr)
 		}
 		if !ignoring {
 			printed, logged, status := run(t, built, "verify", "-index", data)
@@ -64,17 +64,17 @@ func TestTheBinaryTakesTheIndexFlags(t *testing.T) {
 	}
 	for _, flags := range [][]string{{"-index-sync-bytes", "0"}, {"-index-rewrite-ratio", "-1"}} {
 		refused, err := exec.Command(built, append([]string{"-data", directory, "-admin-password-hash", hashFile}, flags...)...).CombinedOutput()
-		if err == nil || !strings.Contains(string(refused), "the index snapshot takes") {
+		if err == nil || !strings.Contains(string(refused), "the index file takes") {
 			t.Errorf("the server with %v ended with %v and printed %q", flags, err, refused)
 		}
 	}
 }
 
-// TestRebuildIndexAndVerifyIndexCommands writes a snapshot with gologdb rebuild-index, verifies it, and requires
-// verify -index to fail on a torn snapshot and on a missing one, and rebuild-index to fail while a store holds the directory.
+// TestRebuildIndexAndVerifyIndexCommands writes an index file with gologdb rebuild-index, verifies it, and requires
+// verify -index to fail on a torn index file and on a missing one, and rebuild-index to fail while a store holds the directory.
 func TestRebuildIndexAndVerifyIndexCommands(t *testing.T) {
 	built, directory := buildBinary(t), t.TempDir()
-	opened, err := store.OpenWithoutIndexSnapshot(directory)
+	opened, err := store.OpenWithoutIndexFile(directory)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,18 +86,18 @@ func TestRebuildIndexAndVerifyIndexCommands(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	snapshot := filepath.Join(directory, "00000000.index-log")
+	indexFile := filepath.Join(directory, "00000000.index-log")
 	if _, logged, status := run(t, built, "rebuild-index", directory); status != 1 || logged == "" {
 		t.Errorf("rebuild-index of a directory that a store holds exited with %d and logged %q", status, logged)
 	}
 	if err := opened.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(snapshot); err == nil {
-		t.Fatal("a store that ignores the index wrote a snapshot")
+	if _, err := os.Stat(indexFile); err == nil {
+		t.Fatal("a store that ignores the index wrote an index file")
 	}
-	if _, logged, status := run(t, built, "verify", "-index", directory); status != 1 || !strings.Contains(logged, "no index snapshot that matches") {
-		t.Errorf("verify -index without a snapshot exited with %d and logged %q", status, logged)
+	if _, logged, status := run(t, built, "verify", "-index", directory); status != 1 || !strings.Contains(logged, "no index file that matches") {
+		t.Errorf("verify -index without an index file exited with %d and logged %q", status, logged)
 	}
 	if printed, logged, status := run(t, built, "verify", directory); status != 0 || logged != "" || strings.Count(printed, "\n") != 1 {
 		t.Errorf("verify without -index exited with %d, printed %q, and logged %q", status, printed, logged)
@@ -108,15 +108,15 @@ func TestRebuildIndexAndVerifyIndexCommands(t *testing.T) {
 	if printed, _, status := run(t, built, "verify", "-index", directory); status != 0 || !strings.Contains(printed, "30 keys") {
 		t.Errorf("verify -index after rebuild-index exited with %d and printed %q", status, printed)
 	}
-	whole, err := os.ReadFile(snapshot)
+	whole, err := os.ReadFile(indexFile)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(snapshot, whole[:len(whole)-1], 0o600); err != nil {
+	if err := os.WriteFile(indexFile, whole[:len(whole)-1], 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if _, logged, status := run(t, built, "verify", "-index", directory); status != 1 || logged == "" {
-		t.Errorf("verify -index of a torn snapshot exited with %d and logged %q", status, logged)
+		t.Errorf("verify -index of a torn index file exited with %d and logged %q", status, logged)
 	}
 	for _, arguments := range [][]string{{"rebuild-index"}, {"rebuild-index", directory, directory}, {"verify", "-index"}} {
 		if printed, _, status := run(t, built, arguments...); status != 2 || printed != "" {

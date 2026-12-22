@@ -18,7 +18,7 @@ func indexPath(directory string, segment uint32) string {
 	return filepath.Join(directory, fmt.Sprintf("%08d%s", segment, indexFileSuffix))
 }
 
-// indexSegment returns the segment number that the name of an index snapshot states.
+// indexSegment returns the segment number that the name of an index file states.
 func indexSegment(entry string) (segment uint32, isIndex bool) {
 	number, isIndex := strings.CutSuffix(entry, indexFileSuffix)
 	if !isIndex || len(number) != 8 {
@@ -34,16 +34,16 @@ func indexSegment(entry string) (segment uint32, isIndex bool) {
 	return parsed, true
 }
 
-// These constants are the defaults of SetIndexSnapshot.
+// These constants are the defaults of SetIndexFile.
 const (
 	DefaultIndexSyncBytes    = 64 << 20
 	DefaultIndexRewriteRatio = 1.0
 )
 
-// SetIndexSnapshot sets the sync bytes and the rewrite ratio that the trigger in docs/format.md's Index Snapshot states.
-func (s *Store) SetIndexSnapshot(syncBytes int64, rewriteRatio float64) error {
+// SetIndexFile sets the sync bytes and the rewrite ratio that the trigger in docs/format.md's Index File states.
+func (s *Store) SetIndexFile(syncBytes int64, rewriteRatio float64) error {
 	if syncBytes < 1 || rewriteRatio < 0 || math.IsNaN(rewriteRatio) || math.IsInf(rewriteRatio, 0) {
-		return errors.New("the index snapshot takes sync bytes of at least 1 and a rewrite ratio of at least 0")
+		return errors.New("the index file takes sync bytes of at least 1 and a rewrite ratio of at least 0")
 	}
 	s.writing.Lock()
 	defer s.writing.Unlock()
@@ -51,8 +51,8 @@ func (s *Store) SetIndexSnapshot(syncBytes int64, rewriteRatio float64) error {
 	return nil
 }
 
-// loadIndex replaces the store's keys and deleted-key table with the index snapshot of its segment and
-// reports whether the snapshot is usable. A false result leaves the store as it was. size is the data log's size.
+// loadIndex replaces the store's keys and deleted-key table with the index file of its segment and
+// reports whether the index file is usable. A false result leaves the store as it was. size is the data log's size.
 func (s *Store) loadIndex(size int64) bool {
 	opened, err := s.files.OpenFile(indexPath(s.directory, s.segment), os.O_RDONLY, 0)
 	if err != nil {
@@ -65,7 +65,7 @@ func (s *Store) loadIndex(size int64) bool {
 	}
 	s.keys, s.deleted = loaded.keys, loaded.deleted
 	s.sequence, s.chain, s.firstSequence = loaded.header.sequence, loaded.header.chain, loaded.header.firstSequence
-	s.hasSnapshot, s.covered, s.indexSize = true, loaded.header.covered, loaded.size
+	s.hasIndexFile, s.covered, s.indexSize = true, loaded.header.covered, loaded.size
 	return true
 }
 
@@ -81,7 +81,7 @@ func (s *Store) logEndsAt(covered int64, chain uint32, size int64) bool {
 	return binary.BigEndian.Uint32(marker[:]) == 0 && binary.BigEndian.Uint32(marker[4:]) == math.MaxUint32 && binary.BigEndian.Uint32(marker[8:]) == chain
 }
 
-// indexTemporary returns the name that a segment's index snapshot has until publishIndexFile renames it.
+// indexTemporary returns the name that a segment's index file has until publishIndexFile renames it.
 func indexTemporary(directory string, segment uint32) string {
 	return indexPath(directory, segment) + ".tmp"
 }
@@ -95,7 +95,7 @@ func publishIndexFile(files fileSystem, directory string, segment uint32) error 
 	return err
 }
 
-// writeIndexFile writes an index snapshot of a segment to its temporary name, syncs it, and returns its size.
+// writeIndexFile writes an index file of a segment to its temporary name, syncs it, and returns its size.
 // The caller publishes it. A failure removes the temporary file.
 func writeIndexFile(files fileSystem, directory string, segment uint32, header indexHeader, keys *index, offsets []int64) (int64, error) {
 	temporary := indexTemporary(directory, segment)
@@ -116,9 +116,9 @@ func writeIndexFile(files fileSystem, directory string, segment uint32, header i
 	return written, err
 }
 
-// writeIndexSnapshot replaces the store's index snapshot with one of its present state. The caller holds
-// writing. A log that ends between a record and its marker, as a follower's can, keeps its previous snapshot.
-func (s *Store) writeIndexSnapshot() error {
+// replaceIndexFile replaces the store's index file with one of its present state. The caller holds
+// writing. A log that ends between a record and its marker, as a follower's can, keeps its previous index file.
+func (s *Store) replaceIndexFile() error {
 	if !s.logEndsAt(s.size, s.chain, s.size) {
 		return nil
 	}
@@ -127,23 +127,23 @@ func (s *Store) writeIndexSnapshot() error {
 		err = publishIndexFile(s.files, s.directory, s.segment)
 	}
 	if err != nil {
-		return fmt.Errorf("writing the index snapshot of segment %d: %w", s.segment, err)
+		return fmt.Errorf("writing the index file of segment %d: %w", s.segment, err)
 	}
-	s.hasSnapshot, s.covered, s.indexSize, s.indexFailed = true, s.size, written, false
+	s.hasIndexFile, s.covered, s.indexSize, s.indexFailed = true, s.size, written, false
 	return nil
 }
 
-// writeIndexIfDue writes an index snapshot once the data log has outgrown the covered position by the amounts that
-// SetIndexSnapshot states. The caller holds writing. A failed write postpones the next attempt by the same growth.
+// writeIndexIfDue writes an index file once the data log has outgrown the covered position by the amounts that
+// SetIndexFile states. The caller holds writing. A failed write postpones the next attempt by the same growth.
 func (s *Store) writeIndexIfDue() error {
 	base := s.covered
 	if s.indexFailed {
 		base = s.indexFailedAt
 	}
-	if !s.useIndexSnapshots || s.failed != nil || s.size-base < max(s.indexSyncBytes, int64(s.indexRewriteRatio*float64(s.indexSize))) {
+	if !s.useIndexFiles || s.failed != nil || s.size-base < max(s.indexSyncBytes, int64(s.indexRewriteRatio*float64(s.indexSize))) {
 		return nil
 	}
-	err := s.writeIndexSnapshot()
+	err := s.replaceIndexFile()
 	if err != nil {
 		s.indexFailed, s.indexFailedAt = true, s.size
 	}
@@ -157,7 +157,7 @@ func (s *Store) WriteIndexIfDue() error {
 	return s.writeIndexIfDue()
 }
 
-// RebuildIndex replays the data log of a directory and writes a new index snapshot of it.
+// RebuildIndex replays the data log of a directory and writes a new index file of it.
 func RebuildIndex(directory string) error {
 	s, err := openDirectory(directory, false)
 	if err != nil {
@@ -165,7 +165,7 @@ func RebuildIndex(directory string) error {
 	}
 	s.writing.Lock()
 	s.files.Remove(indexPath(directory, s.segment))
-	err = s.writeIndexSnapshot()
+	err = s.replaceIndexFile()
 	s.writing.Unlock()
 	return errors.Join(err, s.Close())
 }

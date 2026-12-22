@@ -184,7 +184,7 @@ func readRecords(r io.Reader, segment, chain uint32, size int64, visit func(logR
 }
 
 // readFrames reads the framed records of readRecords, and decode fills a record that is not a marker and
-// reports whether its payload is whole, which is what separates the format of a segment from that of an index snapshot.
+// reports whether its payload is whole, which is what separates the format of a segment from that of an index file.
 func readFrames(r io.Reader, segment, chain uint32, size int64, decode func(*logRecord) bool, visit func(logRecord) error) (good int64, err error) {
 	buffered := bufio.NewReaderSize(io.LimitReader(r, size), 1<<20)
 	damaged := func() error { return &damageError{segment, good, size} }

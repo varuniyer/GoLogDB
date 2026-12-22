@@ -38,9 +38,9 @@ func readBack(t *testing.T, written []byte, segment uint32, accept func(indexHea
 	return readIndex(opened, segment, accept)
 }
 
-// TestIndexSnapshotRoundTrip writes indexes of 0 to 20,000 keys through writeIndex, which splits the larger ones into
+// TestIndexFileRoundTrip writes indexes of 0 to 20,000 keys through writeIndex, which splits the larger ones into
 // several chunks, and reads each back into an index with the same nodes, count, and live bytes.
-func TestIndexSnapshotRoundTrip(t *testing.T) {
+func TestIndexFileRoundTrip(t *testing.T) {
 	random := rand.New(rand.NewPCG(5, 6))
 	for _, count := range []int{0, 1, 2, 300, 20000} {
 		keys, _ := randomIndex(random, count)
@@ -80,8 +80,8 @@ func TestIndexSnapshotRoundTrip(t *testing.T) {
 	}
 }
 
-// TestIndexSnapshotUsesGivenOffsets requires writeIndex to write the offsets that a caller passes in place of the nodes'.
-func TestIndexSnapshotUsesGivenOffsets(t *testing.T) {
+// TestIndexFileUsesGivenOffsets requires writeIndex to write the offsets that a caller passes in place of the nodes'.
+func TestIndexFileUsesGivenOffsets(t *testing.T) {
 	keys, offsets := randomIndex(rand.New(rand.NewPCG(1, 1)), 50)
 	moved := make([]int64, len(offsets))
 	for i, offset := range offsets {

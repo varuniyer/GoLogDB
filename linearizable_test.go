@@ -464,8 +464,8 @@ func TestConcurrentRangeOperationsSeeALinearizableHistory(t *testing.T) {
 	}
 }
 
-// A snapshot is what one scan of a project on the follower returned: each key with its value and version.
-type snapshot map[string][2]string
+// A scanResult is what one scan of a project on the follower returned: each key with its value and version.
+type scanResult map[string][2]string
 
 // TestAFollowerReadsPrefixesOfThePrimarysHistory has writers commit on the primary while readers scan a
 // follower. Each scan must equal the project's state after the commits up to its highest version, and the
@@ -496,7 +496,7 @@ func TestAFollowerReadsPrefixesOfThePrimarysHistory(t *testing.T) {
 			}
 		})
 	}
-	var snapshots []snapshot
+	var scanResults []scanResult
 	finished := make(chan struct{})
 	for range readers {
 		c := login(t, running.address, nil, "one", "one password")
@@ -505,7 +505,7 @@ func TestAFollowerReadsPrefixesOfThePrimarysHistory(t *testing.T) {
 			for {
 				listed := c.must(t, statusOK, scanRequest("", 0, "", everything))
 				listed.byte()
-				taken := snapshot{}
+				taken := scanResult{}
 				mostRecent := uint64(0)
 				for count := listed.uint32(); count > 0; count-- {
 					key, version := string(listed.bytes()), listed.uint64()
@@ -518,7 +518,7 @@ func TestAFollowerReadsPrefixesOfThePrimarysHistory(t *testing.T) {
 				}
 				highest = mostRecent
 				recording.Lock()
-				snapshots = append(snapshots, taken)
+				scanResults = append(scanResults, taken)
 				recording.Unlock()
 				select {
 				case <-finished:
@@ -534,8 +534,8 @@ func TestAFollowerReadsPrefixesOfThePrimarysHistory(t *testing.T) {
 	close(finished)
 	reading.Wait()
 	// stateAt is the project's state after the commits up to a version.
-	stateAt := func(version uint64) snapshot {
-		state := snapshot{}
+	stateAt := func(version uint64) scanResult {
+		state := scanResult{}
 		for _, committed := range history {
 			if committed.version <= version {
 				state[committed.key] = [2]string{committed.value, fmt.Sprint(committed.version)}
@@ -544,7 +544,7 @@ func TestAFollowerReadsPrefixesOfThePrimarysHistory(t *testing.T) {
 		return state
 	}
 	distinct := map[string]bool{}
-	for _, taken := range snapshots {
+	for _, taken := range scanResults {
 		mostRecent := uint64(0)
 		for _, held := range taken {
 			version, _ := strconv.ParseUint(held[1], 10, 64)
@@ -558,7 +558,7 @@ func TestAFollowerReadsPrefixesOfThePrimarysHistory(t *testing.T) {
 	if len(distinct) < 10 {
 		t.Fatalf("the scans saw %d states of the primary, which is too few to show that they are prefixes", len(distinct))
 	}
-	t.Logf("%d scans of the follower saw %d different states, and each was a prefix of the primary's history.", len(snapshots), len(distinct))
+	t.Logf("%d scans of the follower saw %d different states, and each was a prefix of the primary's history.", len(scanResults), len(distinct))
 }
 
 // TestConcurrentRangeConditionsSeeALinearizableHistory adds the sequence operation and a transaction under a range

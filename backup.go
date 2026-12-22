@@ -27,7 +27,7 @@ func backupCommand(arguments []string) {
 
 func verifyCommand(arguments []string) {
 	flags := flag.NewFlagSet("verify", flag.ExitOnError)
-	checkIndex := flags.Bool("index", false, "Also load the index snapshot, replay the data log, and require the two states to be equal.")
+	checkIndex := flags.Bool("index", false, "Also load the index file, replay the data log, and require the two states to be equal.")
 	flags.Parse(arguments)
 	if flags.NArg() != 1 {
 		fmt.Fprintln(os.Stderr, "Usage: gologdb verify [-index] DIRECTORY")
