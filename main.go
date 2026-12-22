@@ -201,7 +201,7 @@ func main() {
 	if err := opened.SetCompression(*compressMinimum, *compressionLevel); err != nil {
 		log.Fatal(err)
 	}
-	s, err := newServer(opened, admin, adminNetworks)
+	server, err := newServer(opened, admin, adminNetworks)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -214,14 +214,14 @@ func main() {
 		if err != nil {
 			log.Fatal(err)
 		}
-		if err := s.admitReplication(replication, networksOf(*replicationNetworkList)); err != nil {
+		if err := server.admitReplication(replication, networksOf(*replicationNetworkList)); err != nil {
 			log.Fatal(err)
 		}
 	}
 	if waiting {
-		s.limits.synchronousTimeout = *synchronousTimeout
-		s.waitForFollowers(*synchronousFollowers)
-		go s.logFollowers()
+		server.limits.synchronousTimeout = *synchronousTimeout
+		server.waitForFollowers(*synchronousFollowers)
+		go server.logFollowers()
 	}
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGTERM, syscall.SIGINT)
@@ -235,21 +235,21 @@ func main() {
 	}()
 	log.Printf("gologdb serves %s on %s.", *data, listener.Addr())
 	if following {
-		s.follower = true
-		f, err := newFollower(s, opened, *follow, *followName, password, *followCertificateAuthorityFile)
+		server.follower = true
+		follower, err := newFollower(server, opened, *follow, *followName, password, *followCertificateAuthorityFile)
 		if err != nil {
 			log.Fatal(err)
 		}
 		if *followSynchronous {
-			f.synchronous, f.directory = true, *data
-			if f.identity, err = loadIdentity(*data); err != nil {
+			follower.synchronous, follower.directory = true, *data
+			if follower.identity, err = loadIdentity(*data); err != nil {
 				log.Fatal(err)
 			}
-			if f.reported, f.recorded, err = readSynchronousState(*data); err != nil {
+			if follower.reported, follower.recorded, err = readSynchronousState(*data); err != nil {
 				log.Fatal(err)
 			}
 		}
-		go func() { log.Fatal(f.run(context.Background())) }()
+		go func() { log.Fatal(follower.run(context.Background())) }()
 	}
-	log.Fatal(s.serve(listener))
+	log.Fatal(server.serve(listener))
 }

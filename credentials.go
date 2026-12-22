@@ -43,34 +43,34 @@ type credentials struct {
 
 // login checks a name's password and adds the connection to the credential's. An unknown name, and the
 // administrative or replication name from outside its networks, costs the key derivation of a wrong password.
-func (c *credentials) login(name, password string, socket net.Conn) (*credential, bool) {
-	c.changing.Lock()
-	found, known := c.projects[name]
-	c.changing.Unlock()
+func (credentials *credentials) login(name, password string, socket net.Conn) (*credential, bool) {
+	credentials.changing.Lock()
+	found, known := credentials.projects[name]
+	credentials.changing.Unlock()
 	peer, _ := netip.ParseAddrPort(socket.RemoteAddr().String())
 	if name == adminName {
-		for _, network := range c.adminNetworks {
+		for _, network := range credentials.adminNetworks {
 			if network.Contains(peer.Addr().Unmap()) {
-				found, known = c.admin, true
+				found, known = credentials.admin, true
 			}
 		}
 	}
-	if name == replicationName && c.replication != nil {
+	if name == replicationName && credentials.replication != nil {
 		found, known = nil, false
-		for _, network := range c.replicationNetworks {
+		for _, network := range credentials.replicationNetworks {
 			if network.Contains(peer.Addr().Unmap()) {
-				found, known = c.replication, true
+				found, known = credentials.replication, true
 			}
 		}
 	}
 	if !known {
-		found = &credential{check: c.unknown}
+		found = &credential{check: credentials.unknown}
 	}
 	if !found.check.accepts(password) || !known {
 		return nil, false
 	}
-	c.changing.Lock()
-	defer c.changing.Unlock()
+	credentials.changing.Lock()
+	defer credentials.changing.Unlock()
 	// A credential that was replaced or deleted during the check admits nobody.
 	if found.revoked.Load() {
 		return nil, false
@@ -81,18 +81,18 @@ func (c *credentials) login(name, password string, socket net.Conn) (*credential
 
 // replace puts a project's credential in place of its earlier one, which it revokes, and closes
 // the earlier one's connections. A nil credential deletes the project's.
-func (c *credentials) replace(name string, next *credential) {
-	c.changing.Lock()
-	defer c.changing.Unlock()
-	if earlier, held := c.projects[name]; held {
+func (credentials *credentials) replace(name string, next *credential) {
+	credentials.changing.Lock()
+	defer credentials.changing.Unlock()
+	if earlier, held := credentials.projects[name]; held {
 		earlier.revoked.Store(true)
 		for socket := range earlier.connections {
 			socket.Close()
 		}
 	}
 	if next == nil {
-		delete(c.projects, name)
+		delete(credentials.projects, name)
 	} else {
-		c.projects[name] = next
+		credentials.projects[name] = next
 	}
 }

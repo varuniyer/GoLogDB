@@ -80,18 +80,18 @@ func newServer(opened *store.Store, admin *passwordCheck, adminNetworks []netip.
 	if err != nil {
 		return nil, err
 	}
-	s := &server{limits: limits{maxConnections, authenticationDeadline, idleTimeout, groupBytes, returnedBytes, streamChunkBytes, streamWait, nil, followerLiveness, defaultSynchronousTimeout}, store: opened,
+	server := &server{limits: limits{maxConnections, authenticationDeadline, idleTimeout, groupBytes, returnedBytes, streamChunkBytes, streamWait, nil, followerLiveness, defaultSynchronousTimeout}, store: opened,
 		pending: make(chan *submission, maxConnections), administering: make(chan struct{}, 1), streamReads: make(chan struct{}, concurrentStreamReads),
 		credentials: credentials{projects: map[string]*credential{}, admin: newCredential(nil, admin, ""), adminNetworks: adminNetworks, unknown: unknownCheck}}
-	return s, s.reloadCredentials()
+	return server, server.reloadCredentials()
 }
 
 // reloadCredentials makes the projects' credentials in memory equal the hashes that the store holds. A
 // credential whose hash is unchanged stays, with its connections.
-func (s *server) reloadCredentials() error {
+func (server *server) reloadCredentials() error {
 	var stored map[string]string
-	err := s.store.View(func(r store.Reader) error {
-		entries, _, err := r.Scan(store.Range{Prefix: []byte(credentialKeyStart)}, false, math.MaxInt)
+	err := server.store.View(func(reader store.Reader) error {
+		entries, _, err := reader.Scan(store.Range{Prefix: []byte(credentialKeyStart)}, false, math.MaxInt)
 		stored = map[string]string{}
 		for _, entry := range entries {
 			stored[string(entry.Key[len(credentialKeyStart):])] = string(entry.Value)
@@ -101,9 +101,9 @@ func (s *server) reloadCredentials() error {
 	if err != nil {
 		return err
 	}
-	s.credentials.changing.Lock()
-	held := maps.Clone(s.credentials.projects)
-	s.credentials.changing.Unlock()
+	server.credentials.changing.Lock()
+	held := maps.Clone(server.credentials.projects)
+	server.credentials.changing.Unlock()
 	for name, hash := range stored {
 		if earlier, found := held[name]; found && earlier.hash == hash {
 			continue
@@ -112,11 +112,11 @@ func (s *server) reloadCredentials() error {
 		if err != nil {
 			return fmt.Errorf("the stored credential of %s: %w", name, err)
 		}
-		s.credentials.replace(name, newCredential(projectPrefix(name), check, hash))
+		server.credentials.replace(name, newCredential(projectPrefix(name), check, hash))
 	}
 	for name := range held {
 		if _, found := stored[name]; !found {
-			s.credentials.replace(name, nil)
+			server.credentials.replace(name, nil)
 		}
 	}
 	return nil
@@ -124,31 +124,31 @@ func (s *server) reloadCredentials() error {
 
 // admitReplication makes the replication credential, which logs in from networks. It stops when a project
 // already has the name.
-func (s *server) admitReplication(check *passwordCheck, networks []netip.Prefix) error {
-	s.credentials.changing.Lock()
-	defer s.credentials.changing.Unlock()
-	if _, held := s.credentials.projects[replicationName]; held {
+func (server *server) admitReplication(check *passwordCheck, networks []netip.Prefix) error {
+	server.credentials.changing.Lock()
+	defer server.credentials.changing.Unlock()
+	if _, held := server.credentials.projects[replicationName]; held {
 		return fmt.Errorf("a project is named %s, which the replication credential takes, so delete the project's credential first", replicationName)
 	}
-	s.credentials.replication, s.credentials.replicationNetworks = newCredential(nil, check, ""), networks
+	server.credentials.replication, server.credentials.replicationNetworks = newCredential(nil, check, ""), networks
 	return nil
 }
 
 // committed returns the sequence number of the store's last commit.
-func (s *server) committed() (sequence uint64, err error) {
-	err = s.store.View(func(r store.Reader) error { sequence = r.CommittedSequence(); return nil })
+func (server *server) committed() (sequence uint64, err error) {
+	err = server.store.View(func(reader store.Reader) error { sequence = reader.CommittedSequence(); return nil })
 	return sequence, err
 }
 
 // waitForFollowers makes the server answer a write only after required followers hold it.
-func (s *server) waitForFollowers(required int) {
-	s.acknowledgments.Store(store.NewAcknowledgments(required, s.limits.followerLiveness, time.Now))
+func (server *server) waitForFollowers(required int) {
+	server.acknowledgments.Store(store.NewAcknowledgments(required, server.limits.followerLiveness, time.Now))
 }
 
 // logFollowers logs the followers that the primary counts once a minute, beside the follower's own lag line.
-func (s *server) logFollowers() {
+func (server *server) logFollowers() {
 	for range time.Tick(time.Minute) {
-		acknowledgments := s.acknowledgments.Load()
+		acknowledgments := server.acknowledgments.Load()
 		log.Printf("%d of the %d followers that writes wait for are up to date, and the followers reported the sequence numbers %v.",
 			acknowledgments.CountUpToDate(), acknowledgments.Required(), acknowledgments.Sequences())
 	}
@@ -157,20 +157,20 @@ func (s *server) logFollowers() {
 // submit queues a submission and waits for its commit, and with synchronous followers it answers the status Too Few
 // Followers before the commit when fewer than the required followers are up to date, and the status Unconfirmed after it
 // when the required followers do not confirm the commit within the timeout.
-func (s *server) submit(submitted *submission) {
-	acknowledgments := s.acknowledgments.Load()
+func (server *server) submit(submitted *submission) {
+	acknowledgments := server.acknowledgments.Load()
 	if acknowledgments != nil && !acknowledgments.HasEnoughFollowers() {
 		for _, queued := range submitted.writes {
 			queued.reply = []byte{statusTooFewFollowers}
 		}
 		return
 	}
-	s.pending <- submitted
+	server.pending <- submitted
 	<-submitted.done
 	if acknowledgments == nil || !slices.ContainsFunc(submitted.writes, func(queued *write) bool { return queued.reply[0] == statusOK }) {
 		return
 	}
-	if !acknowledgments.Wait(submitted.through, s.limits.synchronousTimeout) {
+	if !acknowledgments.Wait(submitted.through, server.limits.synchronousTimeout) {
 		for _, queued := range submitted.writes {
 			if queued.reply[0] == statusOK {
 				queued.reply = binary.BigEndian.AppendUint64([]byte{statusUnconfirmed}, submitted.through)
@@ -184,22 +184,24 @@ func (s *server) submit(submitted *submission) {
 func projectPrefix(name string) []byte { return []byte(projectKeyStart + name + "\x00") }
 
 // stored returns the stored key of a key that a request names.
-func (c *credential) stored(key []byte) []byte { return slices.Concat(c.prefix, key) }
+func (credential *credential) stored(key []byte) []byte {
+	return slices.Concat(credential.prefix, key)
+}
 
 // storedRange returns the stored keys that start and end a project's range. The prefix ends in a zero
 // byte, so raising that byte to 1 gives the end of an empty end key, above every key of the project.
-func (c *credential) storedRange(start, end []byte) (storedStart, storedEnd []byte) {
+func (credential *credential) storedRange(start, end []byte) (storedStart, storedEnd []byte) {
 	if len(end) == 0 {
-		return c.stored(start), append(slices.Clone(c.prefix[:len(c.prefix)-1]), 1)
+		return credential.stored(start), append(slices.Clone(credential.prefix[:len(credential.prefix)-1]), 1)
 	}
-	return c.stored(start), c.stored(end)
+	return credential.stored(start), credential.stored(end)
 }
 
 // serve starts the committer and accepts connections without end. At maxConnections it accepts
 // the next one only once a connection ends.
-func (s *server) serve(listener net.Listener) error {
-	go s.commitGroups()
-	open := make(chan struct{}, s.limits.maxConnections)
+func (server *server) serve(listener net.Listener) error {
+	go server.commitGroups()
+	open := make(chan struct{}, server.limits.maxConnections)
 	for {
 		open <- struct{}{}
 		socket, err := listener.Accept()
@@ -207,7 +209,7 @@ func (s *server) serve(listener net.Listener) error {
 			return err
 		}
 		go func() {
-			s.serveConnection(socket)
+			server.serveConnection(socket)
 			socket.Close()
 			<-open
 		}()
@@ -246,7 +248,7 @@ func readFrame(reader *bufio.Reader, most uint32, frame *[]byte) (body []byte, t
 
 // serveConnection reads the first frame, which logs a credential in, and then answers each
 // request frame with one reply frame, in the order of the requests.
-func (s *server) serveConnection(socket net.Conn) {
+func (server *server) serveConnection(socket net.Conn) {
 	reader, writer := bufio.NewReaderSize(socket, 64<<10), bufio.NewWriterSize(socket, 64<<10)
 	var length [4]byte
 	send := func(reply []byte) {
@@ -257,28 +259,28 @@ func (s *server) serveConnection(socket net.Conn) {
 	// replies is the buffer that the next read's reply starts in. send copies a reply or writes it
 	// out before it returns, so a reply that send has taken holds nothing that anyone keeps.
 	var replies []byte
-	socket.SetDeadline(time.Now().Add(s.limits.authenticationDeadline))
+	socket.SetDeadline(time.Now().Add(server.limits.authenticationDeadline))
 	hello, tooLarge, err := readFrame(reader, maxHelloBytes, nil)
 	if err != nil {
 		return
 	}
-	f := fields{rest: hello, whole: true}
-	version, name, password := f.byte(), f.bytes(), f.bytes()
+	frameFields := fields{rest: hello, whole: true}
+	version, name, password := frameFields.byte(), frameFields.bytes(), frameFields.bytes()
 	var from *credential
 	switch {
 	case tooLarge:
 		send([]byte{statusTooLarge})
 	case len(hello) > 0 && version != protocolVersion:
 		send([]byte{statusUnsupportedVersion, protocolVersion})
-	case !f.whole || len(f.rest) > 0:
+	case !frameFields.whole || len(frameFields.rest) > 0:
 		send([]byte{statusMalformed})
 	default:
 		var accepted bool
-		if from, accepted = s.credentials.login(string(name), string(password), socket); accepted {
+		if from, accepted = server.credentials.login(string(name), string(password), socket); accepted {
 			defer func() {
-				s.credentials.changing.Lock()
+				server.credentials.changing.Lock()
 				delete(from.connections, socket)
-				s.credentials.changing.Unlock()
+				server.credentials.changing.Unlock()
 			}()
 			send([]byte{statusOK})
 		} else {
@@ -289,13 +291,13 @@ func (s *server) serveConnection(socket net.Conn) {
 		return
 	}
 	// followed is the follower that this connection reports for, which the acknowledgments forget when the connection ends.
-	followed := followerConnection{connection: s.connections.Add(1)}
-	defer followed.leave(s)
+	followed := followerConnection{connection: server.connections.Add(1)}
+	defer followed.leave(server)
 	// held is a frame that was read behind the writes of a submission and waits for their replies.
 	var held *incoming
 	var frame []byte
 	for {
-		socket.SetDeadline(time.Now().Add(s.limits.idleTimeout))
+		socket.SetDeadline(time.Now().Add(server.limits.idleTimeout))
 		next := held
 		if held = nil; next == nil {
 			next = readRequest(reader, &frame)
@@ -308,29 +310,29 @@ func (s *server) serveConnection(socket net.Conn) {
 			writer.Flush()
 			return
 		}
-		r := &next.request
-		administrative := r.operation >= operationSetCredential && !isStream(r.operation)
+		incomingRequest := &next.request
+		administrative := incomingRequest.operation >= operationSetCredential && !isStream(incomingRequest.operation)
 		switch {
-		case isStream(r.operation) && from == s.credentials.replication:
-			send(s.stream(r, &followed))
-		case isStream(r.operation) || from == s.credentials.replication || administrative != (from == s.credentials.admin):
+		case isStream(incomingRequest.operation) && from == server.credentials.replication:
+			send(server.stream(incomingRequest, &followed))
+		case isStream(incomingRequest.operation) || from == server.credentials.replication || administrative != (from == server.credentials.admin):
 			send([]byte{statusForbidden})
-		case s.follower && !isRead(r.operation):
+		case server.follower && !isRead(incomingRequest.operation):
 			send([]byte{statusFollower})
 		case administrative:
-			send(s.administer(r, from))
-		case isRead(r.operation):
-			reply := s.read(r, from, replies[:0])
+			send(server.administer(incomingRequest, from))
+		case isRead(incomingRequest.operation):
+			reply := server.read(incomingRequest, from, replies[:0])
 			send(reply)
 			if cap(reply) <= maxKeptReplyBytes {
 				replies = reply
 			} else {
 				replies = nil
 			}
-		case isWrite(r.operation):
+		case isWrite(incomingRequest.operation):
 			// The writes that are whole in the reader's buffer behind this one join its submission, up
 			// to the next frame of another type.
-			submitted := &submission{writes: []*write{{request: *r, from: from}}, size: next.size, done: make(chan struct{})}
+			submitted := &submission{writes: []*write{{request: *incomingRequest, from: from}}, size: next.size, done: make(chan struct{})}
 			for {
 				header, err := reader.Peek(min(4, reader.Buffered()))
 				if err != nil || len(header) < 4 || uint64(binary.BigEndian.Uint32(header)) > uint64(reader.Buffered()-4) {
@@ -344,7 +346,7 @@ func (s *server) serveConnection(socket net.Conn) {
 				submitted.size += held.size
 				held = nil
 			}
-			s.submit(submitted)
+			server.submit(submitted)
 			for _, queued := range submitted.writes {
 				send(queued.reply)
 			}
@@ -381,15 +383,15 @@ func readRequest(reader *bufio.Reader, frame *[]byte) *incoming {
 
 // read answers a request that changes nothing, from one state of the store.
 // The reply starts in the buffer that the caller passes, which it may extend.
-func (s *server) read(r *request, from *credential, buffer []byte) (reply []byte) {
+func (server *server) read(incomingRequest *request, from *credential, buffer []byte) (reply []byte) {
 	reply = append(buffer, statusOK)
-	err := s.store.View(func(reader store.Reader) error {
-		switch r.operation {
+	err := server.store.View(func(reader store.Reader) error {
+		switch incomingRequest.operation {
 		case operationGet:
-			if r.flags&flagKeysOnly != 0 {
+			if incomingRequest.flags&flagKeysOnly != 0 {
 				// A keys-only scan from the key answers from the index, and the key sorts first under itself.
-				entries, _, _ := reader.Scan(store.Range{Prefix: from.stored(r.key)}, true, 1)
-				if len(entries) == 0 || len(entries[0].Key) != len(from.prefix)+len(r.key) {
+				entries, _, _ := reader.Scan(store.Range{Prefix: from.stored(incomingRequest.key)}, true, 1)
+				if len(entries) == 0 || len(entries[0].Key) != len(from.prefix)+len(incomingRequest.key) {
 					reply = append(reply, 0)
 				} else {
 					reply = append(binary.BigEndian.AppendUint64(append(reply, 1), entries[0].Version), 0)
@@ -400,12 +402,12 @@ func (s *server) read(r *request, from *credential, buffer []byte) (reply []byte
 			// length and version come after the read.
 			start := len(reply)
 			reply = append(reply, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0)
-			extended, version, found, err := reader.AppendValueIfVersionDiffers(reply, from.stored(r.key), r.version)
+			extended, version, found, err := reader.AppendValueIfVersionDiffers(reply, from.stored(incomingRequest.key), incomingRequest.version)
 			switch {
 			case !found || err != nil:
 				reply = append(reply[:start], 0)
 				return err
-			case version == r.version:
+			case version == incomingRequest.version:
 				reply = append(reply[:start+9], 0)
 				binary.BigEndian.PutUint64(reply[start+1:], version)
 			default:
@@ -418,10 +420,10 @@ func (s *server) read(r *request, from *credential, buffer []byte) (reply []byte
 			start := len(reply)
 			reply = append(reply, 0, 0, 0, 0, 0)
 			answered := 0
-			for ; answered < len(r.keys) && (answered == 0 || len(reply)-start < maxReplyBytes); answered++ {
+			for ; answered < len(incomingRequest.keys) && (answered == 0 || len(reply)-start < maxReplyBytes); answered++ {
 				answerAt := len(reply)
 				reply = append(reply, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
-				extended, version, found, err := reader.AppendValue(reply, from.stored(r.keys[answered]))
+				extended, version, found, err := reader.AppendValue(reply, from.stored(incomingRequest.keys[answered]))
 				if err != nil {
 					return err
 				}
@@ -433,28 +435,28 @@ func (s *server) read(r *request, from *credential, buffer []byte) (reply []byte
 					reply = append(reply[:answerAt], 0)
 				}
 			}
-			reply[start] = asByte(answered < len(r.keys))
+			reply[start] = asByte(answered < len(incomingRequest.keys))
 			binary.BigEndian.PutUint32(reply[start+1:], uint32(answered))
 		case operationScan, operationRangeScan:
-			selected := store.Range{Reverse: r.flags&flagReverse != 0, Resume: r.flags&flagResume != 0}
-			if r.operation == operationScan {
-				selected.Prefix = from.stored(r.key)
+			selected := store.Range{Reverse: incomingRequest.flags&flagReverse != 0, Resume: incomingRequest.flags&flagResume != 0}
+			if incomingRequest.operation == operationScan {
+				selected.Prefix = from.stored(incomingRequest.key)
 			} else {
-				selected.Start, selected.End = from.storedRange(r.key, r.end)
+				selected.Start, selected.End = from.storedRange(incomingRequest.key, incomingRequest.end)
 				selected.HasEnd = true
 				reply = binary.BigEndian.AppendUint64(reply, reader.CommittedSequence())
 			}
 			if selected.Resume {
-				selected.After = from.stored(r.after)
+				selected.After = from.stored(incomingRequest.after)
 			}
 			// The reply is the status, the flag that more keys remain, the count, and the listed entries.
 			start := len(reply)
 			reply = append(reply, 0, 0, 0, 0, 0)
 			count, more := uint32(0), true
-			for more && len(reply)-start < maxReplyBytes && count < r.limit {
+			for more && len(reply)-start < maxReplyBytes && count < incomingRequest.limit {
 				// The keys come from the index a page at a time, and each value is read only while
 				// the reply has room.
-				entries, following, err := reader.Scan(selected, true, min(scanPage, int(r.limit-count)))
+				entries, following, err := reader.Scan(selected, true, min(scanPage, int(incomingRequest.limit-count)))
 				if err != nil {
 					return err
 				}
@@ -465,7 +467,7 @@ func (s *server) read(r *request, from *credential, buffer []byte) (reply []byte
 						break
 					}
 					reply = binary.BigEndian.AppendUint64(appendBytes(reply, entry.Key[len(from.prefix):]), entry.Version)
-					if r.flags&flagKeysOnly == 0 {
+					if incomingRequest.flags&flagKeysOnly == 0 {
 						valueAt := len(reply)
 						reply = append(reply, 0, 0, 0, 0)
 						extended, _, _, err := reader.AppendValue(reply, entry.Key)
@@ -479,7 +481,7 @@ func (s *server) read(r *request, from *credential, buffer []byte) (reply []byte
 					selected.Resume, selected.After = true, entry.Key
 				}
 			}
-			if r.limit == 0 {
+			if incomingRequest.limit == 0 {
 				// A scan of at most zero keys still reports whether its range holds a key.
 				_, more, _ = reader.Scan(selected, true, 0)
 			}
@@ -488,16 +490,16 @@ func (s *server) read(r *request, from *credential, buffer []byte) (reply []byte
 		case operationSequence:
 			reply = binary.BigEndian.AppendUint64(reply, reader.CommittedSequence())
 		case operationCount:
-			prefix := from.stored(r.key)
+			prefix := from.stored(incomingRequest.key)
 			var groups []store.PrefixCount
-			switch r.grouping {
+			switch incomingRequest.grouping {
 			case groupingNone:
 				reply = binary.BigEndian.AppendUint64(reply, uint64(reader.Count(prefix)))
 				return nil
 			case groupingByDelimiter:
-				groups = reader.CountByDelimiter(prefix, byte(r.parameter))
+				groups = reader.CountByDelimiter(prefix, byte(incomingRequest.parameter))
 			case groupingByLength:
-				groups = reader.CountByLength(prefix, len(from.prefix)+int(r.parameter))
+				groups = reader.CountByLength(prefix, len(from.prefix)+int(incomingRequest.parameter))
 			}
 			reply = binary.BigEndian.AppendUint32(reply, uint32(len(groups)))
 			for _, group := range groups {
@@ -513,35 +515,35 @@ func (s *server) read(r *request, from *credential, buffer []byte) (reply []byte
 }
 
 // administer answers a request of the administrative credential.
-func (s *server) administer(r *request, from *credential) []byte {
-	s.administering <- struct{}{}
-	defer func() { <-s.administering }()
+func (server *server) administer(incomingRequest *request, from *credential) []byte {
+	server.administering <- struct{}{}
+	defer func() { <-server.administering }()
 	commit := func(changed request) []byte {
 		submitted := &submission{writes: []*write{{request: changed, from: from}}, size: 1, done: make(chan struct{})}
-		s.submit(submitted)
+		server.submit(submitted)
 		return submitted.writes[0].reply
 	}
-	if r.operation == operationSetCompressionDictionary {
-		if reply := commit(*r); reply[0] != statusOK {
+	if incomingRequest.operation == operationSetCompressionDictionary {
+		if reply := commit(*incomingRequest); reply[0] != statusOK {
 			return reply
 		}
 		return []byte{statusOK}
 	}
-	name := string(r.key)
+	name := string(incomingRequest.key)
 	valid := len(name) >= 1 && len(name) <= 64 && name != adminName && name != replicationName
 	for _, character := range name {
 		valid = valid && (character >= 'a' && character <= 'z' || character >= '0' && character <= '9' || strings.ContainsRune("._-", character))
 	}
-	if r.operation != operationListCredentials && !valid {
+	if incomingRequest.operation != operationListCredentials && !valid {
 		return append([]byte{statusInvalid}, "A project's name is 1 to 64 of the characters a to z, 0 to 9, '.', '_', and '-', and another name than admin and replication."...)
 	}
-	s.credentials.changing.Lock()
-	_, held := s.credentials.projects[name]
-	names := slices.Sorted(maps.Keys(s.credentials.projects))
-	s.credentials.changing.Unlock()
-	switch r.operation {
+	server.credentials.changing.Lock()
+	_, held := server.credentials.projects[name]
+	names := slices.Sorted(maps.Keys(server.credentials.projects))
+	server.credentials.changing.Unlock()
+	switch incomingRequest.operation {
 	case operationSetCredential:
-		hash, err := hashPassword(string(r.value))
+		hash, err := hashPassword(string(incomingRequest.value))
 		if err != nil {
 			return refusal(err)
 		}
@@ -552,12 +554,12 @@ func (s *server) administer(r *request, from *credential) []byte {
 		if reply := commit(request{operation: operationSetCredential, key: []byte(credentialKeyStart + name), value: []byte(hash)}); reply[0] != statusOK {
 			return reply
 		}
-		s.credentials.replace(name, newCredential(projectPrefix(name), check, hash))
+		server.credentials.replace(name, newCredential(projectPrefix(name), check, hash))
 	case operationDeleteCredential:
 		if reply := commit(request{operation: operationDeleteCredential, key: []byte(credentialKeyStart + name)}); reply[0] != statusOK {
 			return reply
 		}
-		s.credentials.replace(name, nil)
+		server.credentials.replace(name, nil)
 		return []byte{statusOK, asByte(held)}
 	case operationListCredentials:
 		reply := binary.BigEndian.AppendUint32([]byte{statusOK}, uint32(len(names)))

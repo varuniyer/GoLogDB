@@ -200,27 +200,27 @@ type follower struct {
 
 // newFollower makes the follower of a primary at address. A host outside the loopback addresses needs TLS, and
 // followCertificateAuthorityFile names the file of the primary's certificate authority, which stands in for the system's.
-func newFollower(s *server, opened *store.Store, address, name, password, followCertificateAuthorityFile string) (*follower, error) {
+func newFollower(server *server, opened *store.Store, address, name, password, followCertificateAuthorityFile string) (*follower, error) {
 	host, _, err := net.SplitHostPort(address)
 	if err != nil {
 		return nil, err
 	}
-	f := &follower{server: s, store: opened, address: address, name: name, password: password}
+	follower := &follower{server: server, store: opened, address: address, name: name, password: password}
 	if hostAddress, err := netip.ParseAddr(host); err == nil && hostAddress.IsLoopback() && followCertificateAuthorityFile == "" {
-		return f, nil
+		return follower, nil
 	}
-	f.encryption = &tls.Config{ServerName: host}
+	follower.encryption = &tls.Config{ServerName: host}
 	if followCertificateAuthorityFile != "" {
 		certificateAuthorityFileContent, err := os.ReadFile(followCertificateAuthorityFile)
 		if err != nil {
 			return nil, err
 		}
-		f.encryption.RootCAs = x509.NewCertPool()
-		if !f.encryption.RootCAs.AppendCertsFromPEM(certificateAuthorityFileContent) {
+		follower.encryption.RootCAs = x509.NewCertPool()
+		if !follower.encryption.RootCAs.AppendCertsFromPEM(certificateAuthorityFileContent) {
 			return nil, fmt.Errorf("%s holds no certificate in PEM", followCertificateAuthorityFile)
 		}
 	}
-	return f, nil
+	return follower, nil
 }
 
 // A fatalError is a failure that another connection cannot repair.
@@ -228,15 +228,15 @@ type fatalError struct{ error }
 
 // run connects to the primary again after each failure of the connection, and returns only a fatalError or
 // when ctx ends. It logs the follower's lag once a minute.
-func (f *follower) run(ctx context.Context) error {
+func (follower *follower) run(ctx context.Context) error {
 	go func() {
 		for ticker := time.NewTicker(time.Minute); ; {
 			select {
 			case <-ticker.C:
-				position, err := f.store.LogPosition()
+				position, err := follower.store.LogPosition()
 				if err == nil {
 					log.Printf("The follower is at sequence %d and size %d. The primary was at sequence %d and size %d at its last reply.",
-						position.Sequence, position.Size, f.primarySequence.Load(), f.primarySize.Load())
+						position.Sequence, position.Size, follower.primarySequence.Load(), follower.primarySize.Load())
 				}
 			case <-ctx.Done():
 				ticker.Stop()
@@ -245,7 +245,7 @@ func (f *follower) run(ctx context.Context) error {
 		}
 	}()
 	for backoff := time.Second; ctx.Err() == nil; backoff = min(2*backoff, 30*time.Second) {
-		err := f.connect(ctx)
+		err := follower.connect(ctx)
 		var fatal fatalError
 		if errors.As(err, &fatal) {
 			return err
@@ -253,7 +253,7 @@ func (f *follower) run(ctx context.Context) error {
 		if ctx.Err() != nil {
 			return nil
 		}
-		log.Printf("The follower's connection to %s ended: %v. It connects again in %v.", f.address, err, backoff)
+		log.Printf("The follower's connection to %s ended: %v. It connects again in %v.", follower.address, err, backoff)
 		select {
 		case <-time.After(backoff):
 		case <-ctx.Done():
@@ -263,13 +263,13 @@ func (f *follower) run(ctx context.Context) error {
 }
 
 // connect runs one connection to the primary until it fails.
-func (f *follower) connect(ctx context.Context) error {
-	socket, err := (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext(ctx, "tcp", f.address)
+func (follower *follower) connect(ctx context.Context) error {
+	socket, err := (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext(ctx, "tcp", follower.address)
 	if err != nil {
 		return err
 	}
-	if f.encryption != nil {
-		socket = tls.Client(socket, f.encryption)
+	if follower.encryption != nil {
+		socket = tls.Client(socket, follower.encryption)
 	}
 	defer socket.Close()
 	stopped := make(chan struct{})
@@ -294,17 +294,17 @@ func (f *follower) connect(ctx context.Context) error {
 		}
 		return reply, err
 	}
-	if reply, err := call(appendBytes(appendBytes([]byte{protocolVersion}, []byte(f.name)), []byte(f.password)), maxHelloBytes); err != nil {
+	if reply, err := call(appendBytes(appendBytes([]byte{protocolVersion}, []byte(follower.name)), []byte(follower.password)), maxHelloBytes); err != nil {
 		return err
 	} else if reply[0] != statusOK {
 		return fmt.Errorf("the primary answered the login with the status %d", reply[0])
 	}
 	for ctx.Err() == nil {
-		position, err := f.store.LogPosition()
+		position, err := follower.store.LogPosition()
 		if err != nil {
 			return fatalError{err}
 		}
-		received, err := f.ask(call, position.Segment, uint64(position.Size), position.Tail)
+		received, err := follower.ask(call, position.Segment, uint64(position.Size), position.Tail)
 		if err != nil {
 			return err
 		}
@@ -316,20 +316,20 @@ func (f *follower) connect(ctx context.Context) error {
 			if received.segment <= position.Segment {
 				return fatalError{fmt.Errorf("the primary's segment is %d, which is older than or equal to the follower's %d", received.segment, position.Segment)}
 			}
-			if err := f.copySegment(ctx, call, received.segment); err != nil {
+			if err := follower.copySegment(ctx, call, received.segment); err != nil {
 				return err
 			}
 		default:
 			if len(received.data) == 0 {
 				continue
 			}
-			if err := f.store.AppendLog(received.data); err != nil {
+			if err := follower.store.AppendLog(received.data); err != nil {
 				return fatalError{err}
 			}
-			if err := f.store.WriteIndexIfDue(); err != nil {
+			if err := follower.store.WriteIndexIfDue(); err != nil {
 				log.Print("An index file failed: ", err)
 			}
-			if err := f.server.reloadCredentials(); err != nil {
+			if err := follower.server.reloadCredentials(); err != nil {
 				return fatalError{err}
 			}
 		}
@@ -348,17 +348,17 @@ type answer struct {
 }
 
 // ask sends a stream request and reads the answer, and it records the primary's sequence and size.
-func (f *follower) ask(call func([]byte, uint32) ([]byte, error), segment uint32, offset uint64, tail []byte) (answer, error) {
+func (follower *follower) ask(call func([]byte, uint32) ([]byte, error), segment uint32, offset uint64, tail []byte) (answer, error) {
 	body := streamRequest(segment, offset, tail)
 	var stored uint64
-	if f.synchronous {
+	if follower.synchronous {
 		// The stored log stays the old segment's until a segment copy finishes, so a segment copy's offsets claim nothing.
-		position, err := f.store.LogPosition()
+		position, err := follower.store.LogPosition()
 		if err != nil {
 			return answer{}, fatalError{err}
 		}
 		stored = position.Sequence
-		body = synchronousStreamRequest(segment, offset, tail, f.identity, stored)
+		body = synchronousStreamRequest(segment, offset, tail, follower.identity, stored)
 	}
 	reply, err := call(body, maxStreamReplyBytes)
 	if err != nil {
@@ -370,43 +370,43 @@ func (f *follower) ask(call func([]byte, uint32) ([]byte, error), segment uint32
 	parsed := fields{rest: reply[1:], whole: true}
 	received := answer{state: parsed.byte(), segment: parsed.uint32(), size: parsed.uint64(), sequence: parsed.uint64()}
 	received.data = parsed.bytes()
-	if f.synchronous {
+	if follower.synchronous {
 		received.synchronous = synchronousState{state: parsed.byte(), required: parsed.uint32(), counted: parsed.uint32(), sequence: stored}
 	}
 	if !parsed.whole || len(parsed.rest) > 0 || received.state > store.LogDiverged || received.synchronous.state > store.UpToDate {
 		return answer{}, errors.New("the primary sent a stream reply of another shape than the protocol's")
 	}
-	if f.synchronous {
-		f.record(received.synchronous)
+	if follower.synchronous {
+		follower.record(received.synchronous)
 	}
-	f.primarySequence.Store(received.sequence)
-	f.primarySize.Store(received.size)
+	follower.primarySequence.Store(received.sequence)
+	follower.primarySize.Store(received.size)
 	return received, nil
 }
 
 // record writes the state that the primary reported to the synchronous state file when it differs from the file's.
 // A failed write is logged, because the file only informs a later promotion.
-func (f *follower) record(state synchronousState) {
-	if f.recorded && state.state == f.reported.state && state.required == f.reported.required && state.counted == f.reported.counted {
+func (follower *follower) record(state synchronousState) {
+	if follower.recorded && state.state == follower.reported.state && state.required == follower.reported.required && state.counted == follower.reported.counted {
 		return
 	}
-	if err := writeSynchronousState(f.directory, state); err != nil {
+	if err := writeSynchronousState(follower.directory, state); err != nil {
 		log.Print("The follower failed to write ", synchronousStateFile, ": ", err)
 		return
 	}
-	f.reported, f.recorded = state, true
+	follower.reported, follower.recorded = state, true
 }
 
 // copySegment receives the primary's segment from its start into a segment copy and swaps it in at the first
 // marker. It returns to the caller when the primary compacts again, which starts the segment copy over.
-func (f *follower) copySegment(ctx context.Context, call func([]byte, uint32) ([]byte, error), segment uint32) error {
-	segmentCopy, err := f.store.BeginSegmentCopy(segment)
+func (follower *follower) copySegment(ctx context.Context, call func([]byte, uint32) ([]byte, error), segment uint32) error {
+	segmentCopy, err := follower.store.BeginSegmentCopy(segment)
 	if err != nil {
 		return fatalError{err}
 	}
 	for !segmentCopy.Complete() && ctx.Err() == nil {
 		_, size, tail := segmentCopy.Position()
-		received, err := f.ask(call, segment, uint64(size), tail)
+		received, err := follower.ask(call, segment, uint64(size), tail)
 		if err != nil {
 			segmentCopy.Abort()
 			return err
@@ -430,5 +430,5 @@ func (f *follower) copySegment(ctx context.Context, call func([]byte, uint32) ([
 	if err := segmentCopy.Finish(); err != nil {
 		return fatalError{err}
 	}
-	return f.server.reloadCredentials()
+	return follower.server.reloadCredentials()
 }

@@ -173,120 +173,122 @@ type fields struct {
 	whole bool
 }
 
-func (f *fields) take(length uint64) []byte {
-	if !f.whole || uint64(len(f.rest)) < length {
-		f.whole = false
+func (frameFields *fields) take(length uint64) []byte {
+	if !frameFields.whole || uint64(len(frameFields.rest)) < length {
+		frameFields.whole = false
 		return nil
 	}
-	taken := f.rest[:length]
-	f.rest = f.rest[length:]
+	taken := frameFields.rest[:length]
+	frameFields.rest = frameFields.rest[length:]
 	return taken
 }
 
-func (f *fields) byte() byte {
-	if taken := f.take(1); taken != nil {
+func (frameFields *fields) byte() byte {
+	if taken := frameFields.take(1); taken != nil {
 		return taken[0]
 	}
 	return 0
 }
 
-func (f *fields) uint32() uint32 {
-	if taken := f.take(4); taken != nil {
+func (frameFields *fields) uint32() uint32 {
+	if taken := frameFields.take(4); taken != nil {
 		return binary.BigEndian.Uint32(taken)
 	}
 	return 0
 }
 
-func (f *fields) uint64() uint64 {
-	if taken := f.take(8); taken != nil {
+func (frameFields *fields) uint64() uint64 {
+	if taken := frameFields.take(8); taken != nil {
 		return binary.BigEndian.Uint64(taken)
 	}
 	return 0
 }
 
-func (f *fields) bytes() []byte { return f.take(uint64(f.uint32())) }
+func (frameFields *fields) bytes() []byte {
+	return frameFields.take(uint64(frameFields.uint32()))
+}
 
 // decodeRequest reads a request frame's body. It accepts exactly the bodies that the protocol
 // defines, so a body with a byte after its last field or with an undefined flag is refused.
-func decodeRequest(body []byte) (r request, defined bool) {
-	f := fields{rest: body, whole: true}
-	r.operation = f.byte()
-	switch r.operation {
+func decodeRequest(body []byte) (incomingRequest request, defined bool) {
+	frameFields := fields{rest: body, whole: true}
+	incomingRequest.operation = frameFields.byte()
+	switch incomingRequest.operation {
 	case operationGet:
-		r.key, r.flags, r.version = f.bytes(), f.byte(), f.uint64()
-		defined = r.flags <= flagKeysOnly
+		incomingRequest.key, incomingRequest.flags, incomingRequest.version = frameFields.bytes(), frameFields.byte(), frameFields.uint64()
+		defined = incomingRequest.flags <= flagKeysOnly
 	case operationMultiGet:
-		for count := f.uint32(); count > 0 && f.whole; count-- {
-			r.keys = append(r.keys, f.bytes())
+		for count := frameFields.uint32(); count > 0 && frameFields.whole; count-- {
+			incomingRequest.keys = append(incomingRequest.keys, frameFields.bytes())
 		}
 		defined = true
 	case operationScan, operationRangeScan:
-		r.key = f.bytes()
-		if r.operation == operationRangeScan {
-			r.end = f.bytes()
+		incomingRequest.key = frameFields.bytes()
+		if incomingRequest.operation == operationRangeScan {
+			incomingRequest.end = frameFields.bytes()
 		}
-		r.flags, r.after, r.limit = f.byte(), f.bytes(), f.uint32()
-		defined = r.flags <= flagKeysOnly|flagReverse|flagResume && (r.flags&flagResume != 0 || len(r.after) == 0)
+		incomingRequest.flags, incomingRequest.after, incomingRequest.limit = frameFields.byte(), frameFields.bytes(), frameFields.uint32()
+		defined = incomingRequest.flags <= flagKeysOnly|flagReverse|flagResume && (incomingRequest.flags&flagResume != 0 || len(incomingRequest.after) == 0)
 	case operationRangeDelete:
-		r.key, r.end, r.limit = f.bytes(), f.bytes(), f.uint32()
+		incomingRequest.key, incomingRequest.end, incomingRequest.limit = frameFields.bytes(), frameFields.bytes(), frameFields.uint32()
 		defined = true
 	case operationCount:
-		r.key, r.grouping, r.parameter = f.bytes(), f.byte(), f.uint32()
-		defined = r.grouping == groupingNone && r.parameter == 0 || r.grouping == groupingByDelimiter && r.parameter < 256 || r.grouping == groupingByLength
+		incomingRequest.key, incomingRequest.grouping, incomingRequest.parameter = frameFields.bytes(), frameFields.byte(), frameFields.uint32()
+		defined = incomingRequest.grouping == groupingNone && incomingRequest.parameter == 0 || incomingRequest.grouping == groupingByDelimiter && incomingRequest.parameter < 256 || incomingRequest.grouping == groupingByLength
 	case operationPut, operationPutReturningPrevious:
-		r.key, r.value = f.bytes(), f.bytes()
+		incomingRequest.key, incomingRequest.value = frameFields.bytes(), frameFields.bytes()
 		defined = true
 	case operationDelete, operationDeleteReturningPrevious, operationDeleteCredential, operationDeleteProjectKeys:
-		r.key = f.bytes()
+		incomingRequest.key = frameFields.bytes()
 		defined = true
 	case operationTransaction:
 		defined = true
-		for count := f.uint32(); count > 0 && f.whole; count-- {
-			required := condition{key: f.bytes()}
-			conditionByte := f.byte()
+		for count := frameFields.uint32(); count > 0 && frameFields.whole; count-- {
+			required := condition{key: frameFields.bytes()}
+			conditionByte := frameFields.byte()
 			required.absent, required.onRange, required.onValue = conditionByte == conditionAbsent, conditionByte == conditionRange, conditionByte == conditionValue
 			if required.onRange {
-				required.since, required.end = f.uint64(), f.bytes()
+				required.since, required.end = frameFields.uint64(), frameFields.bytes()
 			} else {
-				required.version = f.uint64()
+				required.version = frameFields.uint64()
 			}
 			if required.onValue {
-				required.value = f.bytes()
+				required.value = frameFields.bytes()
 			}
 			defined = defined && conditionByte <= conditionValue && (conditionByte != conditionAbsent && !required.onValue || required.version == 0)
-			r.conditions = append(r.conditions, required)
+			incomingRequest.conditions = append(incomingRequest.conditions, required)
 		}
-		for count := f.uint32(); count > 0 && f.whole; count-- {
-			change := effect{operation: f.byte(), key: f.bytes()}
+		for count := frameFields.uint32(); count > 0 && frameFields.whole; count-- {
+			change := effect{operation: frameFields.byte(), key: frameFields.bytes()}
 			switch change.operation {
 			case effectPut:
-				change.value = f.bytes()
+				change.value = frameFields.bytes()
 			case effectDelete:
 			case effectAdd:
-				change.amount = int64(f.uint64())
+				change.amount = int64(frameFields.uint64())
 			default:
 				defined = false
 			}
-			r.effects = append(r.effects, change)
+			incomingRequest.effects = append(incomingRequest.effects, change)
 		}
 	case operationLease:
-		r.key, r.value, r.milliseconds = f.bytes(), f.bytes(), f.uint64()
-		defined = r.milliseconds <= maxLeaseMilliseconds
+		incomingRequest.key, incomingRequest.value, incomingRequest.milliseconds = frameFields.bytes(), frameFields.bytes(), frameFields.uint64()
+		defined = incomingRequest.milliseconds <= maxLeaseMilliseconds
 	case operationSetCredential:
-		r.key, r.value = f.bytes(), f.bytes()
+		incomingRequest.key, incomingRequest.value = frameFields.bytes(), frameFields.bytes()
 		defined = true
 	case operationSetCompressionDictionary:
-		r.number, r.dictionary = f.uint32(), f.bytes()
+		incomingRequest.number, incomingRequest.dictionary = frameFields.uint32(), frameFields.bytes()
 		defined = true
 	case operationListCredentials, operationSequence:
 		defined = true
 	case operationStream:
-		r.segment, r.offset, r.value = f.uint32(), f.uint64(), f.bytes()
-		defined = len(r.value) == 0 || len(r.value) == 12
+		incomingRequest.segment, incomingRequest.offset, incomingRequest.value = frameFields.uint32(), frameFields.uint64(), frameFields.bytes()
+		defined = len(incomingRequest.value) == 0 || len(incomingRequest.value) == 12
 	case operationStreamSynchronous:
-		r.segment, r.offset, r.value = f.uint32(), f.uint64(), f.bytes()
-		r.identity, r.storedSequence = f.take(identityBytes), f.uint64()
-		defined = len(r.value) == 0 || len(r.value) == 12
+		incomingRequest.segment, incomingRequest.offset, incomingRequest.value = frameFields.uint32(), frameFields.uint64(), frameFields.bytes()
+		incomingRequest.identity, incomingRequest.storedSequence = frameFields.take(identityBytes), frameFields.uint64()
+		defined = len(incomingRequest.value) == 0 || len(incomingRequest.value) == 12
 	}
-	return r, defined && f.whole && len(f.rest) == 0
+	return incomingRequest, defined && frameFields.whole && len(frameFields.rest) == 0
 }
