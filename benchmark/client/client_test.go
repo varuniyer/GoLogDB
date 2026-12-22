@@ -122,3 +122,70 @@ func TestTLS(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestRangeOperationsAndConditions(t *testing.T) {
+	c, err := client.Dial(testserver.Start(t), nil, "ycsb", testserver.ProjectPassword)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	for _, k := range []string{"a/1", "a/2", "a/3", "b/1"} {
+		if err := c.Put([]byte(k), []byte("v"+k)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var keys []string
+	sequence, more, n, err := c.RangeScan([]byte("a/2"), []byte("b/1"), client.FlagKeysOnly, nil, 10, func(key []byte, _ uint64, _ []byte) { keys = append(keys, string(key)) })
+	if err != nil || more || n != 2 || strings.Join(keys, ",") != "a/2,a/3" || sequence == 0 {
+		t.Fatalf("RangeScan = %d %v %d %v %v", sequence, more, n, keys, err)
+	}
+	if last, err := c.Sequence(); err != nil || last != sequence {
+		t.Fatalf("Sequence = %d %v, and the range scan read %d", last, err, sequence)
+	}
+	unchanged := []client.Condition{{Key: []byte("a/"), End: []byte("b"), OnRange: true, Since: sequence}}
+	if applied, err := c.Transaction(unchanged, []client.Effect{{Type: 2, Key: []byte("counter"), Amount: 1}}); err != nil || !applied {
+		t.Fatalf("the range condition on an unchanged range = %v %v", applied, err)
+	}
+	holds := []client.Condition{{Key: []byte("a/1"), OnValue: true, Value: []byte("va/1")}}
+	if applied, err := c.Transaction(holds, nil); err != nil || !applied {
+		t.Fatalf("the value condition on the held value = %v %v", applied, err)
+	}
+	holds[0].Value = []byte("other")
+	if applied, err := c.Transaction(holds, nil); err != nil || applied {
+		t.Fatalf("the value condition on another value = %v %v", applied, err)
+	}
+	if err := c.Put([]byte("a/9"), []byte("x")); err != nil {
+		t.Fatal(err)
+	}
+	if applied, err := c.Transaction(unchanged, nil); err != nil || applied {
+		t.Fatalf("the range condition after a put into the range = %v %v", applied, err)
+	}
+	previous := func(held bool, value string, got client.Previous) {
+		t.Helper()
+		if got.Held != held || string(got.Value) != value {
+			t.Fatalf("the previous value is %v %q, and %v %q is expected", got.Held, got.Value, held, value)
+		}
+	}
+	_, got, err := c.PutReturningPrevious([]byte("a/9"), []byte("y"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	previous(true, "x", got)
+	_, got, err = c.DeleteReturningPrevious([]byte("a/9"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	previous(true, "y", got)
+	_, got, err = c.DeleteReturningPrevious([]byte("a/9"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	previous(false, "", got)
+	deleted, more, err := c.RangeDelete([]byte("a/"), []byte("b"), 2)
+	if err != nil || deleted != 2 || !more {
+		t.Fatalf("RangeDelete = %d %v %v", deleted, more, err)
+	}
+	if count, err := c.Count([]byte("a/")); err != nil || count != 1 {
+		t.Fatalf("the range holds %d keys after the delete, %v", count, err)
+	}
+}

@@ -5,8 +5,6 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"strconv"
-	"sync"
 	"time"
 
 	"gologdb/benchmark/client"
@@ -72,38 +70,7 @@ func cases() []testCase {
 	)
 
 	cs = append(cs,
-		testCase{name: "delete", way: "plain", setup: func(e *env) error {
-			e.scratchNext.Store(0)
-			var wg sync.WaitGroup
-			var first error
-			var mu sync.Mutex
-			var idx int64
-			for t := 0; t < 32; t++ {
-				wg.Add(1)
-				go func() {
-					defer wg.Done()
-					c := e.dialGologdb()
-					defer c.Close()
-					for {
-						mu.Lock()
-						i := idx
-						idx++
-						mu.Unlock()
-						if i >= scratchKeys {
-							return
-						}
-						if err := c.Put([]byte(scratchKey(int(i))), value); err != nil {
-							mu.Lock()
-							first = err
-							mu.Unlock()
-							return
-						}
-					}
-				}()
-			}
-			wg.Wait()
-			return first
-		}, op: func(w *worker) error {
+		testCase{name: "delete", way: "plain", setup: loadScratchKeys, op: func(w *worker) error {
 			i := w.scratchNext.Add(1) - 1
 			if i >= scratchKeys {
 				return errDone
@@ -228,29 +195,8 @@ func cases() []testCase {
 		}},
 	)
 
-	hold := func(w *worker) error {
-		for i := 0; i < 100; i++ {
-			k := randomItem(w)
-			found, v, _, _, err := w.g.Get([]byte(k), client.FlagKeysOnly, 0)
-			if err != nil || !found {
-				return fmt.Errorf("the version of %s could not be read: %v", k, err)
-			}
-			w.held[k] = v
-		}
-		return nil
-	}
-	heldKey := func(w *worker) (string, uint64) {
-		n := w.rng.IntN(len(w.held))
-		for k, v := range w.held {
-			if n == 0 {
-				return k, v
-			}
-			n--
-		}
-		return "", 0
-	}
 	cs = append(cs,
-		testCase{name: "condget", way: "extended", begin: hold, op: func(w *worker) error {
+		testCase{name: "condget", way: "extended", begin: holdVersions, op: func(w *worker) error {
 			k, v := heldKey(w)
 			found, _, _, hasValue, err := w.g.Get([]byte(k), 0, v)
 			if err == nil && (!found || hasValue) {
@@ -258,7 +204,7 @@ func cases() []testCase {
 			}
 			return err
 		}},
-		testCase{name: "condget", way: "plain", begin: hold, op: func(w *worker) error {
+		testCase{name: "condget", way: "plain", begin: holdVersions, op: func(w *worker) error {
 			k, _ := heldKey(w)
 			found, _, _, _, err := w.g.Get([]byte(k), 0, 0)
 			if err == nil && !found {
@@ -293,17 +239,7 @@ func cases() []testCase {
 			if err := w.g.Put([]byte(k), value); err != nil {
 				return err
 			}
-			_, _, c, has, err := w.g.Get([]byte(counterKey(t)), 0, 0)
-			if err != nil {
-				return err
-			}
-			n := int64(0)
-			if has {
-				if n, err = strconv.ParseInt(string(c), 10, 64); err != nil {
-					return err
-				}
-			}
-			return w.g.Put([]byte(counterKey(t)), strconv.AppendInt(nil, n+1, 10))
+			return plainCounter(w, t)
 		}},
 	)
 
@@ -325,6 +261,7 @@ func cases() []testCase {
 			return w.g.Put(k, append(binary.BigEndian.AppendUint64(nil, uint64(now+5_000_000_000)), w.owner...))
 		}},
 	)
+	cs = append(cs, operationCases()...)
 	return cs
 }
 
@@ -354,3 +291,27 @@ func scanAllEntries(w *worker) error {
 }
 
 func randomTenantPrefix(w *worker) string { return tenantPrefix(w.rng.IntN(tenants)) }
+
+func holdVersions(w *worker) error {
+	for i := 0; i < 100; i++ {
+		k := randomItem(w)
+		found, v, _, _, err := w.g.Get([]byte(k), client.FlagKeysOnly, 0)
+		if err != nil || !found {
+			return fmt.Errorf("the version of %s could not be read: %v", k, err)
+		}
+		w.held[k] = v
+	}
+	return nil
+}
+
+// heldKey returns a random key of the worker's held versions with its version.
+func heldKey(w *worker) (string, uint64) {
+	n := w.rng.IntN(len(w.held))
+	for k, v := range w.held {
+		if n == 0 {
+			return k, v
+		}
+		n--
+	}
+	return "", 0
+}

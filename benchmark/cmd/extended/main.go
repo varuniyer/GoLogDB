@@ -61,6 +61,7 @@ type worker struct {
 	held        map[string]uint64
 	owner       []byte
 	scratchNext *atomic.Int64
+	since       uint64
 }
 
 var errDone = fmt.Errorf("the case has no more work")
