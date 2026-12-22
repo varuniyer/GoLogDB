@@ -74,6 +74,12 @@ func TestConcurrentTransfersKeepTheSum(t *testing.T) {
 		})
 	}
 	running.Wait()
+	// A snapshot that runs alone always commits, so the check below holds whatever the clients did.
+	alone := &transactor{t: t, c: login(t, address, nil, "one", "one password"), random: rand.New(rand.NewPCG(clients, 3)), started: started}
+	if done, ok := alone.run(snapshotByPoints); !ok || !done.applied {
+		t.Fatal("a snapshot with no other client running was refused")
+	}
+	snapshots++
 	values := map[string]string{}
 	listed := setup.scan(t, "", 0, "", everything)
 	for i, key := range listed.keys {

@@ -2,6 +2,7 @@ package main
 
 import (
 	"crypto/tls"
+	"encoding/binary"
 	"fmt"
 	"maps"
 	"math/rand/v2"
@@ -162,6 +163,28 @@ func TestConcurrentClientsSeeALinearizableHistory(t *testing.T) {
 				})
 			}
 			running.Wait()
+			// One more client runs alone, so each of its conditions holds. Ten puts under a version and ten under a value
+			// make the counts below certain, whatever order the concurrent clients ran in.
+			alone, held, previous := login(t, address, sides[1], "one", "one password"), uint64(0), ""
+			for i := range 30 {
+				step := kvInput{operation: opTransaction, key: "k0", value: fmt.Sprint(clients, "-", i), expected: held, onValue: i%3 == 2, expectedValue: previous}
+				required := condition{key: []byte(step.key), version: held}
+				if step.onValue {
+					required = condition{key: []byte(step.key), onValue: true, value: []byte(previous)}
+				}
+				body := transactionRequest([]condition{required}, []effect{{operation: effectPut, key: []byte(step.key), value: []byte(step.value)}})
+				if i%3 == 0 {
+					step.operation, body = opPut, putRequest(step.key, step.value)
+				}
+				sent := time.Since(start).Nanoseconds()
+				reply, err := alone.call(body)
+				returned := time.Since(start).Nanoseconds()
+				if err != nil || len(reply) < 9 || reply[0] != statusOK {
+					t.Fatalf("the request %q answers %q, %v", body, reply, err)
+				}
+				held, previous = binary.BigEndian.Uint64(reply[1:]), step.value
+				history = append(history, porcupine.Operation{ClientId: clients, Input: step, Call: sent, Output: kvOutput{applied: true, version: held}, Return: returned})
+			}
 			applied, appliedOnValue := 0, 0
 			for _, entry := range history {
 				if entry.Input.(kvInput).operation == opTransaction && entry.Output.(kvOutput).applied {
@@ -171,7 +194,7 @@ func TestConcurrentClientsSeeALinearizableHistory(t *testing.T) {
 					}
 				}
 			}
-			if len(history) != clients*requestsOfEach || applied < 20 || appliedOnValue < 10 {
+			if len(history) != clients*requestsOfEach+30 || applied < 20 || appliedOnValue < 10 {
 				t.Fatalf("the history holds %d operations, %d applied conditional puts, and %d of them on a value", len(history), applied, appliedOnValue)
 			}
 			if !porcupine.CheckOperations(kvModel, history) {
