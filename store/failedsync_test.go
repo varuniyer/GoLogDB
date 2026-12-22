@@ -10,18 +10,18 @@ import (
 // refuse to open or hold every acknowledged commit.
 func TestRestartAfterFailedSync(t *testing.T) {
 	memory := newMemoryFileSystem(nil)
-	s, err := openOn(memory, "d")
+	store, err := openOn(memory, "d")
 	if err != nil {
 		t.Fatal(err)
 	}
 	put := func(key, value string) error {
-		return commitStep(s, step{changes: []change{{key: key, value: []byte(value)}}})
+		return commitStep(store, step{changes: []change{{key: key, value: []byte(value)}}})
 	}
 	if err := put("a", "acknowledged before the failure"); err != nil {
 		t.Fatal(err)
 	}
-	memory.inject = func(c call) *fault {
-		if c.name == "sync" {
+	memory.inject = func(faultCall call) *fault {
+		if faultCall.name == "sync" {
 			return &fault{err: errDiskFault}
 		}
 		return nil
@@ -34,7 +34,7 @@ func TestRestartAfterFailedSync(t *testing.T) {
 	}
 	memory.inject = nil
 	memory.restarted()
-	if s, err = openOn(memory, "d"); err != nil {
+	if store, err = openOn(memory, "d"); err != nil {
 		t.Fatal(err)
 	}
 	if err := put("c", "acknowledged after the restart"); err != nil {

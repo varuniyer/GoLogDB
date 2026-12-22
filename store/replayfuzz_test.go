@@ -114,25 +114,25 @@ func referenceApply(model map[string]string, payload []byte) bool {
 // validLog returns the log that the store writes for a workload without compactions.
 var validLog = sync.OnceValue(func() []byte {
 	memory := newMemoryFileSystem(nil)
-	s, err := openOn(memory, "d")
+	store, err := openOn(memory, "d")
 	if err != nil {
 		panic(err)
 	}
-	if err := s.SetCompression(20, 5); err != nil {
+	if err := store.SetCompression(20, 5); err != nil {
 		panic(err)
 	}
 	dictionary := bytes.Repeat([]byte("the quick brown fox jumps over the lazy dog "), 40)
-	if err := s.Update(func(transaction *Transaction) error { transaction.Put([]byte("early"), dictionary); return nil }); err != nil {
+	if err := store.Update(func(transaction *Transaction) error { transaction.Put([]byte("early"), dictionary); return nil }); err != nil {
 		panic(err)
 	}
-	if err := s.Update(func(transaction *Transaction) error { return transaction.SetCompressionDictionary(1, dictionary) }); err != nil {
+	if err := store.Update(func(transaction *Transaction) error { return transaction.SetCompressionDictionary(1, dictionary) }); err != nil {
 		panic(err)
 	}
 	defer func(slack int64) { compactionMinimumExtraBytes = slack }(compactionMinimumExtraBytes)
 	compactionMinimumExtraBytes = 1 << 40
 	for _, workloadStep := range workload(7) {
 		if workloadStep.name == "commit" {
-			if err := commitStep(s, workloadStep); err != nil && err != errCondition {
+			if err := commitStep(store, workloadStep); err != nil && err != errCondition {
 				panic(err)
 			}
 		}
@@ -147,7 +147,7 @@ func replayed(t *testing.T, log []byte) (map[string]string, error) {
 	models, _, tail := referenceReplay(log)
 	var before, after runtime.MemStats
 	runtime.ReadMemStats(&before)
-	s, err := openOn(newMemoryFileSystem(map[string][]byte{"00000000.log": log}), "d")
+	store, err := openOn(newMemoryFileSystem(map[string][]byte{"00000000.log": log}), "d")
 	runtime.ReadMemStats(&after)
 	if allocated := after.TotalAlloc - before.TotalAlloc; allocated > 64<<20+16*uint64(len(log)) {
 		t.Fatalf("open allocated %d bytes for a log of %d bytes", allocated, len(log))
@@ -161,7 +161,7 @@ func replayed(t *testing.T, log []byte) (map[string]string, error) {
 	if !tail {
 		t.Fatalf("open accepted a log that is damaged after %d valid records", len(models)-1)
 	}
-	found, err := contents(s)
+	found, err := contents(store)
 	if err != nil {
 		t.Fatalf("read after open: %v", err)
 	}
@@ -193,13 +193,13 @@ func TestHugeLength(t *testing.T) {
 func TestWorkloadLogHoldsRawAndCompressedPuts(t *testing.T) {
 	log := validLog()
 	raw, compressed, named, unnamed := 0, 0, 0, 0
-	_, err := readRecords(bytes.NewReader(log), 0, 0, int64(len(log)), func(r logRecord) error {
-		for _, c := range r.changes {
+	_, err := readRecords(bytes.NewReader(log), 0, 0, int64(len(log)), func(record logRecord) error {
+		for _, currentChange := range record.changes {
 			switch {
-			case c.isDelete:
-			case c.storedBytes != nil:
+			case currentChange.isDelete:
+			case currentChange.storedBytes != nil:
 				compressed++
-				if binary.BigEndian.Uint32(c.storedBytes) == 1 {
+				if binary.BigEndian.Uint32(currentChange.storedBytes) == 1 {
 					named++
 				} else {
 					unnamed++

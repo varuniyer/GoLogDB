@@ -8,11 +8,11 @@ import (
 
 // compressedPrimary returns a store that holds 200 compressible values of 2000 bytes, and the files of its disk.
 func compressedPrimary(t *testing.T) (*Store, *memoryFileSystem) {
-	s, memory := compressedStore(t, 256, 5)
+	store, memory := compressedStore(t, 256, 5)
 	for i := range 200 {
-		put(t, s, fmt.Sprintf("key%03d", i), compressible(2000+i))
+		put(t, store, fmt.Sprintf("key%03d", i), compressible(2000+i))
 	}
-	return s, memory
+	return store, memory
 }
 
 // TestFollowerAndBackupCopyStoredBytes checks that a follower and a backup hold the primary's log byte for byte, which
@@ -46,8 +46,8 @@ func TestFollowerAndBackupCopyStoredBytes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, s := range []*Store{follower, restored} {
-		found, err := contents(s)
+	for _, store := range []*Store{follower, restored} {
+		found, err := contents(store)
 		if err != nil || len(found) != 200 || found["key007"] != string(compressible(2007)) {
 			t.Errorf("a copy holds %d keys, %v", len(found), err)
 		}
@@ -55,19 +55,19 @@ func TestFollowerAndBackupCopyStoredBytes(t *testing.T) {
 }
 
 func TestCompactionKeepsValuesCompressed(t *testing.T) {
-	s, memory := compressedPrimary(t)
+	store, memory := compressedPrimary(t)
 	for i := range 200 {
-		put(t, s, fmt.Sprintf("key%03d", i), compressible(3000+i))
+		put(t, store, fmt.Sprintf("key%03d", i), compressible(3000+i))
 	}
 	before := len(memory.volatile()["00000000.log"])
-	if err := s.Compact(); err != nil {
+	if err := store.Compact(); err != nil {
 		t.Fatal(err)
 	}
 	after := len(memory.volatile()["00000001.log"])
-	if after >= before/2 || !compressedOf(s, "key100") {
-		t.Errorf("the log held %d bytes before a compaction and %d after, and key100 is compressed: %v", before, after, compressedOf(s, "key100"))
+	if after >= before/2 || !compressedOf(store, "key100") {
+		t.Errorf("the log held %d bytes before a compaction and %d after, and key100 is compressed: %v", before, after, compressedOf(store, "key100"))
 	}
-	requireGet(t, s, "key100", string(compressible(3100)), 301)
+	requireGet(t, store, "key100", string(compressible(3100)), 301)
 }
 
 // TestVerifyAndCopiesCheckStoredBytesWithoutInflating gives each reader a compressed put whose stored bytes are no
@@ -83,7 +83,7 @@ func TestVerifyAndCopiesCheckStoredBytesWithoutInflating(t *testing.T) {
 	if _, err := backupOn(memory, backups, "d", "b"); err != nil {
 		t.Errorf("backup returned %v", err)
 	}
-	s, err := openOn(newMemoryFileSystem(memory.volatile()), "d")
+	store, err := openOn(newMemoryFileSystem(memory.volatile()), "d")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,13 +91,13 @@ func TestVerifyAndCopiesCheckStoredBytesWithoutInflating(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := pull(s, follower, 4096); err != nil {
+	if err := pull(store, follower, 4096); err != nil {
 		t.Errorf("a pull returned %v", err)
 	}
-	if err := s.Compact(); err != nil {
+	if err := store.Compact(); err != nil {
 		t.Errorf("a compaction returned %v", err)
 	}
-	if _, _, _, err := getFrom(s, "a"); err == nil {
+	if _, _, _, err := getFrom(store, "a"); err == nil {
 		t.Error("a get returned no error")
 	}
 }

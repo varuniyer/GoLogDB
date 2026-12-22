@@ -75,9 +75,9 @@ func TestVerifyAcceptsEachWholeLog(t *testing.T) {
 				t.Errorf("the summary is %v", summary)
 			}
 			if name == "a compaction's segment" {
-				s, err := openOn(newMemoryFileSystem(map[string][]byte{fmt.Sprintf("%08d.log", test.segment): test.log}), "d")
-				if err != nil || s.sequence != summary.Sequence {
-					t.Errorf("an open gives the sequence %d, %v and the summary has %d", s.sequence, err, summary.Sequence)
+				store, err := openOn(newMemoryFileSystem(map[string][]byte{fmt.Sprintf("%08d.log", test.segment): test.log}), "d")
+				if err != nil || store.sequence != summary.Sequence {
+					t.Errorf("an open gives the sequence %d, %v and the summary has %d", store.sequence, err, summary.Sequence)
 				}
 			}
 		})

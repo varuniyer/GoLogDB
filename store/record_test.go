@@ -55,11 +55,11 @@ func TestDecodeRecordRefusesCutPayloads(t *testing.T) {
 	payload := encoded[headerBytes:]
 	boundaries := map[int]bool{8: true}
 	end := 8
-	for _, c := range recordChanges {
-		if c.isDelete {
-			end += 1 + 4 + len(c.key)
+	for _, currentChange := range recordChanges {
+		if currentChange.isDelete {
+			end += 1 + 4 + len(currentChange.key)
 		} else {
-			end += 1 + 4 + len(c.key) + 8 + 4 + len(c.value) + 4
+			end += 1 + 4 + len(currentChange.key) + 8 + 4 + len(currentChange.value) + 4
 		}
 		boundaries[end] = true
 	}

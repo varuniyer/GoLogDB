@@ -22,38 +22,38 @@ type observedFile struct {
 	before func(name string)
 }
 
-func (h observedFileSystem) OpenFile(name string, flag int, mode os.FileMode) (file, error) {
-	h.before("open")
-	opened, err := h.fileSystem.OpenFile(name, flag, mode)
+func (observed observedFileSystem) OpenFile(name string, flag int, mode os.FileMode) (file, error) {
+	observed.before("open")
+	opened, err := observed.fileSystem.OpenFile(name, flag, mode)
 	if err != nil {
 		return nil, err
 	}
-	return observedFile{opened, h.before}, nil
+	return observedFile{opened, observed.before}, nil
 }
 
-func (h observedFileSystem) ReadDirectory(directory string) ([]string, error) {
-	h.before("readdir")
-	return h.fileSystem.ReadDirectory(directory)
+func (observed observedFileSystem) ReadDirectory(directory string) ([]string, error) {
+	observed.before("readdir")
+	return observed.fileSystem.ReadDirectory(directory)
 }
 
-func (f observedFile) Read(to []byte) (int, error) {
-	f.before("read")
-	return f.file.Read(to)
+func (observed observedFile) Read(to []byte) (int, error) {
+	observed.before("read")
+	return observed.file.Read(to)
 }
 
-func (f observedFile) Seek(offset int64, whence int) (int64, error) {
+func (observed observedFile) Seek(offset int64, whence int) (int64, error) {
 	if whence == io.SeekEnd {
-		f.before("seek-end")
+		observed.before("seek-end")
 	} else {
-		f.before("seek")
+		observed.before("seek")
 	}
-	return f.file.Seek(offset, whence)
+	return observed.file.Seek(offset, whence)
 }
 
 // entriesOf returns every entry of a store with its version.
-func entriesOf(s *Store) (entries []Entry, err error) {
-	err = s.View(func(r Reader) (err error) {
-		entries, _, err = r.Scan(Range{}, false, math.MaxInt)
+func entriesOf(store *Store) (entries []Entry, err error) {
+	err = store.View(func(reader Reader) (err error) {
+		entries, _, err = reader.Scan(Range{}, false, math.MaxInt)
 		return err
 	})
 	return entries, err
@@ -68,16 +68,16 @@ func TestBackupBetweenCalls(t *testing.T) {
 		steps := workload(seed)
 		// The states of a run without a backup, by sequence number, are what a backup may hold.
 		clean := newMemoryFileSystem(nil)
-		s, err := openOn(clean, "d")
+		store, err := openOn(clean, "d")
 		if err != nil {
 			t.Fatal(err)
 		}
 		states := map[uint64][]Entry{}
 		for i, workloadStep := range steps {
-			if s, err = runStep(s, clean, workloadStep); err != nil && err != errCondition {
+			if store, err = runStep(store, clean, workloadStep); err != nil && err != errCondition {
 				t.Fatalf("step %d: %v", i, err)
 			}
-			if states[s.sequence], err = entriesOf(s); err != nil {
+			if states[store.sequence], err = entriesOf(store); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -85,26 +85,26 @@ func TestBackupBetweenCalls(t *testing.T) {
 			// A run with the step at call -1 counts the calls. Each later run puts the step before one call.
 			for point, calls := -1, 0; point < calls || point == -1; point++ {
 				memory := newMemoryFileSystem(nil)
-				s, err := openOn(memory, "d")
+				store, err := openOn(memory, "d")
 				if err != nil {
 					t.Fatal(err)
 				}
 				for _, earlier := range steps[:i] {
-					if s, err = runStep(s, memory, earlier); err != nil && err != errCondition {
+					if store, err = runStep(store, memory, earlier); err != nil && err != errCondition {
 						t.Fatal(err)
 					}
 				}
 				seen, sequenceAtSize, taken := 0, uint64(0), false
 				source := observedFileSystem{memory, func(name string) {
 					if seen == point {
-						s, _ = runStep(s, memory, workloadStep)
+						store, _ = runStep(store, memory, workloadStep)
 					}
 					seen++
 					// Each listing starts an attempt, and the first seek to the end of the segment takes its size.
 					if name == "readdir" {
 						taken = false
 					} else if name == "seek-end" && !taken {
-						sequenceAtSize, taken = s.sequence, true
+						sequenceAtSize, taken = store.sequence, true
 					}
 				}}
 				destination := newMemoryFileSystem(nil)
@@ -140,12 +140,12 @@ func TestBackupPowerCut(t *testing.T) {
 		steps := workload(seed)
 		for i := 0; i <= len(steps); i += 3 {
 			memory := newMemoryFileSystem(nil)
-			s, err := openOn(memory, "d")
+			store, err := openOn(memory, "d")
 			if err != nil {
 				t.Fatal(err)
 			}
 			for _, earlier := range steps[:i] {
-				if s, err = runStep(s, memory, earlier); err != nil && err != errCondition {
+				if store, err = runStep(store, memory, earlier); err != nil && err != errCondition {
 					t.Fatal(err)
 				}
 			}

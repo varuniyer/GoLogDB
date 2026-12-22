@@ -49,12 +49,12 @@ func TestBackupOfAWholeLog(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			s, err := openGuarded(newMemoryFileSystem(files), "b")
+			store, err := openGuarded(newMemoryFileSystem(files), "b")
 			if err != nil {
 				t.Fatal(err)
 			}
-			if found, err := contents(s); err != nil || !maps.Equal(found, want) || s.sequence != summary.Sequence {
-				t.Fatalf("the restored store holds %s with sequence %d, %v, and the source holds %s with sequence %d", short(found), s.sequence, err, short(want), summary.Sequence)
+			if found, err := contents(store); err != nil || !maps.Equal(found, want) || store.sequence != summary.Sequence {
+				t.Fatalf("the restored store holds %s with sequence %d, %v, and the source holds %s with sequence %d", short(found), store.sequence, err, short(want), summary.Sequence)
 			}
 		})
 	}
@@ -126,13 +126,13 @@ func TestBackupNeedsAnEmptyDestination(t *testing.T) {
 // that it verifies.
 func TestBackupOnDisk(t *testing.T) {
 	data, to := t.TempDir(), t.TempDir()
-	s, err := Open(data)
+	store, err := Open(data)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer store.Close()
 	for i := range 20 {
-		if err := commitStep(s, writerStep(i+1)); err != nil {
+		if err := commitStep(store, writerStep(i+1)); err != nil {
 			t.Fatal(err)
 		}
 	}

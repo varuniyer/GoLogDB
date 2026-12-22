@@ -12,16 +12,16 @@ import (
 func primaryStates(t *testing.T, seed uint64) map[uint64]map[string]string {
 	t.Helper()
 	memory := newMemoryFileSystem(nil)
-	s, err := openOn(memory, "d")
+	store, err := openOn(memory, "d")
 	if err != nil {
 		t.Fatal(err)
 	}
 	states := map[uint64]map[string]string{0: {}}
 	for i, workloadStep := range workload(seed) {
-		if s, err = runStep(s, memory, workloadStep); err != nil && err != errCondition {
+		if store, err = runStep(store, memory, workloadStep); err != nil && err != errCondition {
 			t.Fatalf("step %d: %v", i, err)
 		}
-		if states[s.sequence], err = contents(s); err != nil {
+		if states[store.sequence], err = contents(store); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -37,14 +37,14 @@ type followedRun struct {
 
 // checkFollower requires a follower to hold the primary's contents at one sequence number, and returns
 // the problem or an empty string. A failed read says nothing about the follower's state.
-func checkFollower(s *Store, states map[uint64]map[string]string) string {
-	found, err := contents(s)
+func checkFollower(store *Store, states map[uint64]map[string]string) string {
+	found, err := contents(store)
 	if err != nil {
 		// A fault of the disk's reads fails this reading too, and the next restart reads again.
 		return ""
 	}
-	if want, held := states[s.sequence]; !held || !maps.Equal(found, want) {
-		return fmt.Sprintf("the follower holds %s at sequence %d, which matches no state the primary held", short(found), s.sequence)
+	if want, held := states[store.sequence]; !held || !maps.Equal(found, want) {
+		return fmt.Sprintf("the follower holds %s at sequence %d, which matches no state the primary held", short(found), store.sequence)
 	}
 	return ""
 }
@@ -141,8 +141,8 @@ func TestFollowerFaultInjection(t *testing.T) {
 			for index := 0; index < counting.counts[injection.name]; index += pointSpacing {
 				memory := newMemoryFileSystem(nil)
 				injected := injection.fault
-				memory.inject = func(c call) *fault {
-					if c.name == injection.name && (c.index == index || (repeating && c.index > index)) {
+				memory.inject = func(faultCall call) *fault {
+					if faultCall.name == injection.name && (faultCall.index == index || (repeating && faultCall.index > index)) {
 						return &injected
 					}
 					return nil
@@ -216,7 +216,7 @@ func followerScenario(t *testing.T, seed uint64, memory *memoryFileSystem, disk 
 	}
 }
 
-func mustContents(s *Store) map[string]string {
-	found, _ := contents(s)
+func mustContents(store *Store) map[string]string {
+	found, _ := contents(store)
 	return found
 }

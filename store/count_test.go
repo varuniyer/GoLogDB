@@ -10,17 +10,17 @@ import (
 
 // TestCountMatchesAMap counts random prefixes after random commits.
 func TestCountMatchesAMap(t *testing.T) {
-	s, err := openOn(newMemoryFileSystem(nil), "d")
+	store, err := openOn(newMemoryFileSystem(nil), "d")
 	if err != nil {
 		t.Fatal(err)
 	}
 	random := rand.New(rand.NewPCG(4, 4))
 	model := map[string]Entry{}
 	for range 300 {
-		commitRandomly(t, s, random, model)
+		commitRandomly(t, store, random, model)
 		drawn := randomPrefix(random, model)
-		s.View(func(r Reader) error {
-			if count := r.Count(drawn.prefix); count != len(drawn.entries) {
+		store.View(func(reader Reader) error {
+			if count := reader.Count(drawn.prefix); count != len(drawn.entries) {
 				t.Fatalf("Count(%q) = %d and the model holds %d", drawn.prefix, count, len(drawn.entries))
 			}
 			return nil
@@ -31,7 +31,7 @@ func TestCountMatchesAMap(t *testing.T) {
 // TestGroupedCountsMatchAMap groups random prefixes' keys by a delimiter and by a length after
 // random commits of keys with one to three parts.
 func TestGroupedCountsMatchAMap(t *testing.T) {
-	s, err := openOn(newMemoryFileSystem(nil), "d")
+	store, err := openOn(newMemoryFileSystem(nil), "d")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -41,7 +41,7 @@ func TestGroupedCountsMatchAMap(t *testing.T) {
 	for range 400 {
 		key := strings.Join([]string{part(), part(), part()}[:1+random.IntN(3)], "/")
 		model[key] = random.IntN(4) > 0
-		if err := s.Update(func(transaction *Transaction) error {
+		if err := store.Update(func(transaction *Transaction) error {
 			if model[key] {
 				transaction.Put([]byte(key), nil)
 			} else {
@@ -73,11 +73,11 @@ func TestGroupedCountsMatchAMap(t *testing.T) {
 			}
 			return counts
 		}
-		s.View(func(r Reader) error {
-			if counts := listed(r.CountByDelimiter([]byte(prefix), '/')); !maps.Equal(counts, byDelimiter) {
+		store.View(func(reader Reader) error {
+			if counts := listed(reader.CountByDelimiter([]byte(prefix), '/')); !maps.Equal(counts, byDelimiter) {
 				t.Fatalf("CountByDelimiter(%q) = %v and the model holds %v", prefix, counts, byDelimiter)
 			}
-			if counts := listed(r.CountByLength([]byte(prefix), length)); !maps.Equal(counts, byLength) {
+			if counts := listed(reader.CountByLength([]byte(prefix), length)); !maps.Equal(counts, byLength) {
 				t.Fatalf("CountByLength(%q, %d) = %v and the model holds %v", prefix, length, counts, byLength)
 			}
 			return nil

@@ -13,16 +13,16 @@ type clock struct {
 	at    time.Time
 }
 
-func (c *clock) now() time.Time {
-	c.mutex.Lock()
-	defer c.mutex.Unlock()
-	return c.at
+func (fakeClock *clock) now() time.Time {
+	fakeClock.mutex.Lock()
+	defer fakeClock.mutex.Unlock()
+	return fakeClock.at
 }
 
-func (c *clock) advance(d time.Duration) {
-	c.mutex.Lock()
-	c.at = c.at.Add(d)
-	c.mutex.Unlock()
+func (fakeClock *clock) advance(duration time.Duration) {
+	fakeClock.mutex.Lock()
+	fakeClock.at = fakeClock.at.Add(duration)
+	fakeClock.mutex.Unlock()
 }
 
 func newClock() *clock { return &clock{at: time.Unix(1_000_000, 0)} }

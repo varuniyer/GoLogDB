@@ -122,7 +122,7 @@ func TestAppendLogRefusesWhatItCannotVerify(t *testing.T) {
 	first, _ := primary.ReadLog(0, 0, nil, 1<<20)
 	records := first.Data
 	var ends []int
-	readRecords(bytes.NewReader(records), 0, 0, int64(len(records)), func(r logRecord) error { ends = append(ends, int(r.end)); return nil })
+	readRecords(bytes.NewReader(records), 0, 0, int64(len(records)), func(decoded logRecord) error { ends = append(ends, int(decoded.end)); return nil })
 	cutAt := ends[1]
 	flipped := bytes.Clone(records[:cutAt])
 	flipped[cutAt-1] ^= 1

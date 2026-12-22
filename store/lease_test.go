@@ -11,7 +11,7 @@ import (
 // TestLeaseMatchesAMap has three owners ask for four leases while a clock advances, and follows
 // each lease's owner and expiry in a map.
 func TestLeaseMatchesAMap(t *testing.T) {
-	s, err := openOn(newMemoryFileSystem(nil), "d")
+	store, err := openOn(newMemoryFileSystem(nil), "d")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -36,7 +36,7 @@ func TestLeaseMatchesAMap(t *testing.T) {
 		} else {
 			refused++
 		}
-		if err := s.Update(func(transaction *Transaction) error {
+		if err := store.Update(func(transaction *Transaction) error {
 			expiry, isTaken, err := transaction.Lease([]byte(key), []byte(owner), duration, now)
 			if err != nil || isTaken != expectedTaken || !expiry.Equal(expected.expiry) {
 				t.Fatalf("Lease(%s, %s, %v) at %v = %v, %v, %v and the model holds %+v", key, owner, duration, now, expiry, isTaken, err, expected)
@@ -50,11 +50,11 @@ func TestLeaseMatchesAMap(t *testing.T) {
 }
 
 func TestLeaseReturnsAnErrorForAValueWithoutAnExpiry(t *testing.T) {
-	s, err := openOn(newMemoryFileSystem(nil), "d")
+	store, err := openOn(newMemoryFileSystem(nil), "d")
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.Update(func(transaction *Transaction) error {
+	store.Update(func(transaction *Transaction) error {
 		transaction.Put([]byte("k"), []byte("short"))
 		if _, taken, err := transaction.Lease([]byte("k"), []byte("owner"), time.Second, time.Unix(1, 0)); !errors.Is(err, ErrLease) || taken {
 			t.Errorf("a lease on a value of 5 bytes returned %v, %v", taken, err)

@@ -16,9 +16,9 @@ func TestKillThenPowerCut(t *testing.T) {
 	for n := 1; n <= len(whole.operations); n++ {
 		memory := newMemoryFileSystem(nil)
 		memory.cutting, memory.cutAt = true, n
-		if s, err := openOn(memory, "d"); err == nil {
+		if store, err := openOn(memory, "d"); err == nil {
 			for _, workloadStep := range steps {
-				if s, err = runStep(s, memory, workloadStep); err != nil && err != errCondition {
+				if store, err = runStep(store, memory, workloadStep); err != nil && err != errCondition {
 					break
 				}
 			}
@@ -29,12 +29,12 @@ func TestKillThenPowerCut(t *testing.T) {
 			t.Errorf("stopped after operation %d (%v): the restart fails: %v", n, whole.operations[n-1], err)
 			continue
 		}
-		for m := n; m <= len(memory.operations); m++ {
-			memory.powerCutBaseAfter(m).states(rand.New(rand.NewPCG(uint64(n), uint64(m))), 64, func(files map[string][]byte, description string) {
+		for operationCount := n; operationCount <= len(memory.operations); operationCount++ {
+			memory.powerCutBaseAfter(operationCount).states(rand.New(rand.NewPCG(uint64(n), uint64(operationCount))), 64, func(files map[string][]byte, description string) {
 				states++
 				if _, err := recovered(files, allowedAt(commits, n)); err != nil {
 					if violations++; violations <= 4 {
-						t.Errorf("stopped after operation %d (%v), restarted, power cut after %d operations of the restart, state [%s]: %v", n, whole.operations[n-1], m-n, description, err)
+						t.Errorf("stopped after operation %d (%v), restarted, power cut after %d operations of the restart, state [%s]: %v", n, whole.operations[n-1], operationCount-n, description, err)
 					}
 				}
 			})

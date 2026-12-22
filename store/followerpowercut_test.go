@@ -35,29 +35,29 @@ func followerPowerRounds(t *testing.T, parent string, rounds int, synchronous bo
 	}
 	model, modelAt, compacting := map[string]string{}, 0, 0
 	for round := range rounds {
-		w := startWriter(t, writerDirectory, followerDirectory)
-		w.waitAcknowledged(t, round)
+		running := startWriter(t, writerDirectory, followerDirectory)
+		running.waitAcknowledged(t, round)
 		time.Sleep(time.Duration(200+random.IntN(1500)) * time.Millisecond)
 		if round%2 == 1 {
 			select {
-			case <-w.compactions:
+			case <-running.compactions:
 			default:
 			}
-			after(w.compactions, random, &compactionTime)
+			after(running.compactions, random, &compactionTime)
 		}
-		last := w.stop()
-		printed := int(w.followerSequence.Load())
+		last := running.stop()
+		printed := int(running.followerSequence.Load())
 		if synchronous {
 			// A synchronous writer prints a commit only after the follower reports it.
 			printed = last
 		}
-		if w.compacting.Load() {
+		if running.compacting.Load() {
 			compacting++
 		}
 		if err := cut(); err != nil {
 			t.Fatalf("round %d: the power cut failed with %v", round, err)
 		}
-		w.kill(t, last)
+		running.kill(t, last)
 		if err := restore(); err != nil {
 			t.Fatalf("round %d: the restore failed with %v", round, err)
 		}

@@ -46,24 +46,24 @@ func runFaulted(memory *memoryFileSystem, steps []step, seed uint64) []string {
 	// allowed holds every model that the commits so far could leave. An uncertain commit, which wrote
 	// to the disk and returned an error, is applied in one copy of each model.
 	allowed := []map[string]string{{}}
-	var s *Store
+	var store *Store
 	open := func() {
 		for range 3 {
 			var err error
 			memory.restarted()
-			if s, err = openGuarded(memory, "d"); err == nil {
+			if store, err = openGuarded(memory, "d"); err == nil {
 				return
 			} else if strings.Contains(err.Error(), "panicked") {
 				violate("%v", err)
 			}
 		}
-		s = nil
+		store = nil
 	}
 	open()
 	mustRefuse, anySyncFailed, uncertain := false, false, 0
 	for i, workloadStep := range steps {
-		if s == nil {
-			if open(); s == nil {
+		if store == nil {
+			if open(); store == nil {
 				continue
 			}
 			mustRefuse = false
@@ -71,19 +71,19 @@ func runFaulted(memory *memoryFileSystem, steps []step, seed uint64) []string {
 		triggered, writes := len(memory.triggered), memory.counts["write"]
 		switch workloadStep.name {
 		case "compact":
-			s.Compact()
+			store.Compact()
 		case "reopen":
 			if anySyncFailed {
 				// A process that restarts after a failed sync reads the unsynced bytes back from the page
 				// cache, which the allowed models leave out, so this run ends here.
 				goto verify
 			}
-			s.Close()
+			store.Close()
 			open()
 			mustRefuse = false
 			continue
 		case "commit":
-			err := commitStep(s, workloadStep)
+			err := commitStep(store, workloadStep)
 			acknowledged := err == nil
 			if acknowledged && mustRefuse {
 				violate("step %d: the store acknowledged a commit after a write or sync of its log failed", i)
@@ -93,7 +93,7 @@ func runFaulted(memory *memoryFileSystem, steps []step, seed uint64) []string {
 				if uncertain++; uncertain > 6 {
 					return append(violations, "more than six commits wrote to the disk and returned an error")
 				}
-				if found, readErr := contents(s); readErr == nil && !slices.ContainsFunc(allowed, equalTo(found)) {
+				if found, readErr := contents(store); readErr == nil && !slices.ContainsFunc(allowed, equalTo(found)) {
 					violate("step %d: the store returned the error %q for a commit that it applied and serves", i, err)
 					acknowledged = true
 				} else {
@@ -110,13 +110,13 @@ func runFaulted(memory *memoryFileSystem, steps []step, seed uint64) []string {
 				}
 			}
 		}
-		for _, c := range memory.triggered[triggered:] {
-			if c.isLog && (c.name == "write" || c.name == "sync") && workloadStep.name == "commit" {
+		for _, faultCall := range memory.triggered[triggered:] {
+			if faultCall.isLog && (faultCall.name == "write" || faultCall.name == "sync") && workloadStep.name == "commit" {
 				mustRefuse = true
 			}
-			anySyncFailed = anySyncFailed || c.name == "sync"
+			anySyncFailed = anySyncFailed || faultCall.name == "sync"
 		}
-		if found, err := contents(s); err == nil && !slices.ContainsFunc(allowed, equalTo(found)) {
+		if found, err := contents(store); err == nil && !slices.ContainsFunc(allowed, equalTo(found)) {
 			violate("step %d (%s): the running store holds %s", i, workloadStep.name, short(found))
 		}
 		savedInjection := memory.inject
@@ -166,8 +166,8 @@ func TestFaultInjection(t *testing.T) {
 			for index := range counting.counts[injection.name] {
 				memory := newMemoryFileSystem(nil)
 				injected := injection.fault
-				memory.inject = func(c call) *fault {
-					if c.name == injection.name && (c.index == index || (repeating && c.index > index)) {
+				memory.inject = func(faultCall call) *fault {
+					if faultCall.name == injection.name && (faultCall.index == index || (repeating && faultCall.index > index)) {
 						return &injected
 					}
 					return nil

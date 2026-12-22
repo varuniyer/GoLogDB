@@ -17,16 +17,16 @@ func TestBackupFaults(t *testing.T) {
 	for _, upTo := range []int{len(steps) / 2, len(steps)} {
 		prepare := func() (*memoryFileSystem, *Store) {
 			memory := newMemoryFileSystem(nil)
-			s, err := openOn(memory, "d")
+			store, err := openOn(memory, "d")
 			if err != nil {
 				t.Fatal(err)
 			}
 			for _, workloadStep := range steps[:upTo] {
-				if s, err = runStep(s, memory, workloadStep); err != nil && err != errCondition {
+				if store, err = runStep(store, memory, workloadStep); err != nil && err != errCondition {
 					t.Fatal(err)
 				}
 			}
-			return memory, s
+			return memory, store
 		}
 		memory, _ := prepare()
 		counting, baseline := newMemoryFileSystem(nil), maps.Clone(memory.counts)
@@ -45,23 +45,23 @@ func TestBackupFaults(t *testing.T) {
 						continue
 					}
 					for index := range called {
-						source, s := prepare()
+						source, store := prepare()
 						destination := newMemoryFileSystem(nil)
 						target, first := destination, index
 						if onSource {
 							target, first = source, source.counts[injection.name]+index
 						}
 						injected := injection.fault
-						target.inject = func(c call) *fault {
-							if c.name == injection.name && (c.index == first || (repeating && c.index > first)) {
+						target.inject = func(faultCall call) *fault {
+							if faultCall.name == injection.name && (faultCall.index == first || (repeating && faultCall.index > first)) {
 								return &injected
 							}
-							if removalsFail && c.name == "remove" {
+							if removalsFail && faultCall.name == "remove" {
 								return &fault{err: errDiskFault}
 							}
 							return nil
 						}
-						before, err := contents(s)
+						before, err := contents(store)
 						if err != nil {
 							t.Fatal(err)
 						}
@@ -102,11 +102,11 @@ func TestBackupFaults(t *testing.T) {
 						if len(source.operations) != operations {
 							fail("the backup changed the source disk")
 						}
-						if err := commitStep(s, step{changes: []change{{key: "~after", value: []byte("backup")}}}); err != nil {
+						if err := commitStep(store, step{changes: []change{{key: "~after", value: []byte("backup")}}}); err != nil {
 							fail("a commit after the backup failed with %v", err)
 							continue
 						}
-						s.Close()
+						store.Close()
 						again, err := openGuarded(newMemoryFileSystem(source.volatile()), "d")
 						if err != nil {
 							fail("the open after the backup failed with %v", err)
