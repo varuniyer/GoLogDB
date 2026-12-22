@@ -41,11 +41,11 @@ func openedBothWays(t *testing.T, files map[string][]byte) bool {
 func closedCopy(t *testing.T, files map[string][]byte) map[string][]byte {
 	t.Helper()
 	memory := newMemoryFileSystem(files)
-	s, err := openOn(memory, "d")
+	store, err := openOn(memory, "d")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Close(); err != nil {
+	if err := store.Close(); err != nil {
 		t.Fatal(err)
 	}
 	return memory.volatile()
@@ -55,15 +55,15 @@ func closedCopy(t *testing.T, files map[string][]byte) map[string][]byte {
 func smallStore(t *testing.T) map[string][]byte {
 	t.Helper()
 	memory := newMemoryFileSystem(nil)
-	s, err := openOn(memory, "d")
+	store, err := openOn(memory, "d")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SetCompression(16, 5); err != nil {
+	if err := store.SetCompression(16, 5); err != nil {
 		t.Fatal(err)
 	}
 	for i := range 12 {
-		if err := s.Update(func(transaction *Transaction) error {
+		if err := store.Update(func(transaction *Transaction) error {
 			transaction.Put([]byte(fmt.Sprintf("key%02d", i)), bytes.Repeat([]byte{byte('a' + i)}, 4+20*(i%3)))
 			transaction.Put([]byte(fmt.Sprintf("key%02d", i/2)), []byte("again"))
 			if i%4 == 3 {
@@ -74,7 +74,7 @@ func smallStore(t *testing.T) map[string][]byte {
 			t.Fatal(err)
 		}
 	}
-	if err := s.Close(); err != nil {
+	if err := store.Close(); err != nil {
 		t.Fatal(err)
 	}
 	return memory.volatile()
@@ -86,12 +86,12 @@ func TestIndexFileOpenEqualsReplay(t *testing.T) {
 	used, opens := 0, 0
 	for seed := uint64(1); seed <= 3; seed++ {
 		memory := newMemoryFileSystem(nil)
-		s, err := openOn(memory, "d")
+		store, err := openOn(memory, "d")
 		if err != nil {
 			t.Fatal(err)
 		}
 		for i, workloadStep := range workload(seed) {
-			if s, err = runStep(s, memory, workloadStep); err != nil && err != errCondition {
+			if store, err = runStep(store, memory, workloadStep); err != nil && err != errCondition {
 				t.Fatalf("workload %d step %d: %v", seed, i, err)
 			}
 			for _, files := range []map[string][]byte{memory.volatile(), closedCopy(t, memory.volatile())} {
@@ -112,21 +112,21 @@ func TestIndexFileOpenEqualsReplay(t *testing.T) {
 // keys from the index file and the commits after its covered position from the log.
 func TestIndexFileWithATail(t *testing.T) {
 	memory := newMemoryFileSystem(nil)
-	s, err := openOn(memory, "d")
+	store, err := openOn(memory, "d")
 	if err != nil {
 		t.Fatal(err)
 	}
-	putKeys(t, s, "a", "b", "c")
-	deleteKeys(t, s, "b")
-	if err := s.Close(); err != nil {
+	putKeys(t, store, "a", "b", "c")
+	deleteKeys(t, store, "b")
+	if err := store.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if s, err = openOn(memory, "d"); err != nil {
+	if store, err = openOn(memory, "d"); err != nil {
 		t.Fatal(err)
 	}
-	covered := int(s.covered)
-	putKeys(t, s, "b", "d", "e")
-	deleteKeys(t, s, "a", "d")
+	covered := int(store.covered)
+	putKeys(t, store, "b", "d", "e")
+	deleteKeys(t, store, "a", "d")
 	files := memory.volatile()
 	indexed, err := openWith(newMemoryFileSystem(files), "d", true)
 	if err != nil {
@@ -220,17 +220,25 @@ func TestIndexFileThatLiesFallsBackToReplay(t *testing.T) {
 		return map[string][]byte{"00000000.log": files["00000000.log"], name: withRecomputedChecksums(0, copied)}
 	}
 	cases := map[string]map[string][]byte{
-		"an unknown format version": changed(func(p [][]byte) { binary.BigEndian.PutUint32(p[0][versionAt:], 2) }),
-		"another segment":           changed(func(p [][]byte) { binary.BigEndian.PutUint32(p[0][segmentAt:], 1) }),
-		"a wrong chained checksum":  changed(func(p [][]byte) { p[0][checksumAt] ^= 1 }),
-		"an end before the marker":  changed(func(p [][]byte) { binary.BigEndian.PutUint64(p[0][endAt:], uint64(headerBytes)) }),
-		"an end past the log": changed(func(p [][]byte) {
-			binary.BigEndian.PutUint64(p[0][endAt:], uint64(len(files["00000000.log"]))+headerBytes)
+		"an unknown format version": changed(func(copiedPayloads [][]byte) { binary.BigEndian.PutUint32(copiedPayloads[0][versionAt:], 2) }),
+		"another segment":           changed(func(copiedPayloads [][]byte) { binary.BigEndian.PutUint32(copiedPayloads[0][segmentAt:], 1) }),
+		"a wrong chained checksum":  changed(func(copiedPayloads [][]byte) { copiedPayloads[0][checksumAt] ^= 1 }),
+		"an end before the marker": changed(func(copiedPayloads [][]byte) {
+			binary.BigEndian.PutUint64(copiedPayloads[0][endAt:], uint64(headerBytes))
 		}),
-		"one key too many":          changed(func(p [][]byte) { binary.BigEndian.PutUint64(p[0][keysAt:], binary.BigEndian.Uint64(p[0][keysAt:])+1) }),
-		"one key too few":           changed(func(p [][]byte) { binary.BigEndian.PutUint64(p[0][keysAt:], binary.BigEndian.Uint64(p[0][keysAt:])-1) }),
-		"a chunk before the header": changed(func(p [][]byte) { p[0], p[1] = p[1], p[0] }),
-		"a second header":           changed(func(p [][]byte) { p[1] = p[0] }),
+		"an end past the log": changed(func(copiedPayloads [][]byte) {
+			binary.BigEndian.PutUint64(copiedPayloads[0][endAt:], uint64(len(files["00000000.log"]))+headerBytes)
+		}),
+		"one key too many": changed(func(copiedPayloads [][]byte) {
+			binary.BigEndian.PutUint64(copiedPayloads[0][keysAt:], binary.BigEndian.Uint64(copiedPayloads[0][keysAt:])+1)
+		}),
+		"one key too few": changed(func(copiedPayloads [][]byte) {
+			binary.BigEndian.PutUint64(copiedPayloads[0][keysAt:], binary.BigEndian.Uint64(copiedPayloads[0][keysAt:])-1)
+		}),
+		"a chunk before the header": changed(func(copiedPayloads [][]byte) {
+			copiedPayloads[0], copiedPayloads[1] = copiedPayloads[1], copiedPayloads[0]
+		}),
+		"a second header": changed(func(copiedPayloads [][]byte) { copiedPayloads[1] = copiedPayloads[0] }),
 	}
 	cases["no key records"] = map[string][]byte{"00000000.log": files["00000000.log"], name: withRecomputedChecksums(0, payloads[:1])}
 	cases["a chunk that repeats"] = map[string][]byte{"00000000.log": files["00000000.log"], name: withRecomputedChecksums(0, append(slices.Clone(payloads), payloads[1]))}
@@ -247,14 +255,14 @@ func TestIndexFileOfAnotherLogFallsBackToReplay(t *testing.T) {
 	name := "00000000" + indexFileSuffix
 	first, second := smallStore(t), map[string][]byte{}
 	other := newMemoryFileSystem(nil)
-	s, err := openOn(other, "d")
+	store, err := openOn(other, "d")
 	if err != nil {
 		t.Fatal(err)
 	}
 	for i := range 12 {
-		putKeys(t, s, fmt.Sprintf("key%02d", i), fmt.Sprintf("other%02d", i))
+		putKeys(t, store, fmt.Sprintf("key%02d", i), fmt.Sprintf("other%02d", i))
 	}
-	s.Close()
+	store.Close()
 	second = other.volatile()
 	if openedBothWays(t, map[string][]byte{"00000000.log": second["00000000.log"], name: first[name]}) {
 		t.Error("the index file of one history was used with the log of another")
@@ -267,12 +275,12 @@ func TestIndexFileOfAnotherLogFallsBackToReplay(t *testing.T) {
 	}
 	// A compaction makes segment 1 and its index file, and an index file of segment 0 beside it is left over.
 	compacted := newMemoryFileSystem(first)
-	c, err := openOn(compacted, "d")
+	reopened, err := openOn(compacted, "d")
 	if err != nil {
 		t.Fatal(err)
 	}
-	c.Compact()
-	c.Close()
+	reopened.Compact()
+	reopened.Close()
 	files := compacted.volatile()
 	files[name] = first[name]
 	again := newMemoryFileSystem(files)
@@ -304,36 +312,36 @@ func TestIndexFileNamesAreSegmentNumbers(t *testing.T) {
 // after bytes and by the rewrite ratio times the index file's size, and none while the store ignores the index.
 func TestIndexFileIsDueAfterEnoughGrowth(t *testing.T) {
 	memory := newMemoryFileSystem(nil)
-	s, err := openOn(memory, "d")
+	store, err := openOn(memory, "d")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SetIndexFile(0, 1); err == nil {
+	if err := store.SetIndexFile(0, 1); err == nil {
 		t.Error("after bytes of 0 were accepted")
 	}
-	if err := s.SetIndexFile(100, -1); err == nil {
+	if err := store.SetIndexFile(100, -1); err == nil {
 		t.Error("a negative ratio was accepted")
 	}
-	if err := s.SetIndexFile(300, 2); err != nil {
+	if err := store.SetIndexFile(300, 2); err != nil {
 		t.Fatal(err)
 	}
 	indexFiles := 0
 	var last, lastSize int64
 	for i := range 60 {
-		putKeys(t, s, fmt.Sprintf("key%03d", i))
-		if err := s.CompactIfDue(); err != nil {
+		putKeys(t, store, fmt.Sprintf("key%03d", i))
+		if err := store.CompactIfDue(); err != nil {
 			t.Fatal(err)
 		}
-		if s.covered != last {
+		if store.covered != last {
 			indexFiles++
-			if growth := s.covered - last; growth < 300 || growth < 2*lastSize {
-				t.Errorf("the index file at %d came after a growth of %d bytes, and the one before it was %d bytes", s.covered, growth, lastSize)
+			if growth := store.covered - last; growth < 300 || growth < 2*lastSize {
+				t.Errorf("the index file at %d came after a growth of %d bytes, and the one before it was %d bytes", store.covered, growth, lastSize)
 			}
-			last, lastSize = s.covered, s.indexSize
+			last, lastSize = store.covered, store.indexSize
 		}
 	}
 	if indexFiles < 2 {
-		t.Fatalf("the log grew to %d bytes and %d index files followed", s.size, indexFiles)
+		t.Fatalf("the log grew to %d bytes and %d index files followed", store.size, indexFiles)
 	}
 	if !openedBothWays(t, memory.volatile()) {
 		t.Error("the open did not use the index file")
@@ -356,15 +364,15 @@ func TestStoreWithoutIndexFileReadsAndWritesNoIndexFile(t *testing.T) {
 	files := smallStore(t)
 	name := "00000000" + indexFileSuffix
 	memory := newMemoryFileSystem(files)
-	s, err := openWith(memory, "d", false)
+	store, err := openWith(memory, "d", false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s.covered != 0 {
+	if store.covered != 0 {
 		t.Fatal("the store read the index file")
 	}
-	putKeys(t, s, "later")
-	if err := s.Close(); err != nil {
+	putKeys(t, store, "later")
+	if err := store.Close(); err != nil {
 		t.Fatal(err)
 	}
 	if after := memory.volatile(); !bytes.Equal(after[name], files[name]) {
@@ -379,15 +387,15 @@ func TestStoreWithoutIndexFileReadsAndWritesNoIndexFile(t *testing.T) {
 // TestVerifyIndexOnDisk verifies a directory's index file, then changes a version in it and tears it, and rebuilds it.
 func TestVerifyIndexOnDisk(t *testing.T) {
 	directory := t.TempDir()
-	s, err := Open(directory)
+	store, err := Open(directory)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for i := range 50 {
-		putKeys(t, s, fmt.Sprintf("key%03d", i))
+		putKeys(t, store, fmt.Sprintf("key%03d", i))
 	}
-	deleteKeys(t, s, "key007")
-	if err := s.Close(); err != nil {
+	deleteKeys(t, store, "key007")
+	if err := store.Close(); err != nil {
 		t.Fatal(err)
 	}
 	summary, indexSummary, err := VerifyIndex(directory)
@@ -410,13 +418,13 @@ func TestVerifyIndexOnDisk(t *testing.T) {
 	for i, record := range records {
 		payloads[i] = bytes.Clone(record[headerBytes:])
 	}
-	d := decoder{payload: payloads[1], at: 1}
-	d.uvarint()
-	d.uvarint()
-	d.bytes(5)
-	d.varint()
-	d.uvarint()
-	payloads[1][d.at] ^= 1
+	fieldDecoder := decoder{payload: payloads[1], at: 1}
+	fieldDecoder.uvarint()
+	fieldDecoder.uvarint()
+	fieldDecoder.bytes(5)
+	fieldDecoder.varint()
+	fieldDecoder.uvarint()
+	payloads[1][fieldDecoder.at] ^= 1
 	if err := os.WriteFile(indexPath(directory, 0), withRecomputedChecksums(0, payloads), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -453,7 +461,7 @@ func TestDamagedMiddleWithAnIndexFile(t *testing.T) {
 			if _, err := verifyBytes(0, damaged); err == nil {
 				t.Fatalf("verify accepted bit %d of entry %d flipped", bit, entry)
 			}
-			s, err := openOn(newMemoryFileSystem(map[string][]byte{"00000000.log": damaged, "00000000" + indexFileSuffix: index}), "d")
+			store, err := openOn(newMemoryFileSystem(map[string][]byte{"00000000.log": damaged, "00000000" + indexFileSuffix: index}), "d")
 			if err != nil {
 				refused++
 				if entry < len(ends)-2 {
@@ -462,7 +470,7 @@ func TestDamagedMiddleWithAnIndexFile(t *testing.T) {
 				continue
 			}
 			opened++
-			if found, _ := contents(s); !maps.Equal(found, full) && s.hasIndexFile {
+			if found, _ := contents(store); !maps.Equal(found, full) && store.hasIndexFile {
 				if entry >= len(ends)-2 {
 					continue
 				}
@@ -482,18 +490,18 @@ func FuzzIndexFile(f *testing.F) {
 	f.Add([]byte{2, 0, 3, 0, 3, 0, 9, 1})
 	files := func() map[string][]byte {
 		memory := newMemoryFileSystem(nil)
-		s, err := openOn(memory, "d")
+		store, err := openOn(memory, "d")
 		if err != nil {
 			panic(err)
 		}
 		for i := range 8 {
-			s.Update(func(transaction *Transaction) error {
+			store.Update(func(transaction *Transaction) error {
 				transaction.Put([]byte(fmt.Sprintf("k%d", i)), []byte(strings.Repeat("v", i)))
 				transaction.Delete([]byte(fmt.Sprintf("k%d", i/3)))
 				return nil
 			})
 		}
-		s.Close()
+		store.Close()
 		return memory.volatile()
 	}()
 	name := "00000000" + indexFileSuffix

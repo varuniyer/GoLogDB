@@ -37,20 +37,20 @@ type operation struct {
 	size   int64
 }
 
-func (o operation) String() string {
-	switch o.action {
+func (performed operation) String() string {
+	switch performed.action {
 	case actionWrite:
-		return fmt.Sprintf("write(inode %d, offset %d, %d bytes)", o.inode, o.offset, len(o.data))
+		return fmt.Sprintf("write(inode %d, offset %d, %d bytes)", performed.inode, performed.offset, len(performed.data))
 	case actionTruncate:
-		return fmt.Sprintf("truncate(inode %d, %d)", o.inode, o.size)
+		return fmt.Sprintf("truncate(inode %d, %d)", performed.inode, performed.size)
 	case actionRename:
-		return fmt.Sprintf("rename(%s, %s, inode %d)", o.name, o.to, o.inode)
+		return fmt.Sprintf("rename(%s, %s, inode %d)", performed.name, performed.to, performed.inode)
 	case actionCreate, actionRemove:
-		return fmt.Sprintf("%s(%s, inode %d)", actionNames[o.action], o.name, o.inode)
+		return fmt.Sprintf("%s(%s, inode %d)", actionNames[performed.action], performed.name, performed.inode)
 	case actionSync, actionSyncFail:
-		return fmt.Sprintf("%s(inode %d)", actionNames[o.action], o.inode)
+		return fmt.Sprintf("%s(inode %d)", actionNames[performed.action], performed.inode)
 	}
-	return actionNames[o.action]
+	return actionNames[performed.action]
 }
 
 type inode struct {
@@ -97,62 +97,62 @@ type memoryFileSystem struct {
 }
 
 func newMemoryFileSystem(files map[string][]byte) *memoryFileSystem {
-	m := &memoryFileSystem{names: map[string]*inode{}, initial: map[string][]byte{}, counts: map[string]int{}}
+	memory := &memoryFileSystem{names: map[string]*inode{}, initial: map[string][]byte{}, counts: map[string]int{}}
 	sorted := make([]string, 0, len(files))
 	for name := range files {
 		sorted = append(sorted, name)
 	}
 	sort.Strings(sorted)
 	for _, name := range sorted {
-		m.initial[name] = append([]byte(nil), files[name]...)
-		m.names[name] = &inode{id: m.next, data: append([]byte(nil), files[name]...)}
-		m.next++
+		memory.initial[name] = append([]byte(nil), files[name]...)
+		memory.names[name] = &inode{id: memory.next, data: append([]byte(nil), files[name]...)}
+		memory.next++
 	}
-	return m
+	return memory
 }
 
 // begin counts a call and returns the fault that replaces it, if any. The caller holds mutex.
-func (m *memoryFileSystem) begin(name string, target *inode) *fault {
-	if m.stopped {
+func (memory *memoryFileSystem) begin(name string, target *inode) *fault {
+	if memory.stopped {
 		return &fault{err: errPowerCut}
 	}
-	c := call{name: name, index: m.counts[name]}
-	m.counts[name]++
+	faultCall := call{name: name, index: memory.counts[name]}
+	memory.counts[name]++
 	if target != nil {
-		for held, at := range m.names {
+		for held, at := range memory.names {
 			if at == target && strings.HasSuffix(held, ".log") {
-				c.isLog = true
+				faultCall.isLog = true
 			}
 		}
 	}
-	if m.inject != nil {
-		if injected := m.inject(c); injected != nil {
-			m.triggered = append(m.triggered, c)
+	if memory.inject != nil {
+		if injected := memory.inject(faultCall); injected != nil {
+			memory.triggered = append(memory.triggered, faultCall)
 			return injected
 		}
 	}
 	return nil
 }
 
-func (m *memoryFileSystem) record(o operation) {
-	m.operations = append(m.operations, o)
-	if m.cutting && len(m.operations) >= m.cutAt {
-		m.stopped = true
+func (memory *memoryFileSystem) record(performed operation) {
+	memory.operations = append(memory.operations, performed)
+	if memory.cutting && len(memory.operations) >= memory.cutAt {
+		memory.stopped = true
 	}
 }
 
-func (m *memoryFileSystem) operationCount() int {
-	m.mutex.Lock()
-	defer m.mutex.Unlock()
-	return len(m.operations)
+func (memory *memoryFileSystem) operationCount() int {
+	memory.mutex.Lock()
+	defer memory.mutex.Unlock()
+	return len(memory.operations)
 }
 
 // volatile returns what a process that restarts without a power cut finds.
-func (m *memoryFileSystem) volatile() map[string][]byte {
-	m.mutex.Lock()
-	defer m.mutex.Unlock()
+func (memory *memoryFileSystem) volatile() map[string][]byte {
+	memory.mutex.Lock()
+	defer memory.mutex.Unlock()
 	files := map[string][]byte{}
-	for name, at := range m.names {
+	for name, at := range memory.names {
 		files[name] = append([]byte(nil), at.data...)
 	}
 	return files
@@ -160,10 +160,10 @@ func (m *memoryFileSystem) volatile() map[string][]byte {
 
 // restarted clears what a process holds. A restart is a new process on the same disk, which may
 // sync every file, while a reopen is a close and an open by one process.
-func (m *memoryFileSystem) restarted() {
-	m.mutex.Lock()
-	defer m.mutex.Unlock()
-	for _, at := range m.names {
+func (memory *memoryFileSystem) restarted() {
+	memory.mutex.Lock()
+	defer memory.mutex.Unlock()
+	for _, at := range memory.names {
 		at.syncFailed = false
 	}
 }
@@ -176,12 +176,12 @@ type memoryFile struct {
 	closed bool
 }
 
-func (m *memoryFileSystem) OpenFile(name string, flag int, mode os.FileMode) (file, error) {
-	m.mutex.Lock()
-	defer m.mutex.Unlock()
+func (memory *memoryFileSystem) OpenFile(name string, flag int, mode os.FileMode) (file, error) {
+	memory.mutex.Lock()
+	defer memory.mutex.Unlock()
 	base := filepath.Base(name)
-	at := m.names[base]
-	if injected := m.begin("open", at); injected != nil {
+	at := memory.names[base]
+	if injected := memory.begin("open", at); injected != nil {
 		return nil, injected.err
 	}
 	if at != nil && flag&(os.O_CREATE|os.O_EXCL) == os.O_CREATE|os.O_EXCL {
@@ -191,124 +191,124 @@ func (m *memoryFileSystem) OpenFile(name string, flag int, mode os.FileMode) (fi
 		if flag&os.O_CREATE == 0 {
 			return nil, os.ErrNotExist
 		}
-		at = &inode{id: m.next}
-		m.next++
-		m.names[base] = at
-		m.record(operation{action: actionCreate, inode: at.id, name: base})
+		at = &inode{id: memory.next}
+		memory.next++
+		memory.names[base] = at
+		memory.record(operation{action: actionCreate, inode: at.id, name: base})
 	} else if flag&os.O_TRUNC != 0 && len(at.data) > 0 {
 		at.data = nil
-		m.record(operation{action: actionTruncate, inode: at.id})
+		memory.record(operation{action: actionTruncate, inode: at.id})
 	}
-	return &memoryFile{m: m, at: at, name: base}, nil
+	return &memoryFile{m: memory, at: at, name: base}, nil
 }
 
-func (m *memoryFileSystem) Rename(from, to string) error {
-	m.mutex.Lock()
-	defer m.mutex.Unlock()
+func (memory *memoryFileSystem) Rename(from, to string) error {
+	memory.mutex.Lock()
+	defer memory.mutex.Unlock()
 	from, to = filepath.Base(from), filepath.Base(to)
-	at := m.names[from]
-	injected := m.begin("rename", at)
+	at := memory.names[from]
+	injected := memory.begin("rename", at)
 	if injected != nil && !injected.applied {
 		return injected.err
 	}
 	if at == nil {
 		return os.ErrNotExist
 	}
-	delete(m.names, from)
-	m.names[to] = at
-	m.record(operation{action: actionRename, inode: at.id, name: from, to: to})
+	delete(memory.names, from)
+	memory.names[to] = at
+	memory.record(operation{action: actionRename, inode: at.id, name: from, to: to})
 	if injected != nil {
 		return injected.err
 	}
 	return nil
 }
 
-func (m *memoryFileSystem) Remove(name string) error {
-	m.mutex.Lock()
-	defer m.mutex.Unlock()
+func (memory *memoryFileSystem) Remove(name string) error {
+	memory.mutex.Lock()
+	defer memory.mutex.Unlock()
 	base := filepath.Base(name)
-	at := m.names[base]
-	if injected := m.begin("remove", at); injected != nil {
+	at := memory.names[base]
+	if injected := memory.begin("remove", at); injected != nil {
 		return injected.err
 	}
 	if at == nil {
 		return os.ErrNotExist
 	}
-	delete(m.names, base)
-	m.record(operation{action: actionRemove, inode: at.id, name: base})
+	delete(memory.names, base)
+	memory.record(operation{action: actionRemove, inode: at.id, name: base})
 	return nil
 }
 
-func (m *memoryFileSystem) ReadDirectory(directory string) ([]string, error) {
-	m.mutex.Lock()
-	defer m.mutex.Unlock()
-	if injected := m.begin("readdir", nil); injected != nil {
+func (memory *memoryFileSystem) ReadDirectory(directory string) ([]string, error) {
+	memory.mutex.Lock()
+	defer memory.mutex.Unlock()
+	if injected := memory.begin("readdir", nil); injected != nil {
 		return nil, injected.err
 	}
-	names := make([]string, 0, len(m.names))
-	for name := range m.names {
+	names := make([]string, 0, len(memory.names))
+	for name := range memory.names {
 		names = append(names, name)
 	}
 	sort.Strings(names)
 	return names, nil
 }
 
-func (m *memoryFileSystem) SyncDirectory(directory string) error {
-	m.mutex.Lock()
-	defer m.mutex.Unlock()
-	if injected := m.begin("syncdir", nil); injected != nil {
+func (memory *memoryFileSystem) SyncDirectory(directory string) error {
+	memory.mutex.Lock()
+	defer memory.mutex.Unlock()
+	if injected := memory.begin("syncdir", nil); injected != nil {
 		return injected.err
 	}
-	m.record(operation{action: actionSyncDirectory})
+	memory.record(operation{action: actionSyncDirectory})
 	return nil
 }
 
-func (f *memoryFile) Read(to []byte) (int, error) {
-	f.m.mutex.Lock()
-	defer f.m.mutex.Unlock()
-	if f.closed {
+func (handle *memoryFile) Read(to []byte) (int, error) {
+	handle.m.mutex.Lock()
+	defer handle.m.mutex.Unlock()
+	if handle.closed {
 		return 0, os.ErrClosed
 	}
-	if injected := f.m.begin("read", f.at); injected != nil {
+	if injected := handle.m.begin("read", handle.at); injected != nil {
 		return 0, injected.err
 	}
-	if f.offset >= int64(len(f.at.data)) {
+	if handle.offset >= int64(len(handle.at.data)) {
 		return 0, io.EOF
 	}
-	n := copy(to, f.at.data[f.offset:])
-	f.offset += int64(n)
+	n := copy(to, handle.at.data[handle.offset:])
+	handle.offset += int64(n)
 	return n, nil
 }
 
-func (f *memoryFile) ReadAt(to []byte, offset int64) (int, error) {
-	f.m.mutex.Lock()
-	defer f.m.mutex.Unlock()
-	if f.closed {
+func (handle *memoryFile) ReadAt(to []byte, offset int64) (int, error) {
+	handle.m.mutex.Lock()
+	defer handle.m.mutex.Unlock()
+	if handle.closed {
 		return 0, os.ErrClosed
 	}
-	if injected := f.m.begin("readat", f.at); injected != nil {
+	if injected := handle.m.begin("readat", handle.at); injected != nil {
 		return 0, injected.err
 	}
 	if len(to) == 0 {
 		return 0, nil
 	}
-	if offset >= int64(len(f.at.data)) {
+	if offset >= int64(len(handle.at.data)) {
 		return 0, io.EOF
 	}
-	n := copy(to, f.at.data[offset:])
+	n := copy(to, handle.at.data[offset:])
 	if n < len(to) {
 		return n, io.EOF
 	}
 	return n, nil
 }
 
-func (f *memoryFile) Write(from []byte) (int, error) {
-	f.m.mutex.Lock()
-	defer f.m.mutex.Unlock()
-	if f.closed {
+func (handle *memoryFile) Write(from []byte) (int, error) {
+	handle.m.mutex.Lock()
+	defer handle.m.mutex.Unlock()
+	if handle.closed {
 		return 0, os.ErrClosed
 	}
-	injected := f.m.begin("write", f.at)
+	injected := handle.m.begin("write", handle.at)
 	if injected != nil {
 		written := 0
 		if injected.keepsHalf {
@@ -317,9 +317,9 @@ func (f *memoryFile) Write(from []byte) (int, error) {
 		from = from[:written]
 	}
 	if len(from) > 0 {
-		f.at.data = writeAt(f.at.data, f.offset, from)
-		f.m.record(operation{action: actionWrite, inode: f.at.id, offset: f.offset, data: append([]byte(nil), from...)})
-		f.offset += int64(len(from))
+		handle.at.data = writeAt(handle.at.data, handle.offset, from)
+		handle.m.record(operation{action: actionWrite, inode: handle.at.id, offset: handle.offset, data: append([]byte(nil), from...)})
+		handle.offset += int64(len(from))
 	}
 	if injected != nil {
 		return len(from), injected.err
@@ -327,64 +327,64 @@ func (f *memoryFile) Write(from []byte) (int, error) {
 	return len(from), nil
 }
 
-func (f *memoryFile) Seek(offset int64, whence int) (int64, error) {
-	f.m.mutex.Lock()
-	defer f.m.mutex.Unlock()
-	if f.m.stopped {
+func (handle *memoryFile) Seek(offset int64, whence int) (int64, error) {
+	handle.m.mutex.Lock()
+	defer handle.m.mutex.Unlock()
+	if handle.m.stopped {
 		return 0, errPowerCut
 	}
 	switch whence {
 	case io.SeekStart:
-		f.offset = offset
+		handle.offset = offset
 	case io.SeekCurrent:
-		f.offset += offset
+		handle.offset += offset
 	case io.SeekEnd:
-		f.offset = int64(len(f.at.data)) + offset
+		handle.offset = int64(len(handle.at.data)) + offset
 	}
-	return f.offset, nil
+	return handle.offset, nil
 }
 
-func (f *memoryFile) Sync() error {
-	f.m.mutex.Lock()
-	defer f.m.mutex.Unlock()
-	if f.closed {
+func (handle *memoryFile) Sync() error {
+	handle.m.mutex.Lock()
+	defer handle.m.mutex.Unlock()
+	if handle.closed {
 		return os.ErrClosed
 	}
-	if injected := f.m.begin("sync", f.at); injected != nil {
+	if injected := handle.m.begin("sync", handle.at); injected != nil {
 		if injected.err != errPowerCut {
-			f.at.syncFailed = true
-			f.m.record(operation{action: actionSyncFail, inode: f.at.id})
+			handle.at.syncFailed = true
+			handle.m.record(operation{action: actionSyncFail, inode: handle.at.id})
 		}
 		return injected.err
 	}
-	if f.at.syncFailed {
-		f.m.retried = append(f.m.retried, f.name)
+	if handle.at.syncFailed {
+		handle.m.retried = append(handle.m.retried, handle.name)
 	}
-	f.m.record(operation{action: actionSync, inode: f.at.id})
+	handle.m.record(operation{action: actionSync, inode: handle.at.id})
 	return nil
 }
 
-func (f *memoryFile) Truncate(size int64) error {
-	f.m.mutex.Lock()
-	defer f.m.mutex.Unlock()
-	if f.closed {
+func (handle *memoryFile) Truncate(size int64) error {
+	handle.m.mutex.Lock()
+	defer handle.m.mutex.Unlock()
+	if handle.closed {
 		return os.ErrClosed
 	}
-	if injected := f.m.begin("truncate", f.at); injected != nil {
+	if injected := handle.m.begin("truncate", handle.at); injected != nil {
 		return injected.err
 	}
-	if size == int64(len(f.at.data)) {
+	if size == int64(len(handle.at.data)) {
 		return nil
 	}
-	f.at.data = resize(f.at.data, size)
-	f.m.record(operation{action: actionTruncate, inode: f.at.id, size: size})
+	handle.at.data = resize(handle.at.data, size)
+	handle.m.record(operation{action: actionTruncate, inode: handle.at.id, size: size})
 	return nil
 }
 
-func (f *memoryFile) Close() error {
-	f.m.mutex.Lock()
-	defer f.m.mutex.Unlock()
-	f.closed = true
+func (handle *memoryFile) Close() error {
+	handle.m.mutex.Lock()
+	defer handle.m.mutex.Unlock()
+	handle.closed = true
 	return nil
 }
 

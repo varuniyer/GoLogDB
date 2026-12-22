@@ -32,19 +32,19 @@ func runModel(seed uint64, operations int, directory string, onDisk, compress bo
 	random := rand.New(rand.NewPCG(seed, 99))
 	memory := newMemoryFileSystem(nil)
 	open := func() (*Store, error) {
-		var s *Store
+		var store *Store
 		var err error
 		if onDisk {
-			s, err = openGuarded(disk{}, directory)
+			store, err = openGuarded(disk{}, directory)
 		} else {
-			s, err = openGuarded(memory, directory)
+			store, err = openGuarded(memory, directory)
 		}
 		if err == nil && compress {
-			err = s.SetCompression(16, 1+int(seed%9))
+			err = store.SetCompression(16, 1+int(seed%9))
 		}
-		return s, err
+		return store, err
 	}
-	s, err := open()
+	store, err := open()
 	if err != nil {
 		return 0, err
 	}
@@ -69,18 +69,18 @@ func runModel(seed uint64, operations int, directory string, onDisk, compress bo
 	model := map[string]string{}
 	if compress && seed%2 == 0 {
 		dictionary := bytes.Repeat([]byte("abcdefghijklmnopqrstuvwxyz"), 20)
-		if err := s.Update(func(transaction *Transaction) error { return transaction.SetCompressionDictionary(1, dictionary) }); err != nil {
+		if err := store.Update(func(transaction *Transaction) error { return transaction.SetCompressionDictionary(1, dictionary) }); err != nil {
 			return 0, err
 		}
 		model[dictionaryKey(1)] = string(dictionary)
 	}
 	key := func() string { return fmt.Sprintf("%c/key%02d", 'a'+random.IntN(3), random.IntN(25)) }
 	value := func() []byte {
-		b := make([]byte, random.IntN(1+random.IntN(300)))
-		for i := range b {
-			b[i] = byte('a' + random.IntN(26))
+		buffer := make([]byte, random.IntN(1+random.IntN(300)))
+		for i := range buffer {
+			buffer[i] = byte('a' + random.IntN(26))
 		}
-		return b
+		return buffer
 	}
 	commit := func() step {
 		workloadStep := step{name: "commit"}
@@ -106,7 +106,7 @@ func runModel(seed uint64, operations int, directory string, onDisk, compress bo
 		return workloadStep
 	}
 	compare := func(when string) error {
-		found, err := contents(s)
+		found, err := contents(store)
 		if err != nil {
 			return fmt.Errorf("%s: %w", when, err)
 		}
@@ -124,8 +124,8 @@ func runModel(seed uint64, operations int, directory string, onDisk, compress bo
 		sequence uint64
 	}
 	var backups []backup
-	checkBackup := func(b backup, when string) error {
-		restored, err := b.open()
+	checkBackup := func(backupUnderCheck backup, when string) error {
+		restored, err := backupUnderCheck.open()
 		if err != nil {
 			return fmt.Errorf("%s: open a backup: %w", when, err)
 		}
@@ -134,36 +134,36 @@ func runModel(seed uint64, operations int, directory string, onDisk, compress bo
 			return fmt.Errorf("%s: read a backup: %w", when, err)
 		}
 		entries, err := entriesOf(restored)
-		if err != nil || !maps.Equal(found, b.model) || !reflect.DeepEqual(entries, b.entries) || restored.sequence != b.sequence {
-			return fmt.Errorf("%s: a backup holds %s with sequence %d, %v, and the store held %s with sequence %d at the backup", when, short(found), restored.sequence, err, short(b.model), b.sequence)
+		if err != nil || !maps.Equal(found, backupUnderCheck.model) || !reflect.DeepEqual(entries, backupUnderCheck.entries) || restored.sequence != backupUnderCheck.sequence {
+			return fmt.Errorf("%s: a backup holds %s with sequence %d, %v, and the store held %s with sequence %d at the backup", when, short(found), restored.sequence, err, short(backupUnderCheck.model), backupUnderCheck.sequence)
 		}
 		return nil
 	}
 	for i := range operations {
 		when := fmt.Sprintf("seed %d, operation %d", seed, i)
-		switch r := random.IntN(100); {
-		case r < 54:
+		switch percentile := random.IntN(100); {
+		case percentile < 54:
 			workloadStep := commit()
-			err := commitStep(s, workloadStep)
+			err := commitStep(store, workloadStep)
 			if applied := applyStep(model, workloadStep); (applied && err != nil) || (!applied && err != errCondition) {
 				return restarts, fmt.Errorf("%s: a commit returned %v", when, err)
 			}
-		case r < 62:
+		case percentile < 62:
 			wanted := key()
 			var got []byte
 			var found bool
-			err := s.View(func(r Reader) (err error) {
-				got, _, found, err = r.Get([]byte(wanted))
+			err := store.View(func(reader Reader) (err error) {
+				got, _, found, err = reader.Get([]byte(wanted))
 				return err
 			})
 			if held, expected := model[wanted]; err != nil || found != expected || string(got) != held {
 				return restarts, fmt.Errorf("%s: get(%s) = %q, %v, %v and the model holds %q, %v", when, wanted, got, found, err, held, expected)
 			}
-		case r < 70:
+		case percentile < 70:
 			prefix := fmt.Sprintf("%c/key%d", 'a'+random.IntN(3), random.IntN(3))
 			var got []string
-			err := s.View(func(r Reader) error {
-				entries, _, err := r.Scan(Range{Prefix: []byte(prefix)}, false, math.MaxInt)
+			err := store.View(func(reader Reader) error {
+				entries, _, err := reader.Scan(Range{Prefix: []byte(prefix)}, false, math.MaxInt)
 				for _, entry := range entries {
 					got = append(got, string(entry.Key)+"="+string(entry.Value))
 				}
@@ -179,8 +179,8 @@ func runModel(seed uint64, operations int, directory string, onDisk, compress bo
 			if err != nil || strings.Join(got, "\n") != strings.Join(expected, "\n") {
 				return restarts, fmt.Errorf("%s: scan(%s) gave %d keys and the model %d (%v)", when, prefix, len(got), len(expected), err)
 			}
-		case r < 74:
-			var b backup
+		case percentile < 74:
+			var backupUnderCheck backup
 			if onDisk {
 				to, err := os.MkdirTemp(filepath.Dir(directory), "backup")
 				if err != nil {
@@ -189,37 +189,37 @@ func runModel(seed uint64, operations int, directory string, onDisk, compress bo
 				if _, err := Backup(directory, to); err != nil {
 					return restarts, fmt.Errorf("%s: backup: %w", when, err)
 				}
-				b.open = func() (*Store, error) { return openGuarded(disk{}, to) }
+				backupUnderCheck.open = func() (*Store, error) { return openGuarded(disk{}, to) }
 			} else {
 				destination := newMemoryFileSystem(nil)
 				if _, err := backupOn(memory, destination, directory, "b"); err != nil {
 					return restarts, fmt.Errorf("%s: backup: %w", when, err)
 				}
-				b.open = func() (*Store, error) { return openGuarded(newMemoryFileSystem(destination.volatile()), "b") }
+				backupUnderCheck.open = func() (*Store, error) { return openGuarded(newMemoryFileSystem(destination.volatile()), "b") }
 			}
 			var err error
-			if b.entries, err = entriesOf(s); err != nil {
+			if backupUnderCheck.entries, err = entriesOf(store); err != nil {
 				return restarts, err
 			}
-			b.model, b.sequence = maps.Clone(model), s.sequence
-			if err := checkBackup(b, when); err != nil {
+			backupUnderCheck.model, backupUnderCheck.sequence = maps.Clone(model), store.sequence
+			if err := checkBackup(backupUnderCheck, when); err != nil {
 				return restarts, err
 			}
-			backups = append(backups, b)
+			backups = append(backups, backupUnderCheck)
 			modelBackups.Add(1)
-		case r < 80:
+		case percentile < 80:
 			// A follower holds at most the primary's sequence, and after a pull it holds the model.
-			if follower.sequence > s.sequence {
-				return restarts, fmt.Errorf("%s: the follower is at sequence %d, ahead of the primary's %d", when, follower.sequence, s.sequence)
+			if follower.sequence > store.sequence {
+				return restarts, fmt.Errorf("%s: the follower is at sequence %d, ahead of the primary's %d", when, follower.sequence, store.sequence)
 			}
-			if err := pull(s, follower, 1+random.IntN(1<<random.IntN(16))); err != nil {
+			if err := pull(store, follower, 1+random.IntN(1<<random.IntN(16))); err != nil {
 				return restarts, fmt.Errorf("%s: pull: %w", when, err)
 			}
 			modelPulls.Add(1)
-			if found, err := contents(follower); err != nil || !maps.Equal(found, model) || follower.sequence != s.sequence {
-				return restarts, fmt.Errorf("%s: the follower holds %s at sequence %d, %v, and the model %s at %d", when, short(found), follower.sequence, err, short(model), s.sequence)
+			if found, err := contents(follower); err != nil || !maps.Equal(found, model) || follower.sequence != store.sequence {
+				return restarts, fmt.Errorf("%s: the follower holds %s at sequence %d, %v, and the model %s at %d", when, short(found), follower.sequence, err, short(model), store.sequence)
 			}
-		case r < 83:
+		case percentile < 83:
 			held, heldSequence := mustContents(follower), follower.sequence
 			follower.Close()
 			if follower, err = openFollower(); err != nil {
@@ -228,16 +228,16 @@ func runModel(seed uint64, operations int, directory string, onDisk, compress bo
 			if found := mustContents(follower); !maps.Equal(found, held) || follower.sequence != heldSequence {
 				return restarts, fmt.Errorf("%s: the follower held %s at sequence %d and holds %s at %d after a restart", when, short(held), heldSequence, short(found), follower.sequence)
 			}
-		case r < 88:
-			if err := s.Compact(); err != nil {
+		case percentile < 88:
+			if err := store.Compact(); err != nil {
 				return restarts, fmt.Errorf("%s: compact: %w", when, err)
 			}
-		case r < 92 || onDisk:
-			if r < 92 {
-				s.Close()
+		case percentile < 92 || onDisk:
+			if percentile < 92 {
+				store.Close()
 			}
 			restarts++
-			if s, err = open(); err != nil {
+			if store, err = open(); err != nil {
 				return restarts, fmt.Errorf("%s: open after a restart: %w", when, err)
 			}
 			if err := compare(when + ", after a restart"); err != nil {
@@ -255,13 +255,13 @@ func runModel(seed uint64, operations int, directory string, onDisk, compress bo
 			var uncertain *step
 			for uncertain == nil {
 				if random.IntN(5) == 0 {
-					if s.Compact() != nil {
+					if store.Compact() != nil {
 						break
 					}
 					continue
 				}
 				workloadStep := commit()
-				err := commitStep(s, workloadStep)
+				err := commitStep(store, workloadStep)
 				if err == nil {
 					applyStep(model, workloadStep)
 				} else if err != errCondition {
@@ -303,10 +303,10 @@ func runModel(seed uint64, operations int, directory string, onDisk, compress bo
 			files, description := base.filesAfterChoice(uncertainChanges, choice)
 			memory = newMemoryFileSystem(files)
 			restarts++
-			if s, err = open(); err != nil {
+			if store, err = open(); err != nil {
 				return restarts, fmt.Errorf("%s: open after a power cut that left [%s]: %w", when, description, err)
 			}
-			found, err := contents(s)
+			found, err := contents(store)
 			if err != nil {
 				return restarts, fmt.Errorf("%s: read after a power cut: %w", when, err)
 			}
@@ -316,16 +316,16 @@ func runModel(seed uint64, operations int, directory string, onDisk, compress bo
 			model = found
 		}
 	}
-	for n, b := range backups {
-		if err := checkBackup(b, fmt.Sprintf("seed %d, at the end, backup %d of %d", seed, n+1, len(backups))); err != nil {
+	for n, backupUnderCheck := range backups {
+		if err := checkBackup(backupUnderCheck, fmt.Sprintf("seed %d, at the end, backup %d of %d", seed, n+1, len(backups))); err != nil {
 			return restarts, err
 		}
 	}
-	if err := pull(s, follower, 1<<20); err != nil {
+	if err := pull(store, follower, 1<<20); err != nil {
 		return restarts, fmt.Errorf("seed %d, at the end: pull: %w", seed, err)
 	}
-	if found := mustContents(follower); !maps.Equal(found, model) || follower.sequence != s.sequence {
-		return restarts, fmt.Errorf("seed %d, at the end: the follower holds %s at sequence %d and the model %s at %d", seed, short(found), follower.sequence, short(model), s.sequence)
+	if found := mustContents(follower); !maps.Equal(found, model) || follower.sequence != store.sequence {
+		return restarts, fmt.Errorf("seed %d, at the end: the follower holds %s at sequence %d and the model %s at %d", seed, short(found), follower.sequence, short(model), store.sequence)
 	}
 	return restarts, compare(fmt.Sprintf("seed %d, at the end", seed))
 }

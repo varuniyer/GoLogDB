@@ -43,18 +43,18 @@ func writer(directory, backups string) {
 		files = unsynced{files}
 	}
 	fmt.Fprintln(os.Stdout, "start")
-	s, err := openOn(files, directory)
+	store, err := openOn(files, directory)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "The writer's open failed:", err)
 		os.Exit(3)
 	}
-	found, err := contents(s)
+	found, err := contents(store)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "The writer's read failed:", err)
 		os.Exit(3)
 	}
 	// A small after-bytes setting makes the commit loop write index files, which the power cuts reach.
-	if err := s.SetIndexFile(32<<10, 0); err != nil {
+	if err := store.SetIndexFile(32<<10, 0); err != nil {
 		fmt.Fprintln(os.Stderr, "The writer's index settings failed:", err)
 		os.Exit(3)
 	}
@@ -66,7 +66,7 @@ func writer(directory, backups string) {
 		acknowledgments = NewAcknowledgments(1, time.Hour, time.Now)
 	}
 	if followerDirectory := os.Getenv("GOLOGDB_FOLLOWER_DIRECTORY"); followerDirectory != "" {
-		go follow(s, followerDirectory, acknowledgments)
+		go follow(store, followerDirectory, acknowledgments)
 	}
 	// The goroutine backs the store up every 20 to 120 ms and prints each backup that has returned. A backup's
 	// sequence number must lie between the last acknowledged commit before it and one past the last after it.
@@ -109,7 +109,7 @@ func writer(directory, backups string) {
 		}
 	}()
 	for i := last + 1; ; i++ {
-		if err := commitStep(s, writerStep(i)); err != nil {
+		if err := commitStep(store, writerStep(i)); err != nil {
 			fmt.Fprintln(os.Stderr, "The writer's commit failed:", err)
 			os.Exit(3)
 		}
@@ -122,7 +122,7 @@ func writer(directory, backups string) {
 		fmt.Fprintln(os.Stdout, i)
 		if i%100 == 0 {
 			fmt.Fprintln(os.Stdout, "C")
-			if err := s.Compact(); err != nil {
+			if err := store.Compact(); err != nil {
 				fmt.Fprintln(os.Stderr, "The writer's compaction failed:", err)
 				os.Exit(3)
 			}
@@ -194,90 +194,90 @@ func backupsOf(directory string) string { return directory + "-backups" }
 
 // startWriter starts the writer on a directory, with a follower in followerDirectory when one is given.
 func startWriter(t *testing.T, directory string, followerDirectory ...string) *writerRun {
-	w := &writerRun{starts: make(chan struct{}, 1), compactions: make(chan struct{}, 1), finishedQueue: make(chan struct{})}
-	w.command = exec.Command(os.Args[0], "-test.run=^$")
-	w.command.Env = append(os.Environ(), "GOLOGDB_WRITER_DIRECTORY="+directory, "GOLOGDB_BACKUP_DIRECTORY="+backupsOf(directory))
+	running := &writerRun{starts: make(chan struct{}, 1), compactions: make(chan struct{}, 1), finishedQueue: make(chan struct{})}
+	running.command = exec.Command(os.Args[0], "-test.run=^$")
+	running.command.Env = append(os.Environ(), "GOLOGDB_WRITER_DIRECTORY="+directory, "GOLOGDB_BACKUP_DIRECTORY="+backupsOf(directory))
 	for _, location := range followerDirectory {
-		w.command.Env = append(w.command.Env, "GOLOGDB_FOLLOWER_DIRECTORY="+location)
+		running.command.Env = append(running.command.Env, "GOLOGDB_FOLLOWER_DIRECTORY="+location)
 	}
-	w.command.Stderr = os.Stderr
-	output, err := w.command.StdoutPipe()
+	running.command.Stderr = os.Stderr
+	output, err := running.command.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := w.command.Start(); err != nil {
+	if err := running.command.Start(); err != nil {
 		t.Fatal(err)
 	}
 	go func() {
-		defer close(w.finishedQueue)
+		defer close(running.finishedQueue)
 		lines := bufio.NewScanner(output)
 		var began time.Time
 		for lines.Scan() {
 			switch line := lines.Text(); line {
 			case "start":
 				began = time.Now()
-				w.started.Store(true)
-				w.starts <- struct{}{}
+				running.started.Store(true)
+				running.starts <- struct{}{}
 			case "open":
 				openTime.Store(int64(time.Since(began)))
-				w.opened.Store(true)
+				running.opened.Store(true)
 			case "C":
 				began = time.Now()
-				w.compacting.Store(true)
+				running.compacting.Store(true)
 				select {
-				case w.compactions <- struct{}{}:
+				case running.compactions <- struct{}{}:
 				default:
 				}
 			case "c":
 				compactionTime.Store(int64(time.Since(began)))
-				w.compacting.Store(false)
+				running.compacting.Store(false)
 			default:
 				if number, printed := strings.CutPrefix(line, "follower "); printed {
 					n, _ := strconv.ParseInt(number, 10, 64)
-					w.followerSequence.Store(n)
+					running.followerSequence.Store(n)
 					continue
 				}
 				if to, summary, printed := strings.Cut(strings.TrimPrefix(line, "backup "), "\t"); printed && strings.HasPrefix(line, "backup ") {
-					w.backups = append(w.backups, printedBackup{to, summary})
+					running.backups = append(running.backups, printedBackup{to, summary})
 					continue
 				}
 				n, err := strconv.ParseInt(line, 10, 64)
 				if err != nil {
 					t.Errorf("the writer printed the line %q", line)
 				}
-				w.acknowledged.Store(n)
+				running.acknowledged.Store(n)
 			}
 		}
 	}()
-	return w
+	return running
 }
 
 // stop stops the writer for good and returns the last commit it printed. The pipe holds every line the
 // writer printed, and the reader has parsed all of them once it reaches the end of the pipe.
-func (w *writerRun) stop() int {
-	w.command.Process.Signal(syscall.SIGSTOP)
-	w.command.Process.Kill()
-	<-w.finishedQueue
-	w.command.Wait()
-	return int(w.acknowledged.Load())
+func (running *writerRun) stop() int {
+	running.command.Process.Signal(syscall.SIGSTOP)
+	running.command.Process.Kill()
+	<-running.finishedQueue
+	running.command.Wait()
+	return int(running.acknowledged.Load())
 }
 
 // waitAcknowledged fails the test unless the writer prints a commit within 5 seconds, because the stores keep
 // their sequence across rounds and a round without a printed commit has no count to bound them by.
-func (w *writerRun) waitAcknowledged(t *testing.T, round int) {
-	for deadline := time.Now().Add(5 * time.Second); w.acknowledged.Load() == 0; time.Sleep(time.Millisecond) {
+func (running *writerRun) waitAcknowledged(t *testing.T, round int) {
+	for deadline := time.Now().Add(5 * time.Second); running.acknowledged.Load() == 0; time.Sleep(time.Millisecond) {
 		if time.Now().After(deadline) {
-			w.stop()
+			running.stop()
 			t.Fatalf("round %d: the writer acknowledged nothing in 5 seconds", round)
 		}
 	}
 }
 
-func (w *writerRun) kill(t *testing.T, last int) {
-	w.command.Process.Kill()
-	<-w.finishedQueue
-	w.command.Wait()
-	if int(w.acknowledged.Load()) != last {
+func (running *writerRun) kill(t *testing.T, last int) {
+	running.command.Process.Kill()
+	<-running.finishedQueue
+	running.command.Wait()
+	if int(running.acknowledged.Load()) != last {
 		t.Fatalf("the stopped writer printed more acknowledgements")
 	}
 }
@@ -320,15 +320,15 @@ func powerRounds(t *testing.T, directory string, rounds int, cut, restore func()
 	// The model after a commit is the same whatever the history, so one map serves each backup that is
 	// not behind the one before it.
 	backupModel, backupAt, backupsVerified := map[string]string{}, 0, 0
-	checkBackups := func(round int, w *writerRun) {
-		for _, b := range w.backups {
-			summary, err := Verify(b.directory)
-			if err != nil || summary.String() != b.summary {
-				fail(round, "the printed backup %s fails verify with %v or holds %v, and the writer printed %q", b.directory, err, summary, b.summary)
+	checkBackups := func(round int, running *writerRun) {
+		for _, printed := range running.backups {
+			summary, err := Verify(printed.directory)
+			if err != nil || summary.String() != printed.summary {
+				fail(round, "the printed backup %s fails verify with %v or holds %v, and the writer printed %q", printed.directory, err, summary, printed.summary)
 			}
-			restored, err := openGuarded(disk{}, b.directory)
+			restored, err := openGuarded(disk{}, printed.directory)
 			if err != nil {
-				fail(round, "the printed backup %s fails to open with %v", b.directory, err)
+				fail(round, "the printed backup %s fails to open with %v", printed.directory, err)
 			}
 			if backupAt > int(summary.Sequence) {
 				backupModel, backupAt = map[string]string{}, 0
@@ -337,70 +337,70 @@ func powerRounds(t *testing.T, directory string, rounds int, cut, restore func()
 				applyStep(backupModel, writerStep(backupAt+1))
 			}
 			if found, err := contents(restored); err != nil || !maps.Equal(found, backupModel) {
-				fail(round, "the printed backup %s holds %s, %v, and the store held %s after commit %d", b.directory, short(found), err, short(backupModel), backupAt)
+				fail(round, "the printed backup %s holds %s, %v, and the store held %s after commit %d", printed.directory, short(found), err, short(backupModel), backupAt)
 			}
 			restored.Close()
 		}
-		backupsVerified += len(w.backups)
+		backupsVerified += len(running.backups)
 		os.RemoveAll(backupsOf(directory))
 	}
 	for round := range rounds {
-		w := startWriter(t, directory)
-		w.waitAcknowledged(t, round)
+		running := startWriter(t, directory)
+		running.waitAcknowledged(t, round)
 		time.Sleep(time.Duration(200+random.IntN(1500)) * time.Millisecond)
 		if round%2 == 1 {
 			select {
-			case <-w.compactions:
+			case <-running.compactions:
 			default:
 			}
-			after(w.compactions, random, &compactionTime)
+			after(running.compactions, random, &compactionTime)
 		}
-		last := w.stop()
-		if w.compacting.Load() {
+		last := running.stop()
+		if running.compacting.Load() {
 			compacting++
 		}
 		if err := cut(); err != nil {
 			fail(round, "the power cut failed with %v", err)
 		}
-		w.kill(t, last)
+		running.kill(t, last)
 		if err := restore(); err != nil {
 			fail(round, "the restore failed with %v", err)
 		}
-		checkBackups(round, w)
+		checkBackups(round, running)
 		if last == 0 {
 			fail(round, "the writer acknowledged nothing")
 		}
 		low, high := last, last+1
 		// A second writer on the restored disk meets a second cut, in half of the rounds during its open.
 		if *powerRecovery {
-			w := startWriter(t, directory)
+			running := startWriter(t, directory)
 			if round%4 < 2 {
-				after(w.starts, random, &openTime)
+				after(running.starts, random, &openTime)
 			} else {
 				time.Sleep(time.Duration(random.IntN(150)) * time.Millisecond)
 			}
-			again := w.stop()
-			if w.started.Load() && !w.opened.Load() {
+			again := running.stop()
+			if running.started.Load() && !running.opened.Load() {
 				recovering++
 			}
 			if err := cut(); err != nil {
 				fail(round, "the second power cut failed with %v", err)
 			}
-			w.kill(t, again)
+			running.kill(t, again)
 			if err := restore(); err != nil {
 				fail(round, "the second restore failed with %v", err)
 			}
-			checkBackups(round, w)
+			checkBackups(round, running)
 			// The second writer continues from what the first cut left, and its own last commit may be whole.
 			if high = last + 2; again > 0 {
 				low, high = again, again+1
 			}
 		}
-		s, err := openGuarded(disk{}, directory)
+		store, err := openGuarded(disk{}, directory)
 		if err != nil {
 			fail(round, "the open after %d acknowledged commits failed with %v", low, err)
 		}
-		found, err := contents(s)
+		found, err := contents(store)
 		if err != nil {
 			fail(round, "the read failed with %v", err)
 		}
@@ -415,7 +415,7 @@ func powerRounds(t *testing.T, directory string, rounds int, cut, restore func()
 		if !maps.Equal(found, model) {
 			fail(round, "the store's contents differ from those after commit %d", holds)
 		}
-		s.Close()
+		store.Close()
 		verified = low
 	}
 	t.Logf("The last open took %v and the last requested compaction took %v.", time.Duration(openTime.Load()), time.Duration(compactionTime.Load()))

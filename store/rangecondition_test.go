@@ -8,9 +8,9 @@ import (
 )
 
 // rangeHolds runs a Batch of one range condition in its own commit and returns whether it held.
-func rangeHolds(t *testing.T, s *Store, start, end string, since uint64) (held bool, err error) {
+func rangeHolds(t *testing.T, store *Store, start, end string, since uint64) (held bool, err error) {
 	t.Helper()
-	err = s.Update(func(transaction *Transaction) error {
+	err = store.Update(func(transaction *Transaction) error {
 		var err error
 		held, err = transaction.Batch([]Condition{{Key: []byte(start), End: []byte(end), OnRange: true, HasEnd: end != "", Since: since}}, func() error { return nil })
 		return err
@@ -18,48 +18,48 @@ func rangeHolds(t *testing.T, s *Store, start, end string, since uint64) (held b
 	return held, err
 }
 
-func requireRange(t *testing.T, s *Store, start, end string, since uint64, expected bool, why string) {
+func requireRange(t *testing.T, store *Store, start, end string, since uint64, expected bool, why string) {
 	t.Helper()
-	if held, err := rangeHolds(t, s, start, end, since); err != nil || held != expected {
+	if held, err := rangeHolds(t, store, start, end, since); err != nil || held != expected {
 		t.Errorf("%s: the condition on [%q, %q) since %d gave %v, %v, and %v is expected", why, start, end, since, held, err, expected)
 	}
 }
 
 func TestRangeConditionSeesPutsDeletesAndInserts(t *testing.T) {
-	s, err := openOn(newMemoryFileSystem(nil), "d")
+	store, err := openOn(newMemoryFileSystem(nil), "d")
 	if err != nil {
 		t.Fatal(err)
 	}
-	putKeys(t, s, "a", "c", "e")
-	requireRange(t, s, "a", "f", 1, true, "nothing changed after the commit")
-	requireRange(t, s, "a", "f", 0, false, "the puts came after 0")
-	putKeys(t, s, "c")
-	requireRange(t, s, "a", "f", 1, false, "a re-put")
-	requireRange(t, s, "a", "f", 2, true, "the sequence of the re-put")
-	requireRange(t, s, "d", "f", 1, true, "a re-put outside the range")
-	putKeys(t, s, "b")
-	requireRange(t, s, "a", "c", 2, false, "an insert into the range")
-	requireRange(t, s, "c", "f", 3, true, "an insert before the range")
-	deleteKeys(t, s, "e")
-	requireRange(t, s, "e", "", 3, false, "a delete in a range without an end")
-	requireRange(t, s, "a", "e", 4, true, "a delete at the end key, which the range leaves out")
-	requireRange(t, s, "e", "e", 3, true, "a range whose end is its start")
-	requireRange(t, s, "f", "a", 0, true, "a start above the end")
-	putKeys(t, s, "e")
-	deleteKeys(t, s, "e")
-	putKeys(t, s, "e")
-	requireRange(t, s, "e", "f", 4, false, "a delete and a put again")
-	requireRange(t, s, "e", "f", 7, true, "the put again")
+	putKeys(t, store, "a", "c", "e")
+	requireRange(t, store, "a", "f", 1, true, "nothing changed after the commit")
+	requireRange(t, store, "a", "f", 0, false, "the puts came after 0")
+	putKeys(t, store, "c")
+	requireRange(t, store, "a", "f", 1, false, "a re-put")
+	requireRange(t, store, "a", "f", 2, true, "the sequence of the re-put")
+	requireRange(t, store, "d", "f", 1, true, "a re-put outside the range")
+	putKeys(t, store, "b")
+	requireRange(t, store, "a", "c", 2, false, "an insert into the range")
+	requireRange(t, store, "c", "f", 3, true, "an insert before the range")
+	deleteKeys(t, store, "e")
+	requireRange(t, store, "e", "", 3, false, "a delete in a range without an end")
+	requireRange(t, store, "a", "e", 4, true, "a delete at the end key, which the range leaves out")
+	requireRange(t, store, "e", "e", 3, true, "a range whose end is its start")
+	requireRange(t, store, "f", "a", 0, true, "a start above the end")
+	putKeys(t, store, "e")
+	deleteKeys(t, store, "e")
+	putKeys(t, store, "e")
+	requireRange(t, store, "e", "f", 4, false, "a delete and a put again")
+	requireRange(t, store, "e", "f", 7, true, "the put again")
 }
 
 func TestRangeConditionSeesTheCommitsOwnChanges(t *testing.T) {
-	s, err := openOn(newMemoryFileSystem(nil), "d")
+	store, err := openOn(newMemoryFileSystem(nil), "d")
 	if err != nil {
 		t.Fatal(err)
 	}
-	putKeys(t, s, "a", "m")
-	since := s.sequence
-	if err := s.Update(func(transaction *Transaction) error {
+	putKeys(t, store, "a", "m")
+	since := store.sequence
+	if err := store.Update(func(transaction *Transaction) error {
 		check := func(start, end string, expected bool, why string) {
 			held, err := transaction.Batch([]Condition{{Key: []byte(start), End: []byte(end), OnRange: true, HasEnd: end != "", Since: since}}, func() error { return nil })
 			if err != nil || held != expected {
@@ -86,58 +86,58 @@ func TestRangeConditionSeesTheCommitsOwnChanges(t *testing.T) {
 func TestRangeConditionRefusesBelowTheMinimumAcceptedSequence(t *testing.T) {
 	withDeletedKeysCap(t, 2)
 	memory := newMemoryFileSystem(nil)
-	s, err := openOn(memory, "d")
+	store, err := openOn(memory, "d")
 	if err != nil {
 		t.Fatal(err)
 	}
-	putKeys(t, s, "a", "b")
-	deleteKeys(t, s, "a")
-	deleteKeys(t, s, "b")
-	requireRange(t, s, "x", "", 1, true, "a range that nothing touched")
-	putKeys(t, s, "c")
-	deleteKeys(t, s, "c")
+	putKeys(t, store, "a", "b")
+	deleteKeys(t, store, "a")
+	deleteKeys(t, store, "b")
+	requireRange(t, store, "x", "", 1, true, "a range that nothing touched")
+	putKeys(t, store, "c")
+	deleteKeys(t, store, "c")
 	// The cap dropped the delete at 2, so the minimum is 2.
-	requireRange(t, s, "x", "", 1, false, "a sequence below the minimum")
-	requireRange(t, s, "x", "", 2, true, "the minimum")
-	if err := s.Compact(); err != nil {
+	requireRange(t, store, "x", "", 1, false, "a sequence below the minimum")
+	requireRange(t, store, "x", "", 2, true, "the minimum")
+	if err := store.Compact(); err != nil {
 		t.Fatal(err)
 	}
-	requireRange(t, s, "x", "", 3, true, "after a compaction, which keeps the table")
+	requireRange(t, store, "x", "", 3, true, "after a compaction, which keeps the table")
 	reopened, err := openOn(newMemoryFileSystem(memory.volatile()), "d")
 	if err != nil {
 		t.Fatal(err)
 	}
-	last := s.sequence
+	last := store.sequence
 	requireRange(t, reopened, "x", "", last-1, false, "the compacted segment's open, below its first record")
 	requireRange(t, reopened, "x", "", last, true, "the compacted segment's first record")
 }
 
 func TestRangeConditionWithoutACapRefusesNothingAfterACompaction(t *testing.T) {
-	s, err := openOn(newMemoryFileSystem(nil), "d")
+	store, err := openOn(newMemoryFileSystem(nil), "d")
 	if err != nil {
 		t.Fatal(err)
 	}
-	putKeys(t, s, "a")
-	deleteKeys(t, s, "a")
-	if err := s.Compact(); err != nil {
+	putKeys(t, store, "a")
+	deleteKeys(t, store, "a")
+	if err := store.Compact(); err != nil {
 		t.Fatal(err)
 	}
-	requireRange(t, s, "b", "", 0, true, "a sequence from before the compaction, in a range without a change")
-	requireRange(t, s, "a", "b", 1, false, "a sequence before the delete of the range's key")
+	requireRange(t, store, "b", "", 0, true, "a sequence from before the compaction, in a range without a change")
+	requireRange(t, store, "a", "b", 1, false, "a sequence before the delete of the range's key")
 }
 
 func TestRangeConditionErrors(t *testing.T) {
 	defer func(earlier int) { maxScannedKeys = earlier }(maxScannedKeys)
-	s, err := openOn(newMemoryFileSystem(nil), "d")
+	store, err := openOn(newMemoryFileSystem(nil), "d")
 	if err != nil {
 		t.Fatal(err)
 	}
-	putKeys(t, s, "a", "b", "c")
-	if _, err := rangeHolds(t, s, "a", "", s.sequence+1); !errors.Is(err, ErrFutureSequence) {
+	putKeys(t, store, "a", "b", "c")
+	if _, err := rangeHolds(t, store, "a", "", store.sequence+1); !errors.Is(err, ErrFutureSequence) {
 		t.Errorf("a sequence after the last commit gave %v", err)
 	}
 	maxScannedKeys = 4
-	if err := s.Update(func(transaction *Transaction) error {
+	if err := store.Update(func(transaction *Transaction) error {
 		two := []Condition{{Key: []byte("a"), OnRange: true, Since: 1}, {Key: []byte("a"), OnRange: true, Since: 1}}
 		if held, err := transaction.Batch(two[:1], func() error { return nil }); !held || err != nil {
 			t.Errorf("three keys under a limit of 4 gave %v, %v", held, err)
@@ -159,7 +159,7 @@ func TestRangeConditionMatchesAnOracle(t *testing.T) {
 	for seed := uint64(1); seed <= 40; seed++ {
 		random := rand.New(rand.NewPCG(seed, 7))
 		memory := newMemoryFileSystem(nil)
-		s, err := openOn(memory, "d")
+		store, err := openOn(memory, "d")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -174,59 +174,59 @@ func TestRangeConditionMatchesAnOracle(t *testing.T) {
 			switch random.IntN(12) {
 			case 0:
 				memory = newMemoryFileSystem(memory.volatile())
-				if s, err = openOn(memory, "d"); err != nil {
+				if store, err = openOn(memory, "d"); err != nil {
 					t.Fatal(err)
 				}
 				continue
 			case 1:
-				if err := s.Compact(); err != nil {
+				if err := store.Compact(); err != nil {
 					t.Fatal(err)
 				}
 				continue
 			}
 			base := len(events)
 			var inCommit []string
-			err := s.Update(func(transaction *Transaction) error {
+			err := store.Update(func(transaction *Transaction) error {
 				for range 1 + random.IntN(5) {
 					switch random.IntN(5) {
 					case 0:
 						transaction.Advance()
 					case 1, 2:
-						k := key()
-						transaction.Put([]byte(k), nil)
-						events = append(events, event{transaction.Sequence(), k})
-						inCommit = append(inCommit, k)
+						keyText := key()
+						transaction.Put([]byte(keyText), nil)
+						events = append(events, event{transaction.Sequence(), keyText})
+						inCommit = append(inCommit, keyText)
 					case 3:
-						k := key()
-						transaction.Delete([]byte(k))
-						events = append(events, event{0, k})
-						inCommit = append(inCommit, k)
+						keyText := key()
+						transaction.Delete([]byte(keyText))
+						events = append(events, event{0, keyText})
+						inCommit = append(inCommit, keyText)
 					default:
 						start, end := key(), key()
 						if random.IntN(4) == 0 {
 							end = ""
 						}
-						since := s.sequence - uint64(random.IntN(int(min(s.sequence, 40))+1))
-						expected := since >= s.deleted.minimum
-						for _, e := range events[:base] {
-							if e.sequence > since && e.key >= start && (end == "" || e.key < end) {
+						since := store.sequence - uint64(random.IntN(int(min(store.sequence, 40))+1))
+						expected := since >= store.deleted.minimum
+						for _, currentEvent := range events[:base] {
+							if currentEvent.sequence > since && currentEvent.key >= start && (end == "" || currentEvent.key < end) {
 								expected = false
 							}
 						}
-						for _, k := range inCommit {
-							if k >= start && (end == "" || k < end) {
+						for _, keyText := range inCommit {
+							if keyText >= start && (end == "" || keyText < end) {
 								expected = false
 							}
 						}
 						held, err := transaction.Batch([]Condition{{Key: []byte(start), End: []byte(end), OnRange: true, HasEnd: end != "", Since: since}}, func() error { return nil })
 						if err != nil || held != expected {
-							t.Fatalf("seed %d, step %d: the condition on [%q, %q) since %d gave %v, %v with the minimum %d, and %v is expected", seed, step, start, end, since, held, err, s.deleted.minimum, expected)
+							t.Fatalf("seed %d, step %d: the condition on [%q, %q) since %d gave %v, %v with the minimum %d, and %v is expected", seed, step, start, end, since, held, err, store.deleted.minimum, expected)
 						}
 						if held {
 							accepted++
 						} else {
 							refused++
-							if since < s.deleted.minimum {
+							if since < store.deleted.minimum {
 								evicted++
 							}
 						}
