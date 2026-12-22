@@ -135,15 +135,15 @@ Among etcd, FoundationDB, TiKV, Amazon DynamoDB, and Valkey at the versions list
 
 ## Benchmark
 
-go-ycsb ran workloads A to F with 64 threads over 500,000 records of 1 KB against gologdb, etcd 3.7.5, and Valkey 9.1.5 with `appendfsync always`. Each server ran over TLS on an m9g.medium with one processor and synced every acknowledged write, and a separate m9g.2xlarge ran the load. Each rate is the mean of five 30-second runs in operations per second.
+go-ycsb ran workloads A to F with 64 threads over 500,000 records of 1 KB against gologdb, etcd 3.7.5, and Valkey 9.2.2 with `appendfsync always`. Each server ran over TLS on an m9g.medium with one processor and synced every acknowledged write, and a separate m9g.2xlarge ran the load. Each rate is the mean of five 30-second runs in operations per second.
 
 | Store | A | B | C | D | F |
 | --- | --- | --- | --- | --- | --- |
-| gologdb | 10,223 | 31,211 | 53,254 | 32,906 | 11,922 |
-| etcd | 3,025 | 5,705 | 10,122 | 7,196 | 3,831 |
-| Valkey | 10,133 | 12,650 | 52,031 | 12,762 | 9,972 |
+| gologdb | 12,632 | 24,089 | 118,120 | 40,992 | 17,812 |
+| etcd | 2,848 | 5,186 | 9,080 | 6,614 | 3,620 |
+| Valkey | 9,730 | 13,516 | 162,750 | 13,614 | 10,424 |
 
-Workload E, the scan workload, reached 1,920 for gologdb and 50 for etcd, and go-ycsb's Redis binding returns an error for scans. At 64 threads gologdb's rate was the highest of the three on workloads A to D and F. At one thread gologdb's workload A rate of 214 was the lowest of the three. The benchmark page holds the 1-thread and 64-thread runs, the in-process stores, the four-processor runs, and the bytes that each extended operation saves (see [Benchmarks](docs/benchmarks.md)).
+Workload E, the scan workload, reached 4,342 for gologdb and 52 for etcd, and go-ycsb's Redis binding returns an error for scans. At 64 threads gologdb's rate was the highest of the three on workloads A, B, D, and F, and Valkey's was the highest on workload C. At one thread gologdb's workload A rate of 257 was the lowest of the three. The benchmark page holds the 1-thread and 64-thread runs, the in-process stores, the four-processor runs, the synchronous writes across two instances, and the bytes that each extended operation saves (see [Benchmarks](docs/benchmarks.md)).
 
 ## Documentation
 

@@ -1,0 +1,19 @@
+setting,location,connections,synchronous,mean_ops_per_s,min,max,p50_us,p99_us
+two instances,disk,1,false,133,131,134,7512,7686
+two instances,disk,1,true,78,78,78,12844,13184
+two instances,disk,64,false,7928,7908,7956,8066,8368
+two instances,disk,64,true,4688,4672,4704,13650,14007
+two instances,disk,256,false,29074,28680,29317,8657,10125
+two instances,disk,256,true,15346,15131,15514,16590,18845
+one process,disk,1,false,136,136,136,7356,8078
+one process,disk,1,true,79,79,79,12726,13730
+one process,disk,64,false,8007,8007,8007,7933,10626
+one process,disk,64,true,3571,3571,3571,18268,22175
+one process,disk,256,false,26441,26441,26441,9599,11453
+one process,disk,256,true,13910,13910,13910,18237,22842
+one process,memory,1,false,470,470,470,2126,2137
+one process,memory,1,true,460,460,460,2167,2344
+one process,memory,64,false,25022,25022,25022,2548,3292
+one process,memory,64,true,23396,23396,23396,2662,5647
+one process,memory,256,false,66098,66098,66098,3793,6043
+one process,memory,256,true,71264,71264,71264,3473,10081

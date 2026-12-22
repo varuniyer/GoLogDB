@@ -1,98 +1,98 @@
 group,store,workload,threads,mean_ops_per_s,min,max,spread_percent
-network,gologdb,A,1,214,208,220,5.5
-network,gologdb,B,1,732,708,762,7.5
-network,gologdb,C,1,979,971,992,2.1
-network,gologdb,D,1,740,712,765,7.2
-network,gologdb,E,1,516,435,548,21.9
-network,gologdb,F,1,288,286,291,1.9
-network,gologdb,A,64,10223,10050,10362,3.1
-network,gologdb,B,64,31211,24000,33372,30.0
-network,gologdb,C,64,53254,51131,54637,6.6
-network,gologdb,D,64,32906,31645,33662,6.1
-network,gologdb,E,64,1920,1822,1982,8.3
-network,gologdb,F,64,11922,11475,12263,6.6
-network,etcd,A,1,452,448,457,1.9
-network,etcd,B,1,680,665,706,6.0
-network,etcd,C,1,761,730,808,10.3
-network,etcd,D,1,698,692,702,1.4
-network,etcd,E,1,41,35,48,33.1
-network,etcd,F,1,524,514,538,4.7
-network,etcd,A,64,3025,2700,3742,34.4
-network,etcd,B,64,5705,5126,7229,36.9
-network,etcd,C,64,10122,8523,13771,51.8
-network,etcd,D,64,7196,6963,7373,5.7
-network,etcd,E,64,50,42,62,39.2
-network,etcd,F,64,3831,3258,4223,25.2
-network,Valkey,A,1,416,410,424,3.4
-network,Valkey,B,1,834,817,870,6.3
-network,Valkey,C,1,942,922,955,3.4
-network,Valkey,D,1,827,822,834,1.4
-network,Valkey,F,1,505,499,513,2.8
-network,Valkey,A,64,10133,10109,10167,0.6
-network,Valkey,B,64,12650,12606,12680,0.6
-network,Valkey,C,64,52031,51812,52372,1.1
-network,Valkey,D,64,12762,12734,12809,0.6
-network,Valkey,F,64,9972,8210,10436,22.3
-in-process,gologdb,A,1,268,262,274,4.4
-in-process,gologdb,B,1,2631,2577,2769,7.3
-in-process,gologdb,C,1,108864,83208,144424,56.2
-in-process,gologdb,D,1,2657,2577,2720,5.4
-in-process,gologdb,E,1,1571,1488,1658,10.8
-in-process,gologdb,F,1,405,401,408,1.7
-in-process,gologdb,A,64,13905,13012,14176,8.4
-in-process,gologdb,B,64,41924,25398,48050,54.0
-in-process,gologdb,C,64,146929,136069,150297,9.7
-in-process,gologdb,D,64,54579,53787,55450,3.0
-in-process,gologdb,E,64,3946,3286,4139,21.6
-in-process,gologdb,F,64,19734,18564,20353,9.1
-in-process,bbolt,A,1,167,161,169,4.4
-in-process,bbolt,B,1,1655,1611,1695,5.1
-in-process,bbolt,C,1,321758,315201,323813,2.7
-in-process,bbolt,D,1,1614,1556,1668,6.9
-in-process,bbolt,E,1,1444,1396,1503,7.4
-in-process,bbolt,F,1,248,244,250,2.4
-in-process,bbolt,A,64,2236,2171,2312,6.3
-in-process,bbolt,B,64,21985,21343,22865,6.9
-in-process,bbolt,C,64,325418,313424,334795,6.6
-in-process,bbolt,D,64,85707,84984,86298,1.5
-in-process,bbolt,E,64,12150,11988,12294,2.5
-in-process,bbolt,F,64,3340,3218,3477,7.7
-in-process,Badger,A,1,652,641,667,3.9
-in-process,Badger,B,1,2922,2774,3188,14.2
-in-process,Badger,C,1,4486,4218,5059,18.7
-in-process,Badger,D,1,5099,4511,5708,23.5
-in-process,Badger,E,1,35,25,46,62.1
-in-process,Badger,F,1,1012,1006,1024,1.8
-in-process,Badger,A,64,10528,3305,20774,165.9
-in-process,Badger,B,64,43817,4976,139445,306.9
-in-process,Badger,C,64,83391,5898,245891,287.8
-in-process,Badger,D,64,56593,15344,200709,327.5
-in-process,Badger,E,64,655,42,2959,445.5
-in-process,Badger,F,64,17766,6156,31333,141.7
-in-process,Pebble,A,1,755,749,766,2.3
-in-process,Pebble,B,1,6574,6514,6647,2.0
-in-process,Pebble,C,1,68218,67311,68775,2.1
-in-process,Pebble,D,1,7279,7166,7410,3.3
-in-process,Pebble,E,1,3861,3820,3882,1.6
-in-process,Pebble,F,1,1141,1135,1145,0.9
-in-process,Pebble,A,64,18529,18139,19237,5.9
-in-process,Pebble,B,64,28004,24915,31407,23.2
-in-process,Pebble,C,64,77767,71591,92673,27.1
-in-process,Pebble,D,64,47320,40359,51445,23.4
-in-process,Pebble,E,64,7387,6968,7919,12.9
-in-process,Pebble,F,64,22206,19686,23711,18.1
-four-processor server,gologdb,A,64,14178,14167,14187,0.1
-four-processor server,gologdb,B,64,105557,105031,105962,0.9
-four-processor server,gologdb,C,64,291646,290642,292802,0.7
-four-processor server,gologdb,D,64,107705,105690,108972,3.0
-four-processor server,gologdb,F,64,21097,21069,21141,0.3
-four-processor server,etcd,A,64,10094,10088,10098,0.1
-four-processor server,etcd,B,64,14392,14381,14401,0.1
-four-processor server,etcd,C,64,30567,30234,31074,2.7
-four-processor server,etcd,D,64,14310,14260,14362,0.7
-four-processor server,etcd,F,64,10372,10358,10393,0.3
-four-processor server,Valkey,A,64,9975,9671,10158,4.9
-four-processor server,Valkey,B,64,13593,13512,13665,1.1
-four-processor server,Valkey,C,64,156236,155645,156864,0.8
-four-processor server,Valkey,D,64,13682,13645,13708,0.5
-four-processor server,Valkey,F,64,10412,10380,10456,0.7
+network,gologdb,A,1,257,251,264,4.8
+network,gologdb,B,1,1801,1691,1918,12.6
+network,gologdb,C,1,6862,6388,7390,14.6
+network,gologdb,D,1,1879,1830,1918,4.7
+network,gologdb,E,1,1240,1144,1324,14.5
+network,gologdb,F,1,382,379,386,2.0
+network,gologdb,A,64,12632,10270,13628,26.6
+network,gologdb,B,64,24089,7628,37249,123.0
+network,gologdb,C,64,118120,113570,123853,8.7
+network,gologdb,D,64,40992,21468,55776,83.7
+network,gologdb,E,64,4342,4206,4540,7.7
+network,gologdb,F,64,17812,12702,20111,41.6
+network,etcd,A,1,785,766,806,5.2
+network,etcd,B,1,1999,1972,2007,1.7
+network,etcd,C,1,2700,2638,2795,5.8
+network,etcd,D,1,2317,2282,2373,3.9
+network,etcd,E,1,45,40,53,29.3
+network,etcd,F,1,1023,1012,1030,1.7
+network,etcd,A,64,2848,2635,3090,16.0
+network,etcd,B,64,5186,5091,5330,4.6
+network,etcd,C,64,9080,8706,9324,6.8
+network,etcd,D,64,6614,6364,6806,6.7
+network,etcd,E,64,52,46,59,26.7
+network,etcd,F,64,3620,3312,3869,15.4
+network,Valkey,A,1,697,681,706,3.5
+network,Valkey,B,1,4583,3399,4979,34.5
+network,Valkey,C,1,23685,8288,29415,89.2
+network,Valkey,D,1,4348,3626,4843,28.0
+network,Valkey,F,1,1006,946,1044,9.7
+network,Valkey,A,64,9730,8075,10187,21.7
+network,Valkey,B,64,13516,13482,13572,0.7
+network,Valkey,C,64,162750,157856,167280,5.8
+network,Valkey,D,64,13614,13565,13660,0.7
+network,Valkey,F,64,10424,10396,10449,0.5
+in-process,gologdb,A,1,268,264,273,3.6
+in-process,gologdb,B,1,2597,2549,2658,4.2
+in-process,gologdb,C,1,129997,87958,154456,51.2
+in-process,gologdb,D,1,2653,2615,2681,2.5
+in-process,gologdb,E,1,1586,1363,1727,22.9
+in-process,gologdb,F,1,402,396,406,2.5
+in-process,gologdb,A,64,14129,14088,14184,0.7
+in-process,gologdb,B,64,43906,31076,48725,40.2
+in-process,gologdb,C,64,153880,150590,160183,6.2
+in-process,gologdb,D,64,52801,33332,58973,48.6
+in-process,gologdb,E,64,4003,3368,4258,22.2
+in-process,gologdb,F,64,19643,16485,20488,20.4
+in-process,bbolt,A,1,166,165,168,2.0
+in-process,bbolt,B,1,1634,1609,1702,5.6
+in-process,bbolt,C,1,320859,315899,323003,2.2
+in-process,bbolt,D,1,1621,1595,1634,2.4
+in-process,bbolt,E,1,1464,1443,1481,2.6
+in-process,bbolt,F,1,249,245,254,3.5
+in-process,bbolt,A,64,2238,2179,2319,6.3
+in-process,bbolt,B,64,21975,21250,22825,7.2
+in-process,bbolt,C,64,321507,305614,331670,8.1
+in-process,bbolt,D,64,85576,85109,86027,1.1
+in-process,bbolt,E,64,12112,11949,12183,1.9
+in-process,bbolt,F,64,3344,3232,3481,7.4
+in-process,Badger,A,1,658,640,677,5.7
+in-process,Badger,B,1,3075,2811,3229,13.6
+in-process,Badger,C,1,4878,4188,5585,28.6
+in-process,Badger,D,1,5321,4712,5843,21.3
+in-process,Badger,E,1,39,29,46,43.8
+in-process,Badger,F,1,1025,1007,1050,4.2
+in-process,Badger,A,64,10283,2869,20854,174.9
+in-process,Badger,B,64,35958,5884,129650,344.2
+in-process,Badger,C,64,87841,5453,245590,273.4
+in-process,Badger,D,64,51803,13186,201967,364.4
+in-process,Badger,E,64,641,39,2913,448.6
+in-process,Badger,F,64,16527,5939,30959,151.4
+in-process,Pebble,A,1,757,750,761,1.4
+in-process,Pebble,B,1,6497,6447,6524,1.2
+in-process,Pebble,C,1,59174,58295,60029,2.9
+in-process,Pebble,D,1,7201,7011,7385,5.2
+in-process,Pebble,E,1,3884,3865,3904,1.0
+in-process,Pebble,F,1,1132,1130,1138,0.7
+in-process,Pebble,A,64,18186,17485,19347,10.2
+in-process,Pebble,B,64,24599,23199,26586,13.8
+in-process,Pebble,C,64,63500,48355,74846,41.7
+in-process,Pebble,D,64,46334,43921,48814,10.6
+in-process,Pebble,E,64,7395,7008,7974,13.1
+in-process,Pebble,F,64,18771,16725,21590,25.9
+four-processor server,gologdb,A,64,14188,14172,14212,0.3
+four-processor server,gologdb,B,64,109583,109315,109725,0.4
+four-processor server,gologdb,C,64,359264,357189,360534,0.9
+four-processor server,gologdb,D,64,112178,112055,112369,0.3
+four-processor server,gologdb,F,64,21148,21114,21196,0.4
+four-processor server,etcd,A,64,10024,10014,10034,0.2
+four-processor server,etcd,B,64,14455,14428,14489,0.4
+four-processor server,etcd,C,64,30336,30284,30402,0.4
+four-processor server,etcd,D,64,14394,14320,14470,1.0
+four-processor server,etcd,F,64,10356,10342,10378,0.3
+four-processor server,Valkey,A,64,10079,9828,10217,3.9
+four-processor server,Valkey,B,64,13483,13421,13559,1.0
+four-processor server,Valkey,C,64,170206,169931,170348,0.2
+four-processor server,Valkey,D,64,13536,13498,13579,0.6
+four-processor server,Valkey,F,64,10366,10149,10481,3.2
