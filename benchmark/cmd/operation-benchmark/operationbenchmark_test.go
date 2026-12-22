@@ -20,11 +20,11 @@ func TestUpperBound(t *testing.T) {
 // which fails on an operation whose result differs from the case's expectation.
 func TestEachBenchmarkCaseRunsOnce(t *testing.T) {
 	tenants = 2
-	e := &benchmarkRun{address: testserver.Start(t), password: testserver.ProjectPassword, runDuration: time.Second}
-	loadGologdb(e)
-	for _, c := range cases() {
-		if failed := runCase(e, c, 2); failed != 0 {
-			t.Errorf("%s %s: %d operations failed", c.name, c.variant, failed)
+	run := &benchmarkRun{address: testserver.Start(t), password: testserver.ProjectPassword, runDuration: time.Second}
+	loadGologdb(run)
+	for _, benchmarkCase := range cases() {
+		if failed := runCase(run, benchmarkCase, 2); failed != 0 {
+			t.Errorf("%s %s: %d operations failed", benchmarkCase.name, benchmarkCase.variant, failed)
 		}
 	}
 }

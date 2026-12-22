@@ -36,8 +36,8 @@ func UpdatedRow(codec *util.RowCodec, fieldCount int, key string, values map[str
 		if err != nil {
 			return nil, err
 		}
-		for field, v := range values {
-			data[field] = v
+		for field, suppliedValue := range values {
+			data[field] = suppliedValue
 		}
 		values = data
 	}

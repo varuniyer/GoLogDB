@@ -45,18 +45,18 @@ func upperBound(prefix string) string {
 }
 
 var value = func() []byte {
-	b := make([]byte, valueSize)
-	r := rand.New(rand.NewPCG(1, 2))
-	for i := range b {
-		b[i] = byte('a' + r.IntN(26))
+	buffer := make([]byte, valueSize)
+	random := rand.New(rand.NewPCG(1, 2))
+	for i := range buffer {
+		buffer[i] = byte('a' + random.IntN(26))
 	}
-	return b
+	return buffer
 }()
 
 // benchmarkThread is one thread of a run.
 type benchmarkThread struct {
 	random           *rand.Rand
-	g                *client.Connection
+	connection       *client.Connection
 	ctx              context.Context
 	versionsOfKeys   map[string]uint64
 	owner            []byte
@@ -71,8 +71,8 @@ var errDone = fmt.Errorf("the case has no more work")
 type testCase struct {
 	name, variant string
 	setup         func(run *benchmarkRun) error
-	begin         func(w *benchmarkThread) error
-	operation     func(w *benchmarkThread) error
+	begin         func(thread *benchmarkThread) error
+	operation     func(thread *benchmarkThread) error
 }
 
 type benchmarkRun struct {
@@ -84,16 +84,16 @@ type benchmarkRun struct {
 	controlAddress    string
 }
 
-func (e *benchmarkRun) dialGologdb() *client.Connection {
-	c, err := client.DialCountingBytes(e.address, e.tls, "ycsb", e.password, &e.counts)
+func (run *benchmarkRun) dialGologdb() *client.Connection {
+	connection, err := client.DialCountingBytes(run.address, run.tls, "ycsb", run.password, &run.counts)
 	if err != nil {
 		log.Fatal(err)
 	}
-	return c
+	return connection
 }
 
-func randomItem(w *benchmarkThread) string {
-	return itemKey(w.random.IntN(tenants), w.random.IntN(itemsPerTenant))
+func randomItem(thread *benchmarkThread) string {
+	return itemKey(thread.random.IntN(tenants), thread.random.IntN(itemsPerTenant))
 }
 
 func main() {
@@ -108,84 +108,84 @@ func main() {
 	variants := flag.String("variants", "", "This lists the variants to run, from extended and plain, and runs every variant when it is empty.")
 	only := flag.String("cases", "", "This lists the case names to run, and runs every case when it is empty.")
 	flag.Parse()
-	e := &benchmarkRun{address: *address, runDuration: time.Duration(*seconds) * time.Second, controlAddress: *controlAddress}
+	run := &benchmarkRun{address: *address, runDuration: time.Duration(*seconds) * time.Second, controlAddress: *controlAddress}
 	if *passwordFile != "" {
-		b, err := os.ReadFile(*passwordFile)
+		buffer, err := os.ReadFile(*passwordFile)
 		if err != nil {
 			log.Fatal(err)
 		}
-		e.password = string(b)
+		run.password = string(buffer)
 	}
 	var err error
 	if *certificateAuthorityFile != "" {
-		if e.tls, err = client.TLSConfiguration(*certificateAuthorityFile); err != nil {
+		if run.tls, err = client.TLSConfiguration(*certificateAuthorityFile); err != nil {
 			log.Fatal(err)
 		}
 	}
 	if *mode == "load" {
-		loadGologdb(e)
+		loadGologdb(run)
 		return
 	}
-	for _, c := range cases() {
-		if *only != "" && !slices.Contains(strings.Split(*only, ","), c.name) {
+	for _, benchmarkCase := range cases() {
+		if *only != "" && !slices.Contains(strings.Split(*only, ","), benchmarkCase.name) {
 			continue
 		}
-		if *variants != "" && !slices.Contains(strings.Split(*variants, ","), c.variant) {
+		if *variants != "" && !slices.Contains(strings.Split(*variants, ","), benchmarkCase.variant) {
 			continue
 		}
-		for _, t := range strings.Split(*threads, ",") {
+		for _, threadCount := range strings.Split(*threads, ",") {
 			var n int
-			fmt.Sscan(t, &n)
-			runCase(e, c, n)
+			fmt.Sscan(threadCount, &n)
+			runCase(run, benchmarkCase, n)
 		}
 	}
 }
 
 // runCase runs one case for one thread count, prints its line, and returns the number of operations that failed.
-func runCase(e *benchmarkRun, c testCase, threads int) int {
-	if c.setup != nil {
-		if err := c.setup(e); err != nil {
-			log.Fatalf("%s %s: %v", c.name, c.variant, err)
+func runCase(run *benchmarkRun, benchmarkCase testCase, threads int) int {
+	if benchmarkCase.setup != nil {
+		if err := benchmarkCase.setup(run); err != nil {
+			log.Fatalf("%s %s: %v", benchmarkCase.name, benchmarkCase.variant, err)
 		}
 	}
 	ctx := context.Background()
 	benchmarkThreads := make([]*benchmarkThread, threads)
 	for i := range benchmarkThreads {
-		w := &benchmarkThread{random: rand.New(rand.NewPCG(uint64(i)+1, 99)), ctx: ctx, versionsOfKeys: map[string]uint64{}, owner: fmt.Appendf(nil, "worker-%d", i), nextTemporaryKey: &e.nextTemporaryKey}
-		w.g = e.dialGologdb()
-		benchmarkThreads[i] = w
-		if c.begin != nil {
-			if err := c.begin(w); err != nil {
-				log.Fatalf("%s %s begin: %v", c.name, c.variant, err)
+		thread := &benchmarkThread{random: rand.New(rand.NewPCG(uint64(i)+1, 99)), ctx: ctx, versionsOfKeys: map[string]uint64{}, owner: fmt.Appendf(nil, "worker-%d", i), nextTemporaryKey: &run.nextTemporaryKey}
+		thread.connection = run.dialGologdb()
+		benchmarkThreads[i] = thread
+		if benchmarkCase.begin != nil {
+			if err := benchmarkCase.begin(thread); err != nil {
+				log.Fatalf("%s %s begin: %v", benchmarkCase.name, benchmarkCase.variant, err)
 			}
 		}
 	}
 	for i := 0; i < 200; i++ {
-		_ = c.operation(benchmarkThreads[i%threads])
+		_ = benchmarkCase.operation(benchmarkThreads[i%threads])
 	}
-	sentBefore, receivedBefore := e.bytes()
-	if e.controlAddress != "" {
-		e.callControlEndpoint("netreset")
+	sentBefore, receivedBefore := run.bytes()
+	if run.controlAddress != "" {
+		run.callControlEndpoint("netreset")
 	}
 	latencies := make([][]int64, threads)
 	errorCounts := make([]int, threads)
 	var threadsDone sync.WaitGroup
-	stop := time.Now().Add(e.runDuration)
+	stop := time.Now().Add(run.runDuration)
 	start := time.Now()
-	for i, w := range benchmarkThreads {
+	for i, thread := range benchmarkThreads {
 		threadsDone.Add(1)
 		go func() {
 			defer threadsDone.Done()
 			for time.Now().Before(stop) {
 				started := time.Now()
-				err := c.operation(w)
+				err := benchmarkCase.operation(thread)
 				if err == errDone {
 					return
 				}
 				if err != nil {
 					errorCounts[i]++
 					if errorCounts[i] == 1 {
-						fmt.Fprintf(os.Stderr, "E %s %s error: %v\n", c.name, c.variant, err)
+						fmt.Fprintf(os.Stderr, "E %s %s error: %v\n", benchmarkCase.name, benchmarkCase.variant, err)
 					}
 					continue
 				}
@@ -195,8 +195,8 @@ func runCase(e *benchmarkRun, c testCase, threads int) int {
 	}
 	threadsDone.Wait()
 	elapsed := time.Since(start).Seconds()
-	sentAfter, receivedAfter := e.bytes()
-	wireIn, wireOut := e.networkCounters()
+	sentAfter, receivedAfter := run.bytes()
+	wireIn, wireOut := run.networkCounters()
 	var all []int64
 	errorCount := 0
 	for i := range latencies {
@@ -206,20 +206,20 @@ func runCase(e *benchmarkRun, c testCase, threads int) int {
 	slices.Sort(all)
 	n := len(all)
 	if n == 0 {
-		fmt.Printf("T %s %s t%d ops=0 errors=%d\n", c.name, c.variant, threads, errorCount)
+		fmt.Printf("T %s %s t%d ops=0 errors=%d\n", benchmarkCase.name, benchmarkCase.variant, threads, errorCount)
 		return errorCount + 1
 	}
 	// The warm-up operations run before the counters are read, so the counters hold the timed loop's bytes alone.
-	fmt.Printf("T %s %s t%d ops=%d secs=%.1f ops_s=%.0f p50us=%d p99us=%d sent=%.0f received=%.0f wire_in=%.0f wire_out=%.0f errors=%d\n", c.name, c.variant, threads,
+	fmt.Printf("T %s %s t%d ops=%d secs=%.1f ops_s=%.0f p50us=%d p99us=%d sent=%.0f received=%.0f wire_in=%.0f wire_out=%.0f errors=%d\n", benchmarkCase.name, benchmarkCase.variant, threads,
 		n, elapsed, float64(n)/elapsed, all[n/2], all[n*99/100], float64(sentAfter-sentBefore)/float64(n), float64(receivedAfter-receivedBefore)/float64(n),
 		float64(wireIn)/float64(n), float64(wireOut)/float64(n), errorCount)
-	for _, w := range benchmarkThreads {
-		w.g.Close()
+	for _, thread := range benchmarkThreads {
+		thread.connection.Close()
 	}
 	return errorCount
 }
 
-func loadGologdb(e *benchmarkRun) {
+func loadGologdb(run *benchmarkRun) {
 	var next atomic.Int64
 	total := int64(tenants * itemsPerTenant)
 	var threadsDone sync.WaitGroup
@@ -228,14 +228,14 @@ func loadGologdb(e *benchmarkRun) {
 		threadsDone.Add(1)
 		go func() {
 			defer threadsDone.Done()
-			c := e.dialGologdb()
-			defer c.Close()
+			connection := run.dialGologdb()
+			defer connection.Close()
 			for {
 				n := next.Add(1) - 1
 				if n >= total {
 					return
 				}
-				if err := c.Put([]byte(itemKey(int(n)/itemsPerTenant, int(n)%itemsPerTenant)), value); err != nil {
+				if err := connection.Put([]byte(itemKey(int(n)/itemsPerTenant, int(n)%itemsPerTenant)), value); err != nil {
 					log.Fatal(err)
 				}
 			}
@@ -246,14 +246,14 @@ func loadGologdb(e *benchmarkRun) {
 }
 
 // networkCounters returns the bytes that the server instance's counters hold for packets into and out of the stores' ports.
-func (e *benchmarkRun) networkCounters() (in, out int64) {
-	if e.controlAddress == "" {
+func (run *benchmarkRun) networkCounters() (in, out int64) {
+	if run.controlAddress == "" {
 		return 0, 0
 	}
-	line := e.callControlEndpoint("counters")
-	for _, m := range wireCounter.FindAllStringSubmatch(line, -1) {
-		n, _ := strconv.ParseInt(m[3], 10, 64)
-		if m[1] == "cin" {
+	line := run.callControlEndpoint("counters")
+	for _, match := range wireCounter.FindAllStringSubmatch(line, -1) {
+		n, _ := strconv.ParseInt(match[3], 10, 64)
+		if match[1] == "cin" {
 			in = n
 		} else {
 			out = n
@@ -264,17 +264,17 @@ func (e *benchmarkRun) networkCounters() (in, out int64) {
 
 var wireCounter = regexp.MustCompile(`(cin|cout)=(\d+)/(\d+)`)
 
-func (e *benchmarkRun) callControlEndpoint(action string) string {
-	response, err := http.Get(e.controlAddress + "/do?a=" + action)
+func (run *benchmarkRun) callControlEndpoint(action string) string {
+	response, err := http.Get(run.controlAddress + "/do?a=" + action)
 	if err != nil {
 		log.Fatal(err)
 	}
 	defer response.Body.Close()
-	b, _ := io.ReadAll(response.Body)
-	return string(b)
+	buffer, _ := io.ReadAll(response.Body)
+	return string(buffer)
 }
 
 // bytes returns the bytes that the connections of gologdb sent and received.
-func (e *benchmarkRun) bytes() (sent, received int64) {
-	return e.counts.Sent.Load(), e.counts.Received.Load()
+func (run *benchmarkRun) bytes() (sent, received int64) {
+	return run.counts.Sent.Load(), run.counts.Received.Load()
 }

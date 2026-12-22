@@ -13,16 +13,16 @@ func TestPutForCountsEveryAcknowledgedPut(t *testing.T) {
 	dial := func() (*client.Connection, error) {
 		return client.Dial(address, nil, "ycsb", testserver.ProjectPassword)
 	}
-	r, err := putFor(dial, 3, time.Now().Add(time.Second))
-	if err != nil || r.operations == 0 || r.errors != 0 || r.medianLatency > r.latency99thPercentile {
-		t.Fatalf("putFor = %+v %v", r, err)
+	outcome, err := putFor(dial, 3, time.Now().Add(time.Second))
+	if err != nil || outcome.operations == 0 || outcome.errors != 0 || outcome.medianLatency > outcome.latency99thPercentile {
+		t.Fatalf("putFor = %+v %v", outcome, err)
 	}
-	c, err := dial()
+	connection, err := dial()
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer c.Close()
-	if found, _, v, _, err := c.Get([]byte("k2-0"), 0, 0); err != nil || !found || len(v) != len(value) {
-		t.Fatalf("the key of the third connection holds %v %d %v", found, len(v), err)
+	defer connection.Close()
+	if found, _, readValue, _, err := connection.Get([]byte("k2-0"), 0, 0); err != nil || !found || len(readValue) != len(value) {
+		t.Fatalf("the key of the third connection holds %v %d %v", found, len(readValue), err)
 	}
 }

@@ -31,11 +31,11 @@ func main() {
 			log.Fatal(err)
 		}
 	}
-	c, err := client.Dial(*address, tlsConfiguration, "admin", string(admin))
+	connection, err := client.Dial(*address, tlsConfiguration, "admin", string(admin))
 	if err != nil {
 		log.Fatal(err)
 	}
-	if err := c.SetCredential(*name, string(password)); err != nil {
+	if err := connection.SetCredential(*name, string(password)); err != nil {
 		log.Fatal(err)
 	}
 }
