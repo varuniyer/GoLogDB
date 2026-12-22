@@ -253,7 +253,7 @@ class _Model:
         return any(_in_range(key, start, end) and (key < last if reverse else key > last) for key in self.values)
 
 
-def check_every_kind_of_change_refuses(test: unittest.TestCase, c: gologdb.Client, other: gologdb.Client) -> None:
+def check_every_kind_of_change_refuses(test: unittest.TestCase, client: gologdb.Client, other: gologdb.Client) -> None:
     """Checks that a scan, a count, and a grouped count each refuse after an insert into the range, a re-put, and a
     delete, and accept after a write outside the range. Both clients log in as one project."""
 
@@ -276,20 +276,20 @@ def check_every_kind_of_change_refuses(test: unittest.TestCase, c: gologdb.Clien
             _ = other.delete(b"k15")
             _ = other.put_many([(b"k1", b""), (b"k2", b"")])
             with test.subTest(change=name, read=read.__name__), test.assertRaises(gologdb.ReadSetChanged):
-                with c.read_set_transaction() as read_set:
+                with client.read_set_transaction() as read_set:
                     _ = read(read_set)
                     _ = change()
                     read_set.put(b"out", b"")
-    with c.read_set_transaction() as read_set:
+    with client.read_set_transaction() as read_set:
         _ = scan(read_set)
         _ = other.put(b"elsewhere", b"")
         read_set.put(b"out", b"")
 
 
-def check_the_retry_loop(test: unittest.TestCase, c: gologdb.Client, other: gologdb.Client) -> None:
+def check_the_retry_loop(test: unittest.TestCase, client: gologdb.Client, other: gologdb.Client) -> None:
     """Checks that a function whose first two calls meet a change commits on its third call, and that two attempts
     raise ReadSetChanged. Both clients log in as one project."""
-    _ = c.put(b"counter", b"0")
+    _ = client.put(b"counter", b"0")
     calls: list[int] = []
 
     def increment(read_set: gologdb.ReadSetTransaction) -> int:
@@ -301,13 +301,13 @@ def check_the_retry_loop(test: unittest.TestCase, c: gologdb.Client, other: golo
         read_set.put(b"counter", b"%d" % (int(entry.value) + 1))
         return len(calls)
 
-    test.assertEqual(c.run_read_set_transaction(increment, 5), 3)
+    test.assertEqual(client.run_read_set_transaction(increment, 5), 3)
     calls.clear()
     with test.assertRaises(gologdb.ReadSetChanged):
-        _ = c.run_read_set_transaction(increment, 2)
+        _ = client.run_read_set_transaction(increment, 2)
     test.assertEqual(len(calls), 2)
     with test.assertRaises(ValueError):
-        _ = c.run_read_set_transaction(increment, 0)
+        _ = client.run_read_set_transaction(increment, 0)
 
 
 @final
@@ -331,10 +331,10 @@ class ReadSetTest(unittest.TestCase):
         return client
 
     def test_each_read_records_its_condition(self) -> None:
-        c, other = self.connect(), self.connect()
-        _ = c.put_many([(b"a", b""), (b"p/1", b""), (b"p/2", b""), (b"s/1", b""), (b"s/2", b""), (b"s/3", b"")])
+        client, other = self.connect(), self.connect()
+        _ = client.put_many([(b"a", b""), (b"p/1", b""), (b"p/2", b""), (b"s/1", b""), (b"s/2", b""), (b"s/3", b"")])
         start = self.server.sequence
-        with c.read_set_transaction() as read_set:
+        with client.read_set_transaction() as read_set:
             self.assertIsNotNone(read_set.get(b"a"))
             self.assertIsNone(read_set.get(b"absent"))
             self.assertEqual(len(read_set.multi_get([b"p/1", b"absent 2"])), 2)
@@ -347,7 +347,7 @@ class ReadSetTest(unittest.TestCase):
         expected: list[tuple[object, ...]] = [
             ("version", b"a", other.version(b"a")),
             ("absent", b"absent"),
-            ("version", b"p/1", c.version(b"p/1")),
+            ("version", b"p/1", client.version(b"p/1")),
             ("absent", b"absent 2"),
             ("range", b"p/", b"p0", start),
             ("range", b"s/", b"s0", start),
@@ -356,10 +356,10 @@ class ReadSetTest(unittest.TestCase):
         self.assertEqual(self.server.transactions[-1], expected)
 
     def test_a_scan_that_stops_records_what_it_took(self) -> None:
-        c = self.connect()
-        _ = c.put_many([(b"k%d" % number, b"") for number in range(6)])
+        client = self.connect()
+        _ = client.put_many([(b"k%d" % number, b"") for number in range(6)])
         sequence = self.server.sequence
-        with c.read_set_transaction() as read_set:
+        with client.read_set_transaction() as read_set:
             _ = list(read_set.scan_range(b"k1", b"k5", reverse=True, limit=2))
             iterator = read_set.scan(b"k", keys_only=True)
             _ = next(iterator)
@@ -376,8 +376,8 @@ class ReadSetTest(unittest.TestCase):
         )
 
     def test_a_read_of_a_written_key_records_nothing(self) -> None:
-        c = self.connect()
-        with c.read_set_transaction() as read_set:
+        client = self.connect()
+        with client.read_set_transaction() as read_set:
             read_set.put(b"k", b"v")
             self.assertEqual(read_set.get(b"k"), gologdb.Entry(b"k", b"v", 0))
             self.assertEqual(read_set.version(b"k"), 0)
@@ -388,22 +388,22 @@ class ReadSetTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 _ = read_set.get(b"counter")
         self.assertEqual(self.server.transactions[-1], [])
-        self.assertEqual(c.get(b"k"), gologdb.Entry(b"k", b"v", self.server.sequence))
-        self.assertEqual(c.get(b"counter"), gologdb.Entry(b"counter", b"1", self.server.sequence))
+        self.assertEqual(client.get(b"k"), gologdb.Entry(b"k", b"v", self.server.sequence))
+        self.assertEqual(client.get(b"counter"), gologdb.Entry(b"counter", b"1", self.server.sequence))
 
     def test_commit_sends_only_what_a_check_needs(self) -> None:
-        c, other = self.connect(), self.connect()
-        _ = c.put(b"k", b"")
-        with c.read_set_transaction() as read_set:
+        client, other = self.connect(), self.connect()
+        _ = client.put(b"k", b"")
+        with client.read_set_transaction() as read_set:
             _ = read_set.get(b"k")
         self.assertEqual(self.server.transactions, [])
         _ = other.put(b"k", b"changed")
-        with c.read_set_transaction() as read_set:
+        with client.read_set_transaction() as read_set:
             _ = read_set.get(b"k")
             read_set.commit(check_reads=True)
             self.assertEqual(read_set.result, (self.server.sequence + 1, []))
         self.assertEqual(len(self.server.transactions), 1)
-        with c.read_set_transaction() as read_set:
+        with client.read_set_transaction() as read_set:
             _ = read_set.get(b"k")
             _ = other.put(b"k", b"again")
             with self.assertRaises(gologdb.ReadSetChanged):
@@ -415,29 +415,29 @@ class ReadSetTest(unittest.TestCase):
         check_every_kind_of_change_refuses(self, self.connect(), self.connect())
 
     def test_a_sequence_below_the_minimum_refuses(self) -> None:
-        c = self.connect()
-        _ = c.put(b"k", b"")
+        client = self.connect()
+        _ = client.put(b"k", b"")
         with self.assertRaises(gologdb.ReadSetChanged):
-            with c.read_set_transaction() as read_set:
+            with client.read_set_transaction() as read_set:
                 _ = read_set.count(b"k")
                 self.server.minimum = self.server.sequence + 1
                 read_set.put(b"out", b"")
 
     def test_a_key_that_changes_between_two_reads_stops_the_read_set(self) -> None:
-        c, other = self.connect(), self.connect()
-        _ = c.put(b"k", b"")
+        client, other = self.connect(), self.connect()
+        _ = client.put(b"k", b"")
         with self.assertRaises(gologdb.ReadSetChanged):
-            with c.read_set_transaction() as read_set:
+            with client.read_set_transaction() as read_set:
                 _ = read_set.get(b"k")
                 _ = other.put(b"k", b"changed")
                 _ = read_set.get(b"k")
 
     def test_paged_scans_record_the_first_pages_sequence(self) -> None:
-        c, other = self.connect(), self.connect()
-        _ = c.put_many([(b"k%d" % number, b"") for number in range(5)])
+        client, other = self.connect(), self.connect()
+        _ = client.put_many([(b"k%d" % number, b"") for number in range(5)])
         self.server.page_size = 2
         first = self.server.sequence
-        with c.read_set_transaction() as read_set:
+        with client.read_set_transaction() as read_set:
             iterator = read_set.scan(b"k")
             _ = next(iterator)
             _ = other.put(b"z", b"")
@@ -446,39 +446,39 @@ class ReadSetTest(unittest.TestCase):
             read_set.put(b"out", b"")
         self.assertEqual(self.server.transactions[-1], [("range", b"k", b"l", first)])
 
-    def test_caps(self) -> None:
-        c = self.connect()
-        with c.read_set_transaction() as read_set:
+    def test_limits(self) -> None:
+        client = self.connect()
+        with client.read_set_transaction() as read_set:
             for number in range(gologdb.MAX_RANGE_CONDITIONS):
                 _ = read_set.count(b"%d" % number)
             read_set.put(b"out", b"")
         self.assertEqual(len(self.server.transactions[-1]), 16)
         with self.assertRaises(ValueError) as raised:
-            with c.read_set_transaction() as read_set:
+            with client.read_set_transaction() as read_set:
                 for number in range(gologdb.MAX_RANGE_CONDITIONS + 1):
                     _ = read_set.count(b"%d" % number)
                 read_set.put(b"out", b"")
         self.assertIn("17 ranges", str(raised.exception))
         keys = [b"k%d" % number for number in range(gologdb.MAX_KEY_CONDITIONS)]
-        with c.read_set_transaction() as read_set:
+        with client.read_set_transaction() as read_set:
             _ = read_set.multi_get(keys)
             read_set.put(b"out", b"")
         self.assertEqual(len(self.server.transactions[-1]), 10_000)
         sent = len(self.server.transactions)
         with self.assertRaises(ValueError) as raised:
-            with c.read_set_transaction() as read_set:
+            with client.read_set_transaction() as read_set:
                 _ = read_set.multi_get([*keys, b"one more"])
                 read_set.put(b"out", b"")
         self.assertIn("10001 keys", str(raised.exception))
         self.assertEqual(len(self.server.transactions), sent)
         with self.assertRaises(gologdb.ServerError) as server_raised:
-            _ = c.transaction([gologdb.RangeCondition(b"", None, 0)] * 17, [])
+            _ = client.transaction([gologdb.RangeCondition(b"", None, 0)] * 17, [])
         self.assertEqual(server_raised.exception.status, _INVALID)
 
     def test_the_retry_loop(self) -> None:
-        c = self.connect()
-        check_the_retry_loop(self, c, self.connect())
-        self.assertEqual(c.get(b"counter"), gologdb.Entry(b"counter", b"1", self.server.sequence))
+        client = self.connect()
+        check_the_retry_loop(self, client, self.connect())
+        self.assertEqual(client.get(b"counter"), gologdb.Entry(b"counter", b"1", self.server.sequence))
 
         def fail(read_set: gologdb.ReadSetTransaction) -> None:
             read_set.put(b"never", b"")
@@ -486,18 +486,18 @@ class ReadSetTest(unittest.TestCase):
 
         sent = len(self.server.transactions)
         with self.assertRaises(KeyError):
-            c.run_read_set_transaction(fail, 3)
+            client.run_read_set_transaction(fail, 3)
         self.assertEqual(len(self.server.transactions), sent)
-        self.assertIsNone(c.get(b"never"))
+        self.assertIsNone(client.get(b"never"))
 
     def test_against_a_sequential_model(self) -> None:
         generator = random.Random(2026)
-        c, other = self.connect(), self.connect()
+        client, other = self.connect(), self.connect()
         model = _Model()
         universe = [b"k%02d" % number for number in range(12)]
         outcomes = {True: 0, False: 0}
 
-        def foreign() -> None:
+        def write_by_other_client() -> None:
             for _ in range(generator.randrange(3)):
                 key = generator.choice(universe)
                 if generator.random() < 0.5:
@@ -519,11 +519,11 @@ class ReadSetTest(unittest.TestCase):
             return lambda: model.changed_since(since, seen)
 
         for _ in range(200):
-            foreign()
+            write_by_other_client()
             reads: list[Callable[[], bool]] = []
             unread = list(universe)
             try:
-                with c.read_set_transaction() as read_set:
+                with client.read_set_transaction() as read_set:
                     for _ in range(generator.randrange(1, 5)):
                         choice = generator.randrange(4)
                         start = generator.choice(universe)
@@ -544,7 +544,7 @@ class ReadSetTest(unittest.TestCase):
                             if last is not None and not model.keys_after(last, start, end, reverse):
                                 last = None
                             reads.append(range_changed(since, start, end, last, reverse))
-                        foreign()
+                        write_by_other_client()
                     read_set.put(b"out", b"")
             except gologdb.ReadSetChanged:
                 refused = True

@@ -83,7 +83,9 @@ class SynchronousTest(unittest.TestCase):
         return process, int(log.readline().rstrip(".\n").rsplit(":", 1)[1])
 
     def connect(self, name: str, password: str) -> gologdb.Client:
-        return gologdb.Client("127.0.0.1", self.port, name, password, certificate_authority_file=self.path("certificate.pem"))
+        return gologdb.Client(
+            "127.0.0.1", self.port, name, password, certificate_authority_file=self.path("certificate.pem")
+        )
 
     def test_too_few_followers_then_unconfirmed_write(self) -> None:
         follower, _ = self.start(
@@ -101,12 +103,12 @@ class SynchronousTest(unittest.TestCase):
                     self.assertEqual(refused.status, 10)
                     self.assertLess(time.monotonic(), deadline)
                     time.sleep(0.05)
-        with self.connect("one", "the password of one") as c:
-            _ = c.put(b"confirmed", b"1")
+        with self.connect("one", "the password of one") as client:
+            _ = client.put(b"confirmed", b"1")
             follower.send_signal(signal.SIGSTOP)
             with self.assertRaises(gologdb.UnconfirmedWrite) as raised:
-                _ = c.put(b"unconfirmed", b"2")
+                _ = client.put(b"unconfirmed", b"2")
             self.assertEqual(raised.exception.status, 11)
-            self.assertEqual(raised.exception.sequence, c.sequence())
-            self.assertEqual(c.get(b"unconfirmed"), gologdb.Entry(b"unconfirmed", b"2", raised.exception.sequence))
+            self.assertEqual(raised.exception.sequence, client.sequence())
+            self.assertEqual(client.get(b"unconfirmed"), gologdb.Entry(b"unconfirmed", b"2", raised.exception.sequence))
             follower.send_signal(signal.SIGCONT)

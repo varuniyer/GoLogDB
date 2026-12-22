@@ -185,11 +185,11 @@ class _Fields:
         return self.take(self.uint32())
 
 
-def _groups(f: _Fields) -> list[tuple[bytes, int]]:
+def _groups(fields: _Fields) -> list[tuple[bytes, int]]:
     groups: list[tuple[bytes, int]] = []
-    for _ in range(f.uint32()):
-        group = f.bytes()
-        groups.append((group, f.uint64()))
+    for _ in range(fields.uint32()):
+        group = fields.bytes()
+        groups.append((group, fields.uint64()))
     return groups
 
 
@@ -254,39 +254,39 @@ class Client:
 
     def get(self, key: bytes) -> Entry | None:
         """Returns the key's Entry, or None for a key that the project lacks."""
-        f = self._call(bytes([_GET]) + _bytes(key) + bytes([0]) + struct.pack(">Q", 0))
-        if f.byte() == 0:
+        fields = self._call(bytes([_GET]) + _bytes(key) + bytes([0]) + struct.pack(">Q", 0))
+        if fields.byte() == 0:
             return None
-        version = f.uint64()
-        _ = f.byte()
-        return Entry(key, f.bytes(), version)
+        version = fields.uint64()
+        _ = fields.byte()
+        return Entry(key, fields.bytes(), version)
 
     def version(self, key: bytes) -> int | None:
         """Returns the key's version without its value, or None for a key that the project lacks."""
-        f = self._call(bytes([_GET]) + _bytes(key) + bytes([_KEYS_ONLY]) + struct.pack(">Q", 0))
-        return f.uint64() if f.byte() == 1 else None
+        fields = self._call(bytes([_GET]) + _bytes(key) + bytes([_KEYS_ONLY]) + struct.pack(">Q", 0))
+        return fields.uint64() if fields.byte() == 1 else None
 
     def get_if_version_differs(self, key: bytes, version: int) -> Entry | None:
         """Returns the key's Entry, whose value is None while the key is at the caller's version."""
-        f = self._call(bytes([_GET]) + _bytes(key) + bytes([0]) + struct.pack(">Q", version))
-        if f.byte() == 0:
+        fields = self._call(bytes([_GET]) + _bytes(key) + bytes([0]) + struct.pack(">Q", version))
+        if fields.byte() == 0:
             return None
-        current = f.uint64()
-        return Entry(key, f.bytes() if f.byte() == 1 else None, current)
+        current = fields.uint64()
+        return Entry(key, fields.bytes() if fields.byte() == 1 else None, current)
 
     def multi_get(self, keys: Sequence[bytes]) -> list[Entry | None]:
         """Returns one Entry or None for each key, in the keys' order."""
         entries: list[Entry | None] = []
         while len(entries) < len(keys):
             remaining = keys[len(entries) :]
-            f = self._call(
+            fields = self._call(
                 bytes([_MULTI_GET]) + struct.pack(">I", len(remaining)) + b"".join(_bytes(key) for key in remaining)
             )
-            _ = f.byte()
-            for key in remaining[: f.uint32()]:
-                if f.byte() == 1:
-                    version = f.uint64()
-                    entries.append(Entry(key, f.bytes(), version))
+            _ = fields.byte()
+            for key in remaining[: fields.uint32()]:
+                if fields.byte() == 1:
+                    version = fields.uint64()
+                    entries.append(Entry(key, fields.bytes(), version))
                 else:
                     entries.append(None)
         return entries
@@ -306,22 +306,22 @@ class Client:
         flags = (_KEYS_ONLY if keys_only else 0) | (_REVERSE if reverse else 0)
         after, more, yielded = b"", True, 0
         while more and yielded != limit:
-            f = self._call(
+            fields = self._call(
                 opening
                 + bytes([flags])
                 + _bytes(after)
                 + struct.pack(">I", 0xFFFFFFFF if limit is None else min(limit - yielded, 0xFFFFFFFF))
             )
-            sequence = f.take(skipped)
+            sequence = fields.take(skipped)
             if record is not None and record.sequence is None:
                 record.sequence = int.from_bytes(sequence, "big")
-            more = f.byte() == 1
-            for _ in range(f.uint32()):
-                key = f.bytes()
-                version = f.uint64()
+            more = fields.byte() == 1
+            for _ in range(fields.uint32()):
+                key = fields.bytes()
+                version = fields.uint64()
                 if record is not None:
                     record.last = key
-                yield Entry(key, None if keys_only else f.bytes(), version)
+                yield Entry(key, None if keys_only else fields.bytes(), version)
                 after, yielded = key, yielded + 1
             if record is not None and not more:
                 record.finished = True
@@ -417,12 +417,12 @@ class Client:
         return [self._receive().uint64() for _ in pairs]
 
     def _previous(self, key: bytes, body: bytes) -> Previous:
-        f = self._call(body)
-        version = f.uint64()
-        if f.byte() == 0:
+        fields = self._call(body)
+        version = fields.uint64()
+        if fields.byte() == 0:
             return Previous(version, None)
-        previous_version = f.uint64()
-        return Previous(version, Entry(key, f.bytes(), previous_version))
+        previous_version = fields.uint64()
+        return Previous(version, Entry(key, fields.bytes(), previous_version))
 
     def put_returning_previous(self, key: bytes, value: bytes) -> Previous:
         """Sets the key's value and returns the new version with the entry that the put replaced."""
@@ -444,15 +444,15 @@ class Client:
             raise ValueError("limit is at least 1.")
         deleted, more = 0, True
         while more:
-            f = self._call(
+            fields = self._call(
                 bytes([_RANGE_DELETE])
                 + _range(start, end)
                 + struct.pack(">I", 0xFFFFFFFF if limit is None else min(limit, 0xFFFFFFFF))
             )
-            _ = f.uint64()
-            deleted += f.uint64()
-            more = f.byte() == 1
-            start = f.bytes() + b"\x00"
+            _ = fields.uint64()
+            deleted += fields.uint64()
+            more = fields.byte() == 1
+            start = fields.bytes() + b"\x00"
         return deleted
 
     def transaction(
@@ -481,17 +481,17 @@ class Client:
                 body += bytes([1]) + _bytes(effect.key)
             else:
                 body += bytes([2]) + _bytes(effect.key) + struct.pack(">q", effect.amount)
-        f = self._call(body)
-        if f.reply[0] == _REFUSED:
+        fields = self._call(body)
+        if fields.reply[0] == _REFUSED:
             return None
-        version = f.uint64()
-        return version, [f.int64() for _ in range(f.uint32())]
+        version = fields.uint64()
+        return version, [fields.int64() for _ in range(fields.uint32())]
 
     def lease(self, key: bytes, owner: bytes, milliseconds: int) -> Lease:
         """Asks for the key's lease and returns whether the owner holds it and the holder's expiry. The expiry is on
         the server's clock, in nanoseconds since the Unix epoch."""
-        f = self._call(bytes([_LEASE]) + _bytes(key) + _bytes(owner) + struct.pack(">Q", milliseconds))
-        return Lease(f.reply[0] == _OK, f.uint64())
+        fields = self._call(bytes([_LEASE]) + _bytes(key) + _bytes(owner) + struct.pack(">Q", milliseconds))
+        return Lease(fields.reply[0] == _OK, fields.uint64())
 
     def set_credential(self, name: str, password: str) -> None:
         """Creates or replaces a project's credential. The administrative credential alone may call this."""
@@ -503,8 +503,8 @@ class Client:
 
     def list_credentials(self) -> list[str]:
         """Returns the names of the projects that have a credential, in order."""
-        f = self._call(bytes([_LIST_CREDENTIALS]))
-        return [f.bytes().decode() for _ in range(f.uint32())]
+        fields = self._call(bytes([_LIST_CREDENTIALS]))
+        return [fields.bytes().decode() for _ in range(fields.uint32())]
 
     def set_compression_dictionary(self, number: int, dictionary: bytes) -> None:
         """Stores a compression dictionary that the server's later commits use (see docs/format.md). The administrative
@@ -625,11 +625,11 @@ class ReadSetTransaction:
         return self.scan_range(prefix, prefix_end(prefix), reverse, keys_only, limit)
 
     def _counted(self, prefix: bytes, grouping: int, parameter: int) -> _Fields:
-        sequence, f = self._sequence_and_call(_count_body(prefix, grouping, parameter))
+        sequence, fields = self._sequence_and_call(_count_body(prefix, grouping, parameter))
         record = _ScanRecord(prefix, prefix_end(prefix), False)
         record.sequence, record.finished = sequence, True
         self._scans.append(record)
-        return f
+        return fields
 
     def count(self, prefix: bytes = b"") -> int:
         """Returns the number of keys that start with prefix and records the prefix's range."""
