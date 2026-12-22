@@ -11,7 +11,7 @@ type deletion struct {
 
 // The deleted-key table holds each deleted key with the sequence number of its last delete, for the newest
 // deletedKeysCap deletes. It answers every question about a change after a sequence number at or above minimum,
-// the minimum accepted sequence. The table lives in memory and starts empty at each open.
+// the minimum accepted sequence. The table keeps its entries in memory and starts empty at each open.
 type deletedKeys struct {
 	keys    index
 	queue   []deletion

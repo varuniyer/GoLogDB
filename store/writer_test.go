@@ -422,7 +422,7 @@ func powerRounds(t *testing.T, directory string, rounds int, cut, restore func()
 	t.Logf("%d rounds ran with %d cuts inside a requested compaction and %d second cuts inside the open, and %d acknowledged commits and %d backups were verified.", rounds, compacting, recovering, verified, backupsVerified)
 }
 
-// TestKillOnDisk kills the writer and leaves the power on, so the page cache survives.
+// TestKillOnDisk kills the writer and leaves the power on, so the page cache stays intact.
 func TestKillOnDisk(t *testing.T) {
 	nothing := func() error { return nil }
 	powerRounds(t, t.TempDir(), *powerRoundCount, nothing, nothing)

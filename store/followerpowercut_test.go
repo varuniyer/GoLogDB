@@ -106,7 +106,7 @@ func followerPowerRounds(t *testing.T, parent string, rounds int, synchronous bo
 	t.Logf("%d rounds ran with %d cuts inside a requested compaction, and each follower caught up to a writer that verified alike.", rounds, compacting)
 }
 
-// TestFollowerKillOnDisk kills the writer and leaves the power on, so the page cache survives.
+// TestFollowerKillOnDisk kills the writer and leaves the power on, so the page cache stays intact.
 func TestFollowerKillOnDisk(t *testing.T) {
 	nothing := func() error { return nil }
 	followerPowerRounds(t, t.TempDir(), 6, false, nothing, nothing)

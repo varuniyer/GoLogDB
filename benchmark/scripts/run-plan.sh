@@ -1,5 +1,5 @@
 #!/bin/bash
-# run-plan.sh runs on the load generator and drives one plan against one server instance:
+# run-plan.sh runs on the load generator and runs one plan against one server instance:
 # run-plan.sh NAME TAG SERVER_IP PLAN STORE [FOLLOWER_IP], where PLAN names one or more of item1, scale, operation-benchmark, nofinish, badger, and sync, joined by _.
 set -uo pipefail
 NAME=$1 TAG=$2 SERVER_IP=$3 PLAN=$4 STORE=${5:-} FOLLOWER=${6:-}
