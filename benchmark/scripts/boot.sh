@@ -1,6 +1,6 @@
 #!/bin/bash
 # boot.sh prepares one instance of the benchmark and runs from the clone of this repository that user data made.
-# boot.sh loadgen, or boot.sh server LOADGEN_IP NAME TAG PLAN STORE.
+# boot.sh loadgen, or boot.sh server LOADGEN_IP NAME TAG PLAN STORE [FOLLOWER_IP].
 set -eEuo pipefail
 ROLE=$1
 . /opt/gologdb/benchmark/scripts/common.sh
@@ -45,9 +45,9 @@ git -C src-ycsb checkout -q f030f9942393a8febbf4365c2d582711723159f5
 git -C src-ycsb apply $REPO/benchmark/go-ycsb.patch
 cp -r src-ycsb/workloads $B/workloads
 (cd src-ycsb && go mod edit -require=gologdb/benchmark@v0.0.0 -replace=gologdb/benchmark=$REPO/benchmark -require=gologdb@v0.0.0 -replace=gologdb=$REPO && go build -o $B/bin/ ./cmd/go-ycsb)
-(cd $REPO/benchmark && go build -o $B/bin/ ./cmd/ctl ./cmd/extended ./cmd/gladmin)
+(cd $REPO/benchmark && go build -o $B/bin/ ./cmd/ctl ./cmd/extended ./cmd/gladmin ./cmd/syncwrites)
 if [ $ROLE = server ]; then
-LOADGEN=$2 NAME=$3 TAG=$4 PLAN=$5 STORE=$6
+LOADGEN=$2 NAME=$3 TAG=$4 PLAN=$5 STORE=$6 FOLLOWER=${7:-}
 (cd $REPO && go build -o $B/bin/gologdb .)
 curl -fsSL -o etcd.tgz https://github.com/etcd-io/etcd/releases/download/v3.7.5/etcd-v3.7.5-linux-arm64.tar.gz
 echo 'f213bf7cad661ff125d07dae8f9453425861a214e27946eab7d71babba20b9db  etcd.tgz' | sha256sum -c -
@@ -73,6 +73,9 @@ cp $B/server.pem $B/server.key $B/pub/
 # gologdb hash reads the password from a terminal, which script supplies.
 (cat $B/adminpw; echo) | script -qec "$B/bin/gologdb hash > $B/adminhash" /dev/null > /dev/null
 [ -s $B/adminhash ]
+head -c 24 /dev/urandom | base64 | tr -d '\n' > $B/pub/replpw
+(cat $B/pub/replpw; echo) | script -qec "$B/bin/gologdb hash > $B/replhash" /dev/null > /dev/null
+[ -s $B/replhash ]
 nft add table inet bench
 nft 'add chain inet bench in { type filter hook input priority 0; }'
 nft 'add chain inet bench out { type filter hook output priority 0; }'
@@ -85,10 +88,12 @@ touch $B/pub/ready
 systemd-run --unit=bench-ctl -p LimitNOFILE=65536 --setenv=BIG=$BIG --setenv=HOME=/root $B/bin/ctl $B
 note "The instance is ready at $ip."
 [ $ROLE = loadgen ] && exit 0
-if [ $PLAN = embedded ]; then
-	setsid $B/server.sh embedded-run $TAG $STORE > $B/out/embedded.log 2>&1 < /dev/null &
-	note "The embedded run is started."
-	exit 0
-fi
-until curl -sf --max-time 10 "http://$LOADGEN:8000/do?a=driver&a=$NAME&a=$TAG&a=$ip&a=$PLAN&a=$STORE"; do sleep 10; done
+case $PLAN in
+embedded)
+	setsid $B/server.sh $PLAN-run $TAG $STORE > $B/out/$PLAN.log 2>&1 < /dev/null &
+	note "The $PLAN run is started."
+	exit 0 ;;
+follower) exit 0 ;;
+esac
+until curl -sf --max-time 10 "http://$LOADGEN:8000/do?a=driver&a=$NAME&a=$TAG&a=$ip&a=$PLAN&a=$STORE${FOLLOWER:+&a=$FOLLOWER}"; do sleep 10; done
 note "The driver is started."

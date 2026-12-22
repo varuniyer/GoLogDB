@@ -1,6 +1,6 @@
 #!/bin/bash
 # fleet.sh creates, lists, and removes the EC2 resources of the benchmark. It takes its AWS credentials from the environment.
-# fleet.sh sg | loadgen COMMIT | server COMMIT LOADGEN_IP TYPE NAME TAG PLAN STORE | list | console ID | clean
+# fleet.sh sg | loadgen COMMIT | server COMMIT LOADGEN_IP TYPE NAME TAG PLAN STORE [FOLLOWER_IP] | list | console ID | clean
 set -euo pipefail
 # One subnet holds every instance of a run, so the stores see one network path.
 : "${SUBNET:?SUBNET names the subnet of every instance.}"
@@ -23,7 +23,7 @@ sg)
 loadgen | server)
 	role=$1 commit=$2
 	if [ $role = loadgen ]; then type=${LOADGEN_TYPE:-m9g.2xlarge}; name=loadgen; args=loadgen; size=20; srv=0
-	else type=$4 name=$5 args="server $3 $5 $6 $7 $8"; size=30; srv=1; fi
+	else type=$4 name=$5 args="server $3 $5 $6 $7 $8 ${9:-}"; size=30; srv=1; fi
 	{
 		echo '#cloud-config'
 		[ $srv = 1 ] && printf 'growpart:\n  mode: "off"\nresize_rootfs: false\n'

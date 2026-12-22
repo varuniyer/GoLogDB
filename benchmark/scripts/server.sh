@@ -24,6 +24,18 @@ start)
 		launch $B/bin/gologdb -data $D -admin-password-hash $B/adminhash -listen 0.0.0.0:7001 -certificate $B/server.pem -key $B/server.key
 		waitport 7001 || exit 1
 		$B/bin/gladmin -addr 127.0.0.1:7001 -ca $B/pub/ca.pem -admin-password-file $B/adminpw -password-file $B/pub/projpw || exit 1 ;;
+	gologdb-sync)
+		# The primary answers no write before the follower is in sync, so the follower starts before the project's credential is set.
+		launch $B/bin/gologdb -data $D -admin-password-hash $B/adminhash -listen 0.0.0.0:7001 -certificate $B/server.pem -key $B/server.key -replication-password-hash $B/replhash -replication-networks 172.31.0.0/16 -synchronous-followers 1
+		waitport 7001 || exit 1
+		echo $3 > $B/follower.ip
+		curl -sf --max-time 60 "http://$3:8000/do?a=follow&a=$(cat $B/ip)" || { echo "The follower did not start."; exit 1; }
+		ok=0
+		for _ in $(seq 120); do
+			if $B/bin/gladmin -addr 127.0.0.1:7001 -ca $B/pub/ca.pem -admin-password-file $B/adminpw -password-file $B/pub/projpw > /dev/null 2>&1; then ok=1; break; fi
+			sleep 1
+		done
+		[ $ok = 1 ] || { echo "The follower never came in sync."; exit 1; } ;;
 	valkey-always)
 		launch $B/bin/valkey-server --port 0 --tls-port 6379 --tls-cert-file $B/server.pem --tls-key-file $B/server.key --tls-ca-cert-file $B/pub/ca.pem --tls-auth-clients no --bind 0.0.0.0 --protected-mode no --dir $D --appendonly yes --appendfsync always --save ''
 		waitport 6379 || exit 1 ;;
@@ -35,9 +47,19 @@ start)
 	echo "The store $store started." ;;
 stat) statline ;;
 info) echo "kernel=$(uname -r) nproc=$(nproc) mem_kb=$(awk '/MemTotal/{print $2}' /proc/meminfo) fs=$(findmnt -no FSTYPE,OPTIONS -T $BIG | tr ' ' :) $($B/bin/valkey-server --version | cut -c1-40 | tr ' ' _) $($B/bin/etcd --version | head -1 | tr ' ' _) $($BIG/go/bin/go version | tr ' ' _) gologdb=$(git -C $REPO rev-parse --short HEAD) selinux=$(getenforce 2>/dev/null)" ;;
+follow)
+	rm -rf $D; mkdir -p $D
+	curl -sf http://$2:8000/file?name=ca.pem -o $B/primary-ca.pem || exit 1
+	curl -sf http://$2:8000/file?name=replpw -o $B/replpw || exit 1
+	chmod 600 $B/replpw
+	launch $B/bin/gologdb -data $D -admin-password-hash $B/adminhash -follow $2:7001 -follow-password-file $B/replpw -follow-ca $B/primary-ca.pem -follow-synchronous -listen 0.0.0.0:7001 -certificate $B/server.pem -key $B/server.key
+	waitport 7001 || exit 1
+	echo "The follower started." ;;
 netreset) nft reset counters table inet bench > /dev/null 2>&1; echo "The network counters were reset." ;;
 stop)
 	line=$(statline)
+	[ -s $B/follower.ip ] && curl -sf --max-time 120 "http://$(cat $B/follower.ip):8000/do?a=stop" > /dev/null
+	: > $B/follower.ip
 	kill -TERM $(cat $STORE_DIR/store.pid)
 	for i in $(seq 120); do [ -z "$(pids)" ] && break; [ $i = 100 ] && kill -KILL $(pids); sleep 0.5; done
 	: > $STORE_DIR/store.pid

@@ -1,8 +1,8 @@
 #!/bin/bash
 # driver.sh runs on the load generator and drives one plan against one server instance:
-# driver.sh NAME TAG SERVER_IP PLAN STORE, where PLAN names one or more of item1, scale, extended, nofinish, and badger, joined by _.
+# driver.sh NAME TAG SERVER_IP PLAN STORE [FOLLOWER_IP], where PLAN names one or more of item1, scale, extended, nofinish, badger, and sync, joined by _.
 set -uo pipefail
-NAME=$1 TAG=$2 SERVER_IP=$3 PLAN=$4 STORE=${5:-}
+NAME=$1 TAG=$2 SERVER_IP=$3 PLAN=$4 STORE=${5:-} FOLLOWER=${6:-}
 . /opt/bench/common.sh
 OUT=$B/run/$NAME
 mkdir -p $OUT
@@ -61,6 +61,16 @@ badger)
 	ctl badger $TAG > /dev/null
 	until curl -sf "$CTL/file?name=badger.done" -o $OUT/badger.done; do sleep 20; done
 	grep -a '^[IRLDXE] ' $OUT/badger.done | while read -r l; do echo "$l" >> $OUT/results.txt; echo "$l" > $TTY; done ;;
+sync)
+	# Each round runs the primary without a follower and then with a synchronous follower on another instance, each on a fresh store.
+	for round in 1 2 3 4 5; do
+		for mode in asynchronous synchronous; do
+			if [ $mode = asynchronous ]; then start=(gologdb-tls); else start=(gologdb-sync $FOLLOWER); fi
+			ctl start "${start[@]}" > $OUT/sync.start.txt || { say "E $TAG:$mode start failed: $(tail -3 $OUT/sync.start.txt | tr '\n' ' ')"; ctl stop > /dev/null; exit 1; }
+			$B/bin/syncwrites -addr $SERVER_IP:7001 -ca $B/ca-$NAME.pem -password-file $B/projpw-$NAME -secs ${SYNCSECS:-10} -label "$mode r$round" 2>&1 | while read -r l; do say "$TAG $l"; done
+			ctl stop > /dev/null
+		done
+	done ;;
 extended)
 	ctl start gologdb-tls > /dev/null || exit 1
 	$B/bin/extended -mode load "${T[@]}" | while read -r l; do say "$TAG $l"; done
