@@ -1,6 +1,6 @@
 # gologdb
 
-gologdb is a key-value store for one user, written in Go. It keeps its keys and values in an append-only log, and its code imports Go's standard library alone. A server puts the store on a network for several projects, each with a credential that reaches only its own keys, and a Python client speaks to it. Beyond get, put, and delete, it offers range scan, range delete, scan without values, count of keys, count grouped by a delimiter and by a length, multi-key writes that apply together, put and delete that return the previous value, add in the batch, a condition on a key's version, on its value, or on a range, and put with a time to live. CI checks that an acknowledged commit survives a power cut, on a model of the disk and on ext4 and XFS. Its index holds every key in memory.
+gologdb is a key-value store for one user, written in Go. It keeps its keys and values in an append-only log, and its code imports Go's standard library alone. A server puts the store on a network for several projects, each with a credential that reaches only its own keys, and a Python client speaks to it. Beyond get, put, and delete, it offers range scan and range delete, scans without values, counts of keys and counts grouped by a delimiter or a length, multi-key writes that apply together, put and delete that return the previous value, add in the batch, conditions on a key's version, its value, or a range, put with a time to live, and a request for the last sequence number. The Python client's read set commits a transaction's writes only while every read still holds. A primary can hold each write's reply until a chosen number of followers hold the write. CI checks that an acknowledged commit survives a power cut, on a model of the disk and on ext4 and XFS. Its index holds every key in memory.
 
 ## Quickstart
 
@@ -133,7 +133,6 @@ The table compares gologdb with etcd v3.7.5, FoundationDB 8.0.1, TiKV v8.5.8, Am
 
 Among etcd, FoundationDB, TiKV, Amazon DynamoDB, and Valkey at the versions listed, only gologdb has ✅ in the rows for count grouped by a delimiter, count grouped by a length, and expiry instant in the reply.
 
-
 ## Benchmark
 
 go-ycsb ran workloads A to F with 64 threads over 500,000 records of 1 KB against gologdb, etcd 3.7.5, and Valkey 9.1.5 with `appendfsync always`. Each server ran over TLS on an m9g.medium with one processor and synced every acknowledged write, and a separate m9g.2xlarge ran the load. Each rate is the mean of five 30-second runs in operations per second.
@@ -155,10 +154,10 @@ Workload E, the scan workload, reached 1,920 for gologdb and 50 for etcd, and go
 - [Operations](docs/operations.md) lists the reads and writes of the package and states what a version is.
 - [Log Format and Replay](docs/format.md) states the bytes of the log and what the store does with a segment when it opens.
 - [Durability](docs/durability.md) states the store's durability claim and the tests behind it.
-- [Replication](docs/replication.md) states what a follower is, how to start and promote one, and what the stream exposes.
+- [Replication](docs/replication.md) states what a follower is, how to start and promote one, what the stream exposes, and how a primary waits for followers before it answers a write.
 - [Backup](docs/backup.md) states what a backup of the store is and which functions write and verify one.
 - [Limits](docs/limits.md) states what the store costs in memory, at its start, and at each commit, and the server's limits on connections and frames.
 - [System Call Lists](docs/system-calls.md) covers the lists of the system calls that the server reaches and the commands that write them.
 - [Comparison](docs/comparison.md) cites the source of each cell of the comparison table and defines its rows.
-- [Benchmarks](docs/benchmarks.md) states the setup of the go-ycsb runs and reports the 1-thread and 64-thread runs, the in-process stores, the four-processor runs, load speed, syncs, and the bytes and latency of each extended operation.
+- [Benchmarks](docs/benchmarks.md) states the setup of the go-ycsb runs and reports the 1-thread and 64-thread runs, the in-process stores, the four-processor runs, load speed, syncs, the bytes and latency of each extended operation, and the rate of synchronous writes.
 - [Layout](docs/layout.md) names the files of the repository.
