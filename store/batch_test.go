@@ -27,7 +27,7 @@ func TestBatchMatchesAMap(t *testing.T) {
 	for range 600 {
 		// A commit without a change leaves the sequence number, so the next version is the store's.
 		sequence := s.sequence + 1
-		if err := s.Update(func(tx *Transaction) error {
+		if err := s.Update(func(transaction *Transaction) error {
 			for range 1 + random.IntN(3) {
 				var conditions []Condition
 				expected := true
@@ -71,17 +71,17 @@ func TestBatchMatchesAMap(t *testing.T) {
 					case 0:
 						value := [][]byte{[]byte("text"), []byte("7"), []byte("-3"), fmt.Append(nil, math.MaxInt64-2), {}}[random.IntN(5)]
 						described = append(described, fmt.Sprintf("put %s=%q", effectKey, value))
-						effects = append(effects, func() error { tx.Put(effectKey, value); return nil })
+						effects = append(effects, func() error { transaction.Put(effectKey, value); return nil })
 						after[string(effectKey)] = Entry{Value: value, Version: sequence}
 					case 1:
 						described = append(described, fmt.Sprintf("delete %s", effectKey))
-						effects = append(effects, func() error { tx.Delete(effectKey); return nil })
+						effects = append(effects, func() error { transaction.Delete(effectKey); return nil })
 						delete(after, string(effectKey))
 					case 2:
 						amount := []int64{1, -1, 5, math.MaxInt64, math.MinInt64}[random.IntN(5)]
 						described = append(described, fmt.Sprintf("add %d to %s", amount, effectKey))
 						effects = append(effects, func() error {
-							sum, err := tx.Add(effectKey, amount)
+							sum, err := transaction.Add(effectKey, amount)
 							sums = append(sums, sum)
 							return err
 						})
@@ -100,7 +100,7 @@ func TestBatchMatchesAMap(t *testing.T) {
 						after[string(effectKey)] = Entry{Value: []byte(counter.String()), Version: sequence}
 					}
 				}
-				applied, err := tx.Batch(conditions, func() error {
+				applied, err := transaction.Batch(conditions, func() error {
 					for _, effect := range effects {
 						if err := effect(); err != nil {
 							return err
@@ -158,8 +158,8 @@ func TestVersionConditionReadsNoValue(t *testing.T) {
 		t.Fatal(err)
 	}
 	reads := func() int {
-		memory.mu.Lock()
-		defer memory.mu.Unlock()
+		memory.mutex.Lock()
+		defer memory.mutex.Unlock()
 		return memory.counts["readat"]
 	}
 	before := reads()
@@ -173,8 +173,8 @@ func TestVersionConditionReadsNoValue(t *testing.T) {
 		{Condition{Key: []byte("none"), Absent: true}, true},
 		{Condition{Key: []byte("none"), Version: 1}, false},
 	} {
-		if err := s.Update(func(tx *Transaction) error {
-			applied, err := tx.Batch([]Condition{c.condition}, func() error { return nil })
+		if err := s.Update(func(transaction *Transaction) error {
+			applied, err := transaction.Batch([]Condition{c.condition}, func() error { return nil })
 			if applied != c.applied {
 				t.Errorf("the condition %+v applied is %v, want %v", c.condition, applied, c.applied)
 			}
@@ -200,8 +200,8 @@ func TestValueConditionReadsOnlyEqualLengths(t *testing.T) {
 		t.Fatal(err)
 	}
 	reads := func() int {
-		memory.mu.Lock()
-		defer memory.mu.Unlock()
+		memory.mutex.Lock()
+		defer memory.mutex.Unlock()
 		return memory.counts["readat"]
 	}
 	for _, c := range []struct {
@@ -217,8 +217,8 @@ func TestValueConditionReadsOnlyEqualLengths(t *testing.T) {
 		{"empty", "x", false, false},
 	} {
 		before := reads()
-		if err := s.Update(func(tx *Transaction) error {
-			applied, err := tx.Batch([]Condition{{Key: []byte(c.key), OnValue: true, Value: []byte(c.value)}}, func() error { return nil })
+		if err := s.Update(func(transaction *Transaction) error {
+			applied, err := transaction.Batch([]Condition{{Key: []byte(c.key), OnValue: true, Value: []byte(c.value)}}, func() error { return nil })
 			if applied != c.applied {
 				t.Errorf("the value condition on %q of %d bytes applied is %v, want %v", c.key, len(c.value), applied, c.applied)
 			}
@@ -238,23 +238,23 @@ func TestValueConditionSeesTheCommitsOwnChanges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Update(func(tx *Transaction) error {
+	if err := s.Update(func(transaction *Transaction) error {
 		holds := func(key, value string) bool {
-			applied, err := tx.Batch([]Condition{{Key: []byte(key), OnValue: true, Value: []byte(value)}}, func() error { return nil })
+			applied, err := transaction.Batch([]Condition{{Key: []byte(key), OnValue: true, Value: []byte(value)}}, func() error { return nil })
 			if err != nil {
 				t.Fatal(err)
 			}
 			return applied
 		}
-		tx.Put([]byte("k"), []byte("one"))
+		transaction.Put([]byte("k"), []byte("one"))
 		if !holds("k", "one") || holds("k", "two") {
 			t.Error("a value condition does not see the commit's put")
 		}
-		tx.Put([]byte("k"), nil)
+		transaction.Put([]byte("k"), nil)
 		if !holds("k", "") || holds("k", "one") {
 			t.Error("a value condition does not see the commit's second put")
 		}
-		tx.Delete([]byte("k"))
+		transaction.Delete([]byte("k"))
 		if holds("k", "") || holds("k", "one") {
 			t.Error("a value condition holds on a key that the commit deleted")
 		}

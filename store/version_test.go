@@ -33,9 +33,9 @@ func TestVersionsSurviveCompactionsAndRestarts(t *testing.T) {
 			}
 		case 2:
 			// A store that holds no key keeps its sequence number through the next compaction and restart.
-			if err := s.Update(func(tx *Transaction) error {
+			if err := s.Update(func(transaction *Transaction) error {
 				for key := range model {
-					tx.Delete([]byte(key))
+					transaction.Delete([]byte(key))
 				}
 				return nil
 			}); err != nil {
@@ -70,9 +70,9 @@ func TestCommittedSequenceIsTheLastCommit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for want, step := range []func(*Transaction){nil, func(tx *Transaction) { tx.Put([]byte("a"), nil) }, func(tx *Transaction) { tx.Put([]byte("b"), nil) }, func(tx *Transaction) { tx.Delete([]byte("a")) }} {
+	for want, step := range []func(*Transaction){nil, func(transaction *Transaction) { transaction.Put([]byte("a"), nil) }, func(transaction *Transaction) { transaction.Put([]byte("b"), nil) }, func(transaction *Transaction) { transaction.Delete([]byte("a")) }} {
 		if step != nil {
-			if err := s.Update(func(tx *Transaction) error { step(tx); return nil }); err != nil {
+			if err := s.Update(func(transaction *Transaction) error { step(transaction); return nil }); err != nil {
 				t.Fatal(err)
 			}
 		}

@@ -15,29 +15,35 @@ func TestUpdateCommitsUnderTheNextSequenceNumber(t *testing.T) {
 	}
 	commit := func(write func(*Transaction)) {
 		t.Helper()
-		if err := s.Update(func(tx *Transaction) error { write(tx); return nil }); err != nil {
+		if err := s.Update(func(transaction *Transaction) error { write(transaction); return nil }); err != nil {
 			t.Fatal(err)
 		}
 	}
-	commit(func(tx *Transaction) { tx.Put([]byte("a"), []byte("one")); tx.Put([]byte("b"), []byte("two")) })
-	commit(func(tx *Transaction) { tx.Delete([]byte("a")); tx.Put([]byte("c"), []byte("three")) })
+	commit(func(transaction *Transaction) {
+		transaction.Put([]byte("a"), []byte("one"))
+		transaction.Put([]byte("b"), []byte("two"))
+	})
+	commit(func(transaction *Transaction) {
+		transaction.Delete([]byte("a"))
+		transaction.Put([]byte("c"), []byte("three"))
+	})
 	size := func() int64 {
-		info, err := os.Stat(filepath.Join(directory, "00000000.log"))
+		fileInformation, err := os.Stat(filepath.Join(directory, "00000000.log"))
 		if err != nil {
 			t.Fatal(err)
 		}
-		return info.Size()
+		return fileInformation.Size()
 	}
 	before := size()
 	refused := errors.New("refused")
-	if err := s.Update(func(tx *Transaction) error { tx.Put([]byte("d"), []byte("four")); return refused }); err != refused {
+	if err := s.Update(func(transaction *Transaction) error { transaction.Put([]byte("d"), []byte("four")); return refused }); err != refused {
 		t.Errorf("an update whose function fails returned %v", err)
 	}
-	commit(func(tx *Transaction) {})
+	commit(func(transaction *Transaction) {})
 	if after := size(); after != before {
 		t.Errorf("a refused commit and an empty commit grew the log from %d to %d bytes", before, after)
 	}
-	commit(func(tx *Transaction) { tx.Put([]byte("b"), []byte("again")) })
+	commit(func(transaction *Transaction) { transaction.Put([]byte("b"), []byte("again")) })
 	for range 2 {
 		requireAbsent(t, s, "a")
 		requireGet(t, s, "b", "again", 3)
@@ -57,26 +63,26 @@ func TestTransactionReadsItsOwnChanges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Update(func(tx *Transaction) error { tx.Put([]byte("a"), []byte("one")); return nil }); err != nil {
+	if err := s.Update(func(transaction *Transaction) error { transaction.Put([]byte("a"), []byte("one")); return nil }); err != nil {
 		t.Fatal(err)
 	}
-	require := func(tx *Transaction, key, value string, version uint64) {
+	require := func(transaction *Transaction, key, value string, version uint64) {
 		t.Helper()
-		got, gotVersion, found, err := tx.Get([]byte(key))
+		got, gotVersion, found, err := transaction.Get([]byte(key))
 		if err != nil || !found || string(got) != value || gotVersion != version {
 			t.Errorf("get(%q) in the transaction = %q, version %d, found %v, error %v", key, got, gotVersion, found, err)
 		}
 	}
-	s.Update(func(tx *Transaction) error {
-		require(tx, "a", "one", 1)
-		tx.Put([]byte("a"), []byte("changed"))
-		require(tx, "a", "changed", 2)
-		tx.Delete([]byte("a"))
-		if _, _, found, err := tx.Get([]byte("a")); found || err != nil {
+	s.Update(func(transaction *Transaction) error {
+		require(transaction, "a", "one", 1)
+		transaction.Put([]byte("a"), []byte("changed"))
+		require(transaction, "a", "changed", 2)
+		transaction.Delete([]byte("a"))
+		if _, _, found, err := transaction.Get([]byte("a")); found || err != nil {
 			t.Errorf("get of a key that the transaction deleted: found %v, error %v", found, err)
 		}
-		tx.Put([]byte("b"), []byte("new"))
-		require(tx, "b", "new", 2)
+		transaction.Put([]byte("b"), []byte("new"))
+		require(transaction, "b", "new", 2)
 		return nil
 	})
 	requireAbsent(t, s, "a")
@@ -91,7 +97,7 @@ func TestClosedStoreRefusesACommit(t *testing.T) {
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Update(func(tx *Transaction) error { tx.Put([]byte("a"), nil); return nil }); err == nil {
+	if err := s.Update(func(transaction *Transaction) error { transaction.Put([]byte("a"), nil); return nil }); err == nil {
 		t.Error("a closed store acknowledged a commit")
 	}
 }
@@ -102,11 +108,11 @@ func TestSequenceIsTheVersionOfTheCommitsPuts(t *testing.T) {
 		t.Fatal(err)
 	}
 	for expected := uint64(1); expected <= 3; expected++ {
-		if err := s.Update(func(tx *Transaction) error {
-			if tx.Sequence() != expected {
-				t.Errorf("commit %d has the sequence number %d", expected, tx.Sequence())
+		if err := s.Update(func(transaction *Transaction) error {
+			if transaction.Sequence() != expected {
+				t.Errorf("commit %d has the sequence number %d", expected, transaction.Sequence())
 			}
-			tx.Put([]byte("k"), nil)
+			transaction.Put([]byte("k"), nil)
 			return nil
 		}); err != nil {
 			t.Fatal(err)
@@ -121,20 +127,20 @@ func TestAdvanceGivesLaterPutsTheNextVersion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Update(func(tx *Transaction) error {
-		tx.Put([]byte("a"), []byte("first"))
-		tx.Put([]byte("b"), nil)
-		tx.Advance()
-		tx.Put([]byte("a"), []byte("second"))
-		if applied, err := tx.Batch([]Condition{{Key: []byte("a"), Version: 1}}, func() error { return nil }); applied || err != nil {
+	if err := s.Update(func(transaction *Transaction) error {
+		transaction.Put([]byte("a"), []byte("first"))
+		transaction.Put([]byte("b"), nil)
+		transaction.Advance()
+		transaction.Put([]byte("a"), []byte("second"))
+		if applied, err := transaction.Batch([]Condition{{Key: []byte("a"), Version: 1}}, func() error { return nil }); applied || err != nil {
 			t.Errorf("a condition on the first put's version holds after the second put: %v, %v", applied, err)
 		}
-		if applied, err := tx.Batch([]Condition{{Key: []byte("a"), Version: 2}, {Key: []byte("b"), Version: 1}}, func() error { return nil }); !applied || err != nil {
+		if applied, err := transaction.Batch([]Condition{{Key: []byte("a"), Version: 2}, {Key: []byte("b"), Version: 1}}, func() error { return nil }); !applied || err != nil {
 			t.Errorf("the conditions on the keys' versions in the commit fail: %v, %v", applied, err)
 		}
-		tx.Advance()
-		tx.Advance()
-		tx.Put([]byte("c"), nil)
+		transaction.Advance()
+		transaction.Advance()
+		transaction.Put([]byte("c"), nil)
 		return nil
 	}); err != nil {
 		t.Fatal(err)
@@ -143,9 +149,9 @@ func TestAdvanceGivesLaterPutsTheNextVersion(t *testing.T) {
 		requireGet(t, s, "a", "second", 2)
 		requireGet(t, s, "b", "", 1)
 		requireGet(t, s, "c", "", 4)
-		if err := s.Update(func(tx *Transaction) error {
-			if tx.Sequence() != 5 {
-				t.Errorf("the commit after the sequence number 4 starts at %d", tx.Sequence())
+		if err := s.Update(func(transaction *Transaction) error {
+			if transaction.Sequence() != 5 {
+				t.Errorf("the commit after the sequence number 4 starts at %d", transaction.Sequence())
 			}
 			return nil
 		}); err != nil {

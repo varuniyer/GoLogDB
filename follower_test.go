@@ -199,7 +199,7 @@ func TestAFollowerStopsWhereItsLogIsNotAPrefix(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := own.Update(func(tx *store.Transaction) error { tx.Put([]byte("x"), []byte("own")); return nil }); err != nil {
+	if err := own.Update(func(transaction *store.Transaction) error { transaction.Put([]byte("x"), []byte("own")); return nil }); err != nil {
 		t.Fatal(err)
 	}
 	own.Close()

@@ -90,18 +90,18 @@ var storedBuffers = sync.Pool{New: func() any { return new([]byte) }}
 
 var inflaters sync.Pool
 
-// appendValue appends a node's value to dst after it reads the value from the log and verifies it
+// appendValue appends a node's value to destination after it reads the value from the log and verifies it
 // against the checksum that follows it, and inflates a compressed value.
-func (s *Store) appendValue(dst []byte, n *node) ([]byte, error) {
+func (s *Store) appendValue(destination []byte, n *node) ([]byte, error) {
 	if !n.isCompressed {
-		return s.appendStored(dst, n)
+		return s.appendStored(destination, n)
 	}
 	buffer := storedBuffers.Get().(*[]byte)
 	defer storedBuffers.Put(buffer)
 	stored, err := s.appendStored((*buffer)[:0], n)
 	*buffer = stored
 	if err != nil {
-		return dst, err
+		return destination, err
 	}
 	damaged := func(why error) error {
 		return fmt.Errorf("the value of %q in segment %d at offset %d is damaged: %w", n.key, s.segment, n.offset, why)
@@ -109,7 +109,7 @@ func (s *Store) appendValue(dst []byte, n *node) ([]byte, error) {
 	var dictionary []byte
 	if number := binary.BigEndian.Uint32(stored); number != 0 {
 		if dictionary, err = s.dictionary(number); err != nil {
-			return dst, damaged(err)
+			return destination, damaged(err)
 		}
 	}
 	var inflater io.ReadCloser
@@ -120,13 +120,13 @@ func (s *Store) appendValue(dst []byte, n *node) ([]byte, error) {
 		inflater = flate.NewReaderDict(bytes.NewReader(stored[compressedHeaderBytes:]), dictionary)
 	}
 	defer inflaters.Put(inflater)
-	start := len(dst)
-	out := bytes.NewBuffer(dst)
+	start := len(destination)
+	out := bytes.NewBuffer(destination)
 	if _, err = out.ReadFrom(io.LimitReader(inflater, maxValueBytes+1)); err != nil {
-		return dst, damaged(err)
+		return destination, damaged(err)
 	}
 	if out.Len()-start > maxValueBytes {
-		return dst, damaged(errors.New("it inflates past the largest value"))
+		return destination, damaged(errors.New("it inflates past the largest value"))
 	}
 	return out.Bytes(), nil
 }

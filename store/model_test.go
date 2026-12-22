@@ -69,7 +69,7 @@ func runModel(seed uint64, operations int, directory string, onDisk, compress bo
 	model := map[string]string{}
 	if compress && seed%2 == 0 {
 		dictionary := bytes.Repeat([]byte("abcdefghijklmnopqrstuvwxyz"), 20)
-		if err := s.Update(func(tx *Transaction) error { return tx.SetCompressionDictionary(1, dictionary) }); err != nil {
+		if err := s.Update(func(transaction *Transaction) error { return transaction.SetCompressionDictionary(1, dictionary) }); err != nil {
 			return 0, err
 		}
 		model[dictionaryKey(1)] = string(dictionary)
@@ -83,27 +83,27 @@ func runModel(seed uint64, operations int, directory string, onDisk, compress bo
 		return b
 	}
 	commit := func() step {
-		st := step{name: "commit"}
+		workloadStep := step{name: "commit"}
 		for range 1 + random.IntN(1+random.IntN(6)) {
 			if random.IntN(3) == 0 {
-				st.changes = append(st.changes, change{key: key(), isDelete: true})
+				workloadStep.changes = append(workloadStep.changes, change{key: key(), isDelete: true})
 			} else {
-				st.changes = append(st.changes, change{key: key(), value: value()})
+				workloadStep.changes = append(workloadStep.changes, change{key: key(), value: value()})
 			}
 		}
 		if random.IntN(6) == 0 {
 			start, end := key(), key()
-			st.deletion = &rangeDeletion{start: start[:2], end: end, hasEnd: random.IntN(4) > 0, limit: random.IntN(8)}
+			workloadStep.deletion = &rangeDeletion{start: start[:2], end: end, hasEnd: random.IntN(4) > 0, limit: random.IntN(8)}
 		}
 		if random.IntN(4) == 0 {
-			st.condition = &valueCondition{key: key()}
-			held, found := model[st.condition.key]
-			st.condition.value, st.condition.absent = held, !found
+			workloadStep.condition = &valueCondition{key: key()}
+			held, found := model[workloadStep.condition.key]
+			workloadStep.condition.value, workloadStep.condition.absent = held, !found
 			if random.IntN(2) == 0 {
-				st.condition.value, st.condition.absent = held+"x", false
+				workloadStep.condition.value, workloadStep.condition.absent = held+"x", false
 			}
 		}
-		return st
+		return workloadStep
 	}
 	compare := func(when string) error {
 		found, err := contents(s)
@@ -143,9 +143,9 @@ func runModel(seed uint64, operations int, directory string, onDisk, compress bo
 		when := fmt.Sprintf("seed %d, operation %d", seed, i)
 		switch r := random.IntN(100); {
 		case r < 54:
-			st := commit()
-			err := commitStep(s, st)
-			if applied := applyStep(model, st); (applied && err != nil) || (!applied && err != errCondition) {
+			workloadStep := commit()
+			err := commitStep(s, workloadStep)
+			if applied := applyStep(model, workloadStep); (applied && err != nil) || (!applied && err != errCondition) {
 				return restarts, fmt.Errorf("%s: a commit returned %v", when, err)
 			}
 		case r < 62:
@@ -246,12 +246,12 @@ func runModel(seed uint64, operations int, directory string, onDisk, compress bo
 		default:
 			// The power is cut after up to seven more disk operations. The commit that the cut
 			// interrupts returns an error and may or may not hold afterwards.
-			memory.mu.Lock()
+			memory.mutex.Lock()
 			memory.cutting = true
 			if memory.cutAt = len(memory.operations) + random.IntN(8); memory.cutAt == len(memory.operations) {
 				memory.stopped = true
 			}
-			memory.mu.Unlock()
+			memory.mutex.Unlock()
 			var uncertain *step
 			for uncertain == nil {
 				if random.IntN(5) == 0 {
@@ -260,18 +260,18 @@ func runModel(seed uint64, operations int, directory string, onDisk, compress bo
 					}
 					continue
 				}
-				st := commit()
-				err := commitStep(s, st)
+				workloadStep := commit()
+				err := commitStep(s, workloadStep)
 				if err == nil {
-					applyStep(model, st)
+					applyStep(model, workloadStep)
 				} else if err != errCondition {
-					uncertain = &st
-				} else if applyStep(maps.Clone(model), st) {
+					uncertain = &workloadStep
+				} else if applyStep(maps.Clone(model), workloadStep) {
 					return restarts, fmt.Errorf("%s: a commit whose condition holds was refused", when)
 				}
-				memory.mu.Lock()
+				memory.mutex.Lock()
 				stopped := memory.stopped
-				memory.mu.Unlock()
+				memory.mutex.Unlock()
 				if stopped && uncertain == nil {
 					break
 				}

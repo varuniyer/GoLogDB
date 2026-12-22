@@ -41,11 +41,11 @@ func TestGroupedCountsMatchAMap(t *testing.T) {
 	for range 400 {
 		key := strings.Join([]string{part(), part(), part()}[:1+random.IntN(3)], "/")
 		model[key] = random.IntN(4) > 0
-		if err := s.Update(func(tx *Transaction) error {
+		if err := s.Update(func(transaction *Transaction) error {
 			if model[key] {
-				tx.Put([]byte(key), nil)
+				transaction.Put([]byte(key), nil)
 			} else {
-				tx.Delete([]byte(key))
+				transaction.Delete([]byte(key))
 			}
 			return nil
 		}); err != nil {

@@ -16,7 +16,7 @@ func TestCompactKeepsTheLiveRecordsAndTheirVersions(t *testing.T) {
 	}
 	put := func(key string, value []byte) {
 		t.Helper()
-		if err := s.Update(func(tx *Transaction) error { tx.Put([]byte(key), value); return nil }); err != nil {
+		if err := s.Update(func(transaction *Transaction) error { transaction.Put([]byte(key), value); return nil }); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -26,7 +26,7 @@ func TestCompactKeepsTheLiveRecordsAndTheirVersions(t *testing.T) {
 	put("a", []byte("two"))
 	put("b", []byte("three"))
 	put("large", large)
-	if err := s.Update(func(tx *Transaction) error { tx.Delete([]byte("b")); return nil }); err != nil {
+	if err := s.Update(func(transaction *Transaction) error { transaction.Delete([]byte("b")); return nil }); err != nil {
 		t.Fatal(err)
 	}
 	names := func() []string {
@@ -67,11 +67,11 @@ func TestCompactKeepsTheSequenceNumberOfAnEmptyStore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	put := func(tx *Transaction) error { tx.Put([]byte("a"), []byte("value")); return nil }
+	put := func(transaction *Transaction) error { transaction.Put([]byte("a"), []byte("value")); return nil }
 	if err := s.Update(put); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Update(func(tx *Transaction) error { tx.Delete([]byte("a")); return nil }); err != nil {
+	if err := s.Update(func(transaction *Transaction) error { transaction.Delete([]byte("a")); return nil }); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Compact(); err != nil {
@@ -98,7 +98,10 @@ func TestCompactIfDueCompactsOnceTheLogOutgrowsItsLiveRecords(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i := range 40 {
-		if err := s.Update(func(tx *Transaction) error { tx.Put([]byte("a"), bytes.Repeat([]byte{byte(i)}, 100)); return nil }); err != nil {
+		if err := s.Update(func(transaction *Transaction) error {
+			transaction.Put([]byte("a"), bytes.Repeat([]byte{byte(i)}, 100))
+			return nil
+		}); err != nil {
 			t.Fatal(err)
 		}
 		if err := s.CompactIfDue(); err != nil {
@@ -123,7 +126,10 @@ func TestCompactIfDueReturnsTheErrorOfAFailedCompaction(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i := range 40 {
-		if err := s.Update(func(tx *Transaction) error { tx.Put([]byte("a"), bytes.Repeat([]byte{byte(i)}, 100)); return nil }); err != nil {
+		if err := s.Update(func(transaction *Transaction) error {
+			transaction.Put([]byte("a"), bytes.Repeat([]byte{byte(i)}, 100))
+			return nil
+		}); err != nil {
 			t.Fatal(err)
 		}
 	}

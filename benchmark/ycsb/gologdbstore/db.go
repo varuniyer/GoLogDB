@@ -62,12 +62,12 @@ func (d *db) commitGroups() {
 			}
 		}
 		timer.Stop()
-		err := d.store.Update(func(tx *store.Transaction) error {
+		err := d.store.Update(func(transaction *store.Transaction) error {
 			for i, s := range group {
 				if i > 0 {
-					tx.Advance()
+					transaction.Advance()
 				}
-				s.write(tx)
+				s.write(transaction)
 			}
 			return nil
 		})
@@ -129,7 +129,7 @@ func (d *db) Update(_ context.Context, table string, key string, values map[stri
 	if err != nil {
 		return err
 	}
-	return d.commit(func(tx *store.Transaction) { tx.Put(rows.Key(table, key), row) })
+	return d.commit(func(transaction *store.Transaction) { transaction.Put(rows.Key(table, key), row) })
 }
 
 func (d *db) Insert(_ context.Context, table string, key string, values map[string][]byte) error {
@@ -137,11 +137,11 @@ func (d *db) Insert(_ context.Context, table string, key string, values map[stri
 	if err != nil {
 		return err
 	}
-	return d.commit(func(tx *store.Transaction) { tx.Put(rows.Key(table, key), row) })
+	return d.commit(func(transaction *store.Transaction) { transaction.Put(rows.Key(table, key), row) })
 }
 
 func (d *db) Delete(_ context.Context, table string, key string) error {
-	return d.commit(func(tx *store.Transaction) { tx.Delete(rows.Key(table, key)) })
+	return d.commit(func(transaction *store.Transaction) { transaction.Delete(rows.Key(table, key)) })
 }
 
 func init() {

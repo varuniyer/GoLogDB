@@ -17,7 +17,10 @@ func TestScanReturnsAPrefixInKeyOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, key := range []string{"b/2", "a/1", "b/1", "c", "b/3", "b"} {
-		if err := s.Update(func(tx *Transaction) error { tx.Put([]byte(key), []byte("value of "+key)); return nil }); err != nil {
+		if err := s.Update(func(transaction *Transaction) error {
+			transaction.Put([]byte(key), []byte("value of "+key))
+			return nil
+		}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -63,10 +66,10 @@ func TestKeysOnlyScanListsAKeyWithADamagedValue(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	memory.mu.Lock()
+	memory.mutex.Lock()
 	data := memory.names["00000000.log"].data
 	data[bytes.Index(data, []byte("the value"))] ^= 1
-	memory.mu.Unlock()
+	memory.mutex.Unlock()
 	s.View(func(r Reader) error {
 		entries, _, err := r.Scan(Range{}, true, 10)
 		if err != nil || len(entries) != 1 || string(entries[0].Key) != "k" || entries[0].Version != 1 {
@@ -153,7 +156,7 @@ func TestReverseScanOfAPrefixThatEndsIn0xff(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, key := range []string{"a", "a\xff", "a\xff\xff", "a\xff\xffz", "b", "\xff", "\xff\xff"} {
-		if err := s.Update(func(tx *Transaction) error { tx.Put([]byte(key), nil); return nil }); err != nil {
+		if err := s.Update(func(transaction *Transaction) error { transaction.Put([]byte(key), nil); return nil }); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -202,7 +205,7 @@ func TestPrefixScanEqualsItsRange(t *testing.T) {
 		{[]byte("\xff"), nil}, {[]byte("\xff\xff"), nil}, {[]byte("\xff\xff\x00"), []byte("\xff\xff\x01")},
 	}
 	for _, p := range prefixes {
-		if err := s.Update(func(tx *Transaction) error { tx.Put(p.prefix, p.prefix); return nil }); err != nil {
+		if err := s.Update(func(transaction *Transaction) error { transaction.Put(p.prefix, p.prefix); return nil }); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -235,7 +238,7 @@ func TestRangeScanOf0xffKeys(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, key := range []string{"a", "\xff", "\xff\xff", "\xff\xff\xff", "b"} {
-		if err := s.Update(func(tx *Transaction) error { tx.Put([]byte(key), nil); return nil }); err != nil {
+		if err := s.Update(func(transaction *Transaction) error { transaction.Put([]byte(key), nil); return nil }); err != nil {
 			t.Fatal(err)
 		}
 	}

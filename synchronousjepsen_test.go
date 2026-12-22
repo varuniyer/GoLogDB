@@ -25,7 +25,7 @@ type refusingProxy struct {
 	listener net.Listener
 	target   string
 	refusing atomic.Bool
-	mu       sync.Mutex
+	mutex    sync.Mutex
 	open     []net.Conn
 }
 
@@ -50,9 +50,9 @@ func startProxy(t *testing.T, target string) *refusingProxy {
 				}
 				continue
 			}
-			p.mu.Lock()
+			p.mutex.Lock()
 			p.open = append(p.open, from, to)
-			p.mu.Unlock()
+			p.mutex.Unlock()
 			go func() { io.Copy(to, from); to.Close() }()
 			go func() { io.Copy(from, to); from.Close() }()
 		}
@@ -61,8 +61,8 @@ func startProxy(t *testing.T, target string) *refusingProxy {
 }
 
 func (p *refusingProxy) endAll() {
-	p.mu.Lock()
-	defer p.mu.Unlock()
+	p.mutex.Lock()
+	defer p.mutex.Unlock()
 	for _, c := range p.open {
 		c.Close()
 	}

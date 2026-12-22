@@ -122,17 +122,17 @@ var validLog = sync.OnceValue(func() []byte {
 		panic(err)
 	}
 	dictionary := bytes.Repeat([]byte("the quick brown fox jumps over the lazy dog "), 40)
-	if err := s.Update(func(tx *Transaction) error { tx.Put([]byte("early"), dictionary); return nil }); err != nil {
+	if err := s.Update(func(transaction *Transaction) error { transaction.Put([]byte("early"), dictionary); return nil }); err != nil {
 		panic(err)
 	}
-	if err := s.Update(func(tx *Transaction) error { return tx.SetCompressionDictionary(1, dictionary) }); err != nil {
+	if err := s.Update(func(transaction *Transaction) error { return transaction.SetCompressionDictionary(1, dictionary) }); err != nil {
 		panic(err)
 	}
 	defer func(slack int64) { compactionMinimumExtraBytes = slack }(compactionMinimumExtraBytes)
 	compactionMinimumExtraBytes = 1 << 40
-	for _, st := range workload(7) {
-		if st.name == "commit" {
-			if err := commitStep(s, st); err != nil && err != errCondition {
+	for _, workloadStep := range workload(7) {
+		if workloadStep.name == "commit" {
+			if err := commitStep(s, workloadStep); err != nil && err != errCondition {
 				panic(err)
 			}
 		}

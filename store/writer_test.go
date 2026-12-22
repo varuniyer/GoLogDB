@@ -19,17 +19,17 @@ import (
 
 // writerStep is commit number i of the writer process, which a reader can compute again.
 func writerStep(i int) step {
-	st := step{name: "commit", changes: []change{
+	workloadStep := step{name: "commit", changes: []change{
 		{key: "seq", value: []byte(strconv.Itoa(i))},
 		{key: fmt.Sprintf("k/%03d", i%300), value: []byte(strings.Repeat(fmt.Sprintf("%08d", i), 1+i%40))},
 	}}
 	if i%3 == 0 {
-		st.changes = append(st.changes, change{key: fmt.Sprintf("k/%03d", i*7%300), isDelete: true})
+		workloadStep.changes = append(workloadStep.changes, change{key: fmt.Sprintf("k/%03d", i*7%300), isDelete: true})
 	}
 	if i%50 == 0 {
-		st.changes = append(st.changes, change{key: fmt.Sprintf("big/%d", i/50%48), value: []byte(strings.Repeat(fmt.Sprintf("%016d", i), 1280))})
+		workloadStep.changes = append(workloadStep.changes, change{key: fmt.Sprintf("big/%d", i/50%48), value: []byte(strings.Repeat(fmt.Sprintf("%016d", i), 1280))})
 	}
-	return st
+	return workloadStep
 }
 
 // writer is the second process of a test that stops a running store. It commits without end, prints
@@ -311,8 +311,8 @@ func powerRounds(t *testing.T, directory string, rounds int, cut, restore func()
 		entries, _ := os.ReadDir(directory)
 		var names []string
 		for _, entry := range entries {
-			if info, err := entry.Info(); err == nil {
-				names = append(names, fmt.Sprintf("%s %d", entry.Name(), info.Size()))
+			if fileInformation, err := entry.Info(); err == nil {
+				names = append(names, fmt.Sprintf("%s %d", entry.Name(), fileInformation.Size()))
 			}
 		}
 		t.Fatalf("round %d: %s, and the directory holds [%s]", round, fmt.Sprintf(format, arguments...), strings.Join(names, ", "))

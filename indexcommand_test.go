@@ -79,8 +79,8 @@ func TestRebuildIndexAndVerifyIndexCommands(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i := range 30 {
-		if err := opened.Update(func(tx *store.Transaction) error {
-			tx.Put([]byte(fmt.Sprint("k", i)), []byte("value"))
+		if err := opened.Update(func(transaction *store.Transaction) error {
+			transaction.Put([]byte(fmt.Sprint("k", i)), []byte("value"))
 			return nil
 		}); err != nil {
 			t.Fatal(err)

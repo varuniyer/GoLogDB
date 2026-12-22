@@ -57,7 +57,10 @@ func TestPromoteTakesTheSequencesThatItIsGiven(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := opened.Update(func(tx *store.Transaction) error { tx.Put([]byte("key"), []byte("value")); return nil }); err != nil {
+	if err := opened.Update(func(transaction *store.Transaction) error {
+		transaction.Put([]byte("key"), []byte("value"))
+		return nil
+	}); err != nil {
 		t.Fatal(err)
 	}
 	if err := opened.Close(); err != nil {

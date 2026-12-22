@@ -16,11 +16,11 @@ func TestExistsFollowsPutsAndDeletes(t *testing.T) {
 	model := map[string]bool{}
 	for i, key := range []string{"a", "b", "", "a", "c", "b", "", "a"} {
 		model[key] = i%3 != 2
-		if err := s.Update(func(tx *Transaction) error {
+		if err := s.Update(func(transaction *Transaction) error {
 			if model[key] {
-				tx.Put([]byte(key), nil)
+				transaction.Put([]byte(key), nil)
 			} else {
-				tx.Delete([]byte(key))
+				transaction.Delete([]byte(key))
 			}
 			return nil
 		}); err != nil {
@@ -42,12 +42,12 @@ func TestExistsFollowsPutsAndDeletes(t *testing.T) {
 func commitRandomly(t *testing.T, s *Store, random *rand.Rand, model map[string]Entry) {
 	key := fmt.Sprintf("k%02d", random.IntN(30))
 	value := []byte(fmt.Sprint(random.IntN(1000)))
-	if err := s.Update(func(tx *Transaction) error {
+	if err := s.Update(func(transaction *Transaction) error {
 		if random.IntN(4) == 0 {
-			tx.Delete([]byte(key))
+			transaction.Delete([]byte(key))
 			delete(model, key)
 		} else {
-			tx.Put([]byte(key), value)
+			transaction.Put([]byte(key), value)
 			model[key] = Entry{Key: []byte(key), Value: value, Version: s.sequence + 1}
 		}
 		return nil

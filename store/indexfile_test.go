@@ -63,11 +63,11 @@ func smallStore(t *testing.T) map[string][]byte {
 		t.Fatal(err)
 	}
 	for i := range 12 {
-		if err := s.Update(func(tx *Transaction) error {
-			tx.Put([]byte(fmt.Sprintf("key%02d", i)), bytes.Repeat([]byte{byte('a' + i)}, 4+20*(i%3)))
-			tx.Put([]byte(fmt.Sprintf("key%02d", i/2)), []byte("again"))
+		if err := s.Update(func(transaction *Transaction) error {
+			transaction.Put([]byte(fmt.Sprintf("key%02d", i)), bytes.Repeat([]byte{byte('a' + i)}, 4+20*(i%3)))
+			transaction.Put([]byte(fmt.Sprintf("key%02d", i/2)), []byte("again"))
 			if i%4 == 3 {
-				tx.Delete([]byte(fmt.Sprintf("key%02d", i-2)))
+				transaction.Delete([]byte(fmt.Sprintf("key%02d", i-2)))
 			}
 			return nil
 		}); err != nil {
@@ -90,8 +90,8 @@ func TestIndexFileOpenEqualsReplay(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for i, st := range workload(seed) {
-			if s, err = runStep(s, memory, st); err != nil && err != errCondition {
+		for i, workloadStep := range workload(seed) {
+			if s, err = runStep(s, memory, workloadStep); err != nil && err != errCondition {
 				t.Fatalf("workload %d step %d: %v", seed, i, err)
 			}
 			for _, files := range []map[string][]byte{memory.volatile(), closedCopy(t, memory.volatile())} {
@@ -487,9 +487,9 @@ func FuzzIndexFile(f *testing.F) {
 			panic(err)
 		}
 		for i := range 8 {
-			s.Update(func(tx *Transaction) error {
-				tx.Put([]byte(fmt.Sprintf("k%d", i)), []byte(strings.Repeat("v", i)))
-				tx.Delete([]byte(fmt.Sprintf("k%d", i/3)))
+			s.Update(func(transaction *Transaction) error {
+				transaction.Put([]byte(fmt.Sprintf("k%d", i)), []byte(strings.Repeat("v", i)))
+				transaction.Delete([]byte(fmt.Sprintf("k%d", i/3)))
 				return nil
 			})
 		}

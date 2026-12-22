@@ -19,11 +19,11 @@ func TestDamagedValue(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	memory.mu.Lock()
+	memory.mutex.Lock()
 	data := memory.names["00000000.log"].data
 	at := bytes.Index(data, []byte("the value of b"))
 	data[at+4] ^= 0x10
-	memory.mu.Unlock()
+	memory.mutex.Unlock()
 	get := func(key string) (string, error) {
 		var value []byte
 		err := s.View(func(r Reader) (err error) {

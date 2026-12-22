@@ -121,9 +121,9 @@ func TestDeletingManyKeysOfAProject(t *testing.T) {
 	other := newProject(t, address, nil, "many2")
 	other.must(t, statusOK, putRequest("k", "v"))
 	total := 2*deletedKeysPerCommit + 5
-	if err := s.store.Update(func(tx *store.Transaction) error {
+	if err := s.store.Update(func(transaction *store.Transaction) error {
 		for i := range total {
-			tx.Put(fmt.Appendf(nil, "pmany\x00%d", i), nil)
+			transaction.Put(fmt.Appendf(nil, "pmany\x00%d", i), nil)
 		}
 		return nil
 	}); err != nil {
@@ -344,8 +344,8 @@ func TestAServerWithoutReplicationAdmitsNoFollower(t *testing.T) {
 	}
 	defer opened.Close()
 	hash, _ := hashPassword("older")
-	if err := opened.Update(func(tx *store.Transaction) error {
-		tx.Put([]byte(credentialKeyStart+replicationName), []byte(hash))
+	if err := opened.Update(func(transaction *store.Transaction) error {
+		transaction.Put([]byte(credentialKeyStart+replicationName), []byte(hash))
 		return nil
 	}); err != nil {
 		t.Fatal(err)

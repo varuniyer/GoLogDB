@@ -25,7 +25,7 @@ func loadScratch(e *env, count int, name func(int) string) error {
 	e.scratchNext.Store(0)
 	var wg sync.WaitGroup
 	var first error
-	var mu sync.Mutex
+	var mutex sync.Mutex
 	var idx int
 	for t := 0; t < 32; t++ {
 		wg.Add(1)
@@ -34,17 +34,17 @@ func loadScratch(e *env, count int, name func(int) string) error {
 			c := e.dialGologdb()
 			defer c.Close()
 			for {
-				mu.Lock()
+				mutex.Lock()
 				i := idx
 				idx++
-				mu.Unlock()
+				mutex.Unlock()
 				if i >= count {
 					return
 				}
 				if err := c.Put([]byte(name(i)), value); err != nil {
-					mu.Lock()
+					mutex.Lock()
 					first = err
-					mu.Unlock()
+					mutex.Unlock()
 					return
 				}
 			}

@@ -10,9 +10,9 @@ import (
 // rangeHolds runs a Batch of one range condition in its own commit and returns whether it held.
 func rangeHolds(t *testing.T, s *Store, start, end string, since uint64) (held bool, err error) {
 	t.Helper()
-	err = s.Update(func(tx *Transaction) error {
+	err = s.Update(func(transaction *Transaction) error {
 		var err error
-		held, err = tx.Batch([]Condition{{Key: []byte(start), End: []byte(end), OnRange: true, HasEnd: end != "", Since: since}}, func() error { return nil })
+		held, err = transaction.Batch([]Condition{{Key: []byte(start), End: []byte(end), OnRange: true, HasEnd: end != "", Since: since}}, func() error { return nil })
 		return err
 	})
 	return held, err
@@ -59,23 +59,23 @@ func TestRangeConditionSeesTheCommitsOwnChanges(t *testing.T) {
 	}
 	putKeys(t, s, "a", "m")
 	since := s.sequence
-	if err := s.Update(func(tx *Transaction) error {
+	if err := s.Update(func(transaction *Transaction) error {
 		check := func(start, end string, expected bool, why string) {
-			held, err := tx.Batch([]Condition{{Key: []byte(start), End: []byte(end), OnRange: true, HasEnd: end != "", Since: since}}, func() error { return nil })
+			held, err := transaction.Batch([]Condition{{Key: []byte(start), End: []byte(end), OnRange: true, HasEnd: end != "", Since: since}}, func() error { return nil })
 			if err != nil || held != expected {
 				t.Errorf("%s: the condition on [%q, %q) gave %v, %v, and %v is expected", why, start, end, held, err, expected)
 			}
 		}
 		check("a", "z", true, "an unchanged commit")
-		tx.Put([]byte("b"), nil)
+		transaction.Put([]byte("b"), nil)
 		check("a", "b", true, "a put at the end key")
 		check("b", "c", false, "a put in the range")
-		tx.Advance()
-		tx.Delete([]byte("m"))
+		transaction.Advance()
+		transaction.Delete([]byte("m"))
 		check("l", "", false, "a delete in a range without an end")
 		check("n", "", true, "a range after the changes")
 		// A Batch whose write fails removes its changes, and the check then ignores them.
-		tx.Batch(nil, func() error { tx.Put([]byte("q"), nil); return errors.New("refused") })
+		transaction.Batch(nil, func() error { transaction.Put([]byte("q"), nil); return errors.New("refused") })
 		check("p", "r", true, "the removed put")
 		return nil
 	}); err != nil {
@@ -137,12 +137,12 @@ func TestRangeConditionErrors(t *testing.T) {
 		t.Errorf("a sequence after the last commit gave %v", err)
 	}
 	maxScannedKeys = 4
-	if err := s.Update(func(tx *Transaction) error {
+	if err := s.Update(func(transaction *Transaction) error {
 		two := []Condition{{Key: []byte("a"), OnRange: true, Since: 1}, {Key: []byte("a"), OnRange: true, Since: 1}}
-		if held, err := tx.Batch(two[:1], func() error { return nil }); !held || err != nil {
+		if held, err := transaction.Batch(two[:1], func() error { return nil }); !held || err != nil {
 			t.Errorf("three keys under a limit of 4 gave %v, %v", held, err)
 		}
-		if held, err := tx.Batch(two, func() error { return nil }); held || !errors.Is(err, ErrScanLimit) {
+		if held, err := transaction.Batch(two, func() error { return nil }); held || !errors.Is(err, ErrScanLimit) {
 			t.Errorf("six keys under a limit of 4 gave %v, %v", held, err)
 		}
 		return nil
@@ -186,19 +186,19 @@ func TestRangeConditionMatchesAnOracle(t *testing.T) {
 			}
 			base := len(events)
 			var inCommit []string
-			err := s.Update(func(tx *Transaction) error {
+			err := s.Update(func(transaction *Transaction) error {
 				for range 1 + random.IntN(5) {
 					switch random.IntN(5) {
 					case 0:
-						tx.Advance()
+						transaction.Advance()
 					case 1, 2:
 						k := key()
-						tx.Put([]byte(k), nil)
-						events = append(events, event{tx.Sequence(), k})
+						transaction.Put([]byte(k), nil)
+						events = append(events, event{transaction.Sequence(), k})
 						inCommit = append(inCommit, k)
 					case 3:
 						k := key()
-						tx.Delete([]byte(k))
+						transaction.Delete([]byte(k))
 						events = append(events, event{0, k})
 						inCommit = append(inCommit, k)
 					default:
@@ -218,7 +218,7 @@ func TestRangeConditionMatchesAnOracle(t *testing.T) {
 								expected = false
 							}
 						}
-						held, err := tx.Batch([]Condition{{Key: []byte(start), End: []byte(end), OnRange: true, HasEnd: end != "", Since: since}}, func() error { return nil })
+						held, err := transaction.Batch([]Condition{{Key: []byte(start), End: []byte(end), OnRange: true, HasEnd: end != "", Since: since}}, func() error { return nil })
 						if err != nil || held != expected {
 							t.Fatalf("seed %d, step %d: the condition on [%q, %q) since %d gave %v, %v with the minimum %d, and %v is expected", seed, step, start, end, since, held, err, s.deleted.minimum, expected)
 						}
@@ -234,7 +234,7 @@ func TestRangeConditionMatchesAnOracle(t *testing.T) {
 				}
 				for i := base; i < len(events); i++ {
 					if events[i].sequence == 0 {
-						events[i].sequence = tx.Sequence()
+						events[i].sequence = transaction.Sequence()
 					}
 				}
 				return nil

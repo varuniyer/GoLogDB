@@ -29,7 +29,7 @@ type keyValueState struct {
 // linearizable requires an order of the clients' calls that a map explains, with each call placed
 // between its start and its return. Compactions run beside the clients.
 func linearizable(t *testing.T, s *Store, clients, each int) {
-	var mu sync.Mutex
+	var mutex sync.Mutex
 	var history []porcupine.Operation
 	var group sync.WaitGroup
 	started := time.Now()
@@ -83,9 +83,9 @@ func linearizable(t *testing.T, s *Store, clients, each int) {
 					t.Error(err)
 					return
 				}
-				mu.Lock()
+				mutex.Lock()
 				history = append(history, porcupine.Operation{ClientId: client, Input: request, Call: called, Output: reply, Return: returned})
-				mu.Unlock()
+				mutex.Unlock()
 			}
 		}()
 	}
@@ -167,7 +167,7 @@ type rangeState [8]keyValueState
 // rangeLinearizable requires an order of the clients' calls that a map of eight keys explains, where
 // the calls include scans of ranges and range deletes, with every key's state in the model.
 func rangeLinearizable(t *testing.T, s *Store, clients, each int) {
-	var mu sync.Mutex
+	var mutex sync.Mutex
 	var history []porcupine.Operation
 	var group sync.WaitGroup
 	started := time.Now()
@@ -204,9 +204,9 @@ func rangeLinearizable(t *testing.T, s *Store, clients, each int) {
 						return err
 					})
 				default:
-					err = s.Update(func(tx *Transaction) error {
+					err = s.Update(func(transaction *Transaction) error {
 						var last []byte
-						reply.deleted, last, reply.more = tx.DeleteRange(Range{Start: []byte(request.key), End: []byte(request.end), HasEnd: request.hasEnd}, request.limit)
+						reply.deleted, last, reply.more = transaction.DeleteRange(Range{Start: []byte(request.key), End: []byte(request.end), HasEnd: request.hasEnd}, request.limit)
 						reply.last = string(last)
 						return nil
 					})
@@ -216,9 +216,9 @@ func rangeLinearizable(t *testing.T, s *Store, clients, each int) {
 					t.Error(err)
 					return
 				}
-				mu.Lock()
+				mutex.Lock()
 				history = append(history, porcupine.Operation{ClientId: client, Input: request, Call: called, Output: reply, Return: returned})
-				mu.Unlock()
+				mutex.Unlock()
 			}
 		}()
 	}

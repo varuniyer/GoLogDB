@@ -31,7 +31,7 @@ func compressedStore(t testing.TB, minimum, level int) (*Store, *memoryFileSyste
 
 func put(t testing.TB, s *Store, key string, value []byte) {
 	t.Helper()
-	if err := s.Update(func(tx *Transaction) error { tx.Put([]byte(key), value); return nil }); err != nil {
+	if err := s.Update(func(transaction *Transaction) error { transaction.Put([]byte(key), value); return nil }); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -151,9 +151,9 @@ func TestUncompressingStoreReadsCompressedValues(t *testing.T) {
 func TestTransactionReadsItsOwnPutBeforeCompression(t *testing.T) {
 	s, _ := compressedStore(t, 1, 5)
 	value := compressible(2000)
-	err := s.Update(func(tx *Transaction) error {
-		tx.Put([]byte("a"), value)
-		got, _, found, err := tx.Get([]byte("a"))
+	err := s.Update(func(transaction *Transaction) error {
+		transaction.Put([]byte("a"), value)
+		got, _, found, err := transaction.Get([]byte("a"))
 		if err != nil || !found || !bytes.Equal(got, value) {
 			t.Errorf("a transaction read %d bytes of its own put, %v, %v", len(got), found, err)
 		}
@@ -172,8 +172,8 @@ func TestValueConditionOnCompressedKey(t *testing.T) {
 	put(t, s, "a", value)
 	put(t, s, "raw", []byte("x"))
 	try := func(key string, held []byte) (applied bool) {
-		err := s.Update(func(tx *Transaction) (err error) {
-			applied, err = tx.Batch([]Condition{{Key: []byte(key), OnValue: true, Value: held}}, func() error { return nil })
+		err := s.Update(func(transaction *Transaction) (err error) {
+			applied, err = transaction.Batch([]Condition{{Key: []byte(key), OnValue: true, Value: held}}, func() error { return nil })
 			return err
 		})
 		if err != nil {
@@ -200,16 +200,16 @@ func TestCompressedValueBitFlips(t *testing.T) {
 	}
 	for offset := currentNode.offset; offset < currentNode.offset+int64(currentNode.length)+4; offset++ {
 		for bit := range 8 {
-			memory.mu.Lock()
+			memory.mutex.Lock()
 			memory.names["00000000.log"].data[offset] ^= 1 << bit
-			memory.mu.Unlock()
+			memory.mutex.Unlock()
 			got, _, _, err := getFrom(s, "b")
 			if err == nil || !strings.Contains(err.Error(), "damaged") {
 				t.Fatalf("flipping bit %d of byte %d of the stored value gave %d bytes and the error %v", bit, offset-currentNode.offset, len(got), err)
 			}
-			memory.mu.Lock()
+			memory.mutex.Lock()
 			memory.names["00000000.log"].data[offset] ^= 1 << bit
-			memory.mu.Unlock()
+			memory.mutex.Unlock()
 		}
 	}
 	requireGet(t, s, "b", string(value), 2)

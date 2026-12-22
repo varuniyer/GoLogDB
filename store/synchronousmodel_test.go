@@ -296,21 +296,21 @@ func (x *run) work(steps []step) {
 }
 
 func (x *run) advance(steps []step) {
-	for _, st := range steps {
+	for _, workloadStep := range steps {
 		var err error
-		if st.name == "reopen" {
+		if workloadStep.name == "reopen" {
 			// A restart empties the primary's acknowledgments, and the followers report again.
 			x.acks = NewAcknowledgments(x.required, time.Hour, newClock().now)
 			x.connections++
 		}
-		x.primary, err = runStep(x.primary, x.primaryMem, st)
+		x.primary, err = runStep(x.primary, x.primaryMem, workloadStep)
 		if err == errCondition {
 			err = nil
 		}
 		if err != nil {
 			x.t.Fatal(err)
 		}
-		if st.name == "commit" && applyStep(x.model, st) {
+		if workloadStep.name == "commit" && applyStep(x.model, workloadStep) {
 			if sequence, _ := x.primaryCommitted(); len(x.commits) == 0 || x.commits[len(x.commits)-1].through != sequence {
 				x.commits = append(x.commits, followedCommit{through: sequence, after: maps.Clone(x.model)})
 				if x.rule == acknowledgeAtCommit {

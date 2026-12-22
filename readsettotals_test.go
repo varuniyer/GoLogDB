@@ -37,7 +37,7 @@ func TestConcurrentTransfersKeepTheSum(t *testing.T) {
 		setup.must(t, statusOK, putRequest(accountKey(account), fmt.Sprint(initialBalance)))
 	}
 	setup.must(t, statusOK, putRequest(accountKey(accountCount), fmt.Sprint(openedAccounts)))
-	var mu sync.Mutex
+	var mutex sync.Mutex
 	applied, refused, readOnlyTransactions := map[int]int{}, 0, 0
 	var running sync.WaitGroup
 	started := time.Now()
@@ -50,7 +50,7 @@ func TestConcurrentTransfersKeepTheSum(t *testing.T) {
 				if !ok {
 					return
 				}
-				mu.Lock()
+				mutex.Lock()
 				switch {
 				case !done.applied:
 					refused++
@@ -69,7 +69,7 @@ func TestConcurrentTransfersKeepTheSum(t *testing.T) {
 						t.Errorf("a committed read-only transaction: %v", err)
 					}
 				}
-				mu.Unlock()
+				mutex.Unlock()
 			}
 		})
 	}

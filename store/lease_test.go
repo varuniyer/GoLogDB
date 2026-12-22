@@ -36,8 +36,8 @@ func TestLeaseMatchesAMap(t *testing.T) {
 		} else {
 			refused++
 		}
-		if err := s.Update(func(tx *Transaction) error {
-			expiry, isTaken, err := tx.Lease([]byte(key), []byte(owner), duration, now)
+		if err := s.Update(func(transaction *Transaction) error {
+			expiry, isTaken, err := transaction.Lease([]byte(key), []byte(owner), duration, now)
 			if err != nil || isTaken != expectedTaken || !expiry.Equal(expected.expiry) {
 				t.Fatalf("Lease(%s, %s, %v) at %v = %v, %v, %v and the model holds %+v", key, owner, duration, now, expiry, isTaken, err, expected)
 			}
@@ -54,9 +54,9 @@ func TestLeaseReturnsAnErrorForAValueWithoutAnExpiry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.Update(func(tx *Transaction) error {
-		tx.Put([]byte("k"), []byte("short"))
-		if _, taken, err := tx.Lease([]byte("k"), []byte("owner"), time.Second, time.Unix(1, 0)); !errors.Is(err, ErrLease) || taken {
+	s.Update(func(transaction *Transaction) error {
+		transaction.Put([]byte("k"), []byte("short"))
+		if _, taken, err := transaction.Lease([]byte("k"), []byte("owner"), time.Second, time.Unix(1, 0)); !errors.Is(err, ErrLease) || taken {
 			t.Errorf("a lease on a value of 5 bytes returned %v, %v", taken, err)
 		}
 		return nil

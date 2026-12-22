@@ -54,7 +54,7 @@ func TestBackupCommandBesideAWritingServer(t *testing.T) {
 	login(t, address, nil, adminName, adminPassword).must(t, statusOK, setCredentialRequest("one", "one password"))
 	const clients, interval = 8, 700
 	type put struct{ number, version uint64 }
-	var mu sync.Mutex
+	var mutex sync.Mutex
 	var acknowledged [clients][]put
 	var count, highest atomic.Uint64
 	var stop atomic.Bool
@@ -73,9 +73,9 @@ func TestBackupCommandBesideAWritingServer(t *testing.T) {
 				for _, b := range reply[1:] {
 					version = version<<8 | uint64(b)
 				}
-				mu.Lock()
+				mutex.Lock()
 				acknowledged[client] = append(acknowledged[client], put{number, version})
-				mu.Unlock()
+				mutex.Unlock()
 				for seen := highest.Load(); version > seen && !highest.CompareAndSwap(seen, version); seen = highest.Load() {
 				}
 				count.Add(1)
@@ -110,9 +110,9 @@ func TestBackupCommandBesideAWritingServer(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		info, _ := os.Stat(filepath.Join(to, name))
-		if fmt.Sprintf("%x", sha256.Sum256(copied)) != fields[4] || fields[3] != fmt.Sprint(len(copied)) || info.Mode().Perm() != 0o600 {
-			t.Fatalf("the file of backup %d holds %d bytes of mode %v, and the line says %q", round, len(copied), info.Mode(), printed)
+		fileInformation, _ := os.Stat(filepath.Join(to, name))
+		if fmt.Sprintf("%x", sha256.Sum256(copied)) != fields[4] || fields[3] != fmt.Sprint(len(copied)) || fileInformation.Mode().Perm() != 0o600 {
+			t.Fatalf("the file of backup %d holds %d bytes of mode %v, and the line says %q", round, len(copied), fileInformation.Mode(), printed)
 		}
 		if sequence < before {
 			t.Fatalf("backup %d holds sequence %d and a client had an acknowledgement of version %d before it started", round, sequence, before)
@@ -127,7 +127,7 @@ func TestBackupCommandBesideAWritingServer(t *testing.T) {
 		}
 		second, secondAddress := runBinary(t, built, "-data-directory", restored, "-admin-password-hash", hashFile)
 		check := login(t, secondAddress, nil, "one", "one password")
-		mu.Lock()
+		mutex.Lock()
 		for client := range clients {
 			value, version, found := check.get(t, fmt.Sprint("client", client))
 			number, _ := strconv.ParseUint(value[:min(12, len(value))], 10, 64)
@@ -141,7 +141,7 @@ func TestBackupCommandBesideAWritingServer(t *testing.T) {
 				t.Fatalf("backup %d at sequence %d holds put %d of client %d at version %d, found %v, and the client's acknowledged put %d is covered", round, sequence, number, client, version, found, covered)
 			}
 		}
-		mu.Unlock()
+		mutex.Unlock()
 		second.Process.Kill()
 		second.Wait()
 		os.RemoveAll(to)
@@ -167,8 +167,8 @@ func TestBackupAndVerifyCommandsRefuse(t *testing.T) {
 	}
 	defer opened.Close()
 	for i := range 3 {
-		if err := opened.Update(func(tx *store.Transaction) error {
-			tx.Put([]byte(fmt.Sprint("k", i)), []byte("value"))
+		if err := opened.Update(func(transaction *store.Transaction) error {
+			transaction.Put([]byte(fmt.Sprint("k", i)), []byte("value"))
 			return nil
 		}); err != nil {
 			t.Fatal(err)

@@ -18,7 +18,7 @@ func jsonLike(i, n int) []byte {
 
 func setDictionary(t testing.TB, s *Store, number uint32, dictionary []byte) error {
 	t.Helper()
-	return s.Update(func(tx *Transaction) error { return tx.SetCompressionDictionary(number, dictionary) })
+	return s.Update(func(transaction *Transaction) error { return transaction.SetCompressionDictionary(number, dictionary) })
 }
 
 // headerOf returns the dictionary number that a stored value names.
@@ -92,11 +92,11 @@ func TestACommitUsesTheHighestDictionaryOfTheCommitsBeforeIt(t *testing.T) {
 		}
 		requireGet(t, s, key, string(jsonLike(5, 400)), s.keys.mustFind(key).version)
 	}
-	err := s.Update(func(tx *Transaction) error {
-		if err := tx.SetCompressionDictionary(12, jsonLike(1, 3000)); err != nil {
+	err := s.Update(func(transaction *Transaction) error {
+		if err := transaction.SetCompressionDictionary(12, jsonLike(1, 3000)); err != nil {
 			return err
 		}
-		tx.Put([]byte("same"), jsonLike(5, 400))
+		transaction.Put([]byte("same"), jsonLike(5, 400))
 		return nil
 	})
 	if err != nil || headerOf(t, s, "same") != 9 {
@@ -115,13 +115,15 @@ func TestSetCompressionDictionaryRefusesWhatItCannotStore(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, attempt := range map[string]func(*Transaction) error{
-		"number 0":          func(tx *Transaction) error { return tx.SetCompressionDictionary(0, []byte("abc")) },
-		"no bytes":          func(tx *Transaction) error { return tx.SetCompressionDictionary(6, nil) },
-		"over 32 KiB":       func(tx *Transaction) error { return tx.SetCompressionDictionary(6, make([]byte, 32<<10+1)) },
-		"the stored number": func(tx *Transaction) error { return tx.SetCompressionDictionary(5, []byte("abc")) },
-		"a lower number":    func(tx *Transaction) error { return tx.SetCompressionDictionary(4, []byte("abc")) },
-		"two in a commit": func(tx *Transaction) error {
-			return errors.Join(tx.SetCompressionDictionary(8, []byte("abc")), tx.SetCompressionDictionary(7, []byte("abc")))
+		"number 0": func(transaction *Transaction) error { return transaction.SetCompressionDictionary(0, []byte("abc")) },
+		"no bytes": func(transaction *Transaction) error { return transaction.SetCompressionDictionary(6, nil) },
+		"over 32 KiB": func(transaction *Transaction) error {
+			return transaction.SetCompressionDictionary(6, make([]byte, 32<<10+1))
+		},
+		"the stored number": func(transaction *Transaction) error { return transaction.SetCompressionDictionary(5, []byte("abc")) },
+		"a lower number":    func(transaction *Transaction) error { return transaction.SetCompressionDictionary(4, []byte("abc")) },
+		"two in a commit": func(transaction *Transaction) error {
+			return errors.Join(transaction.SetCompressionDictionary(8, []byte("abc")), transaction.SetCompressionDictionary(7, []byte("abc")))
 		},
 	} {
 		if err := s.Update(attempt); !errors.Is(err, ErrDictionary) {
@@ -172,9 +174,9 @@ func TestDamagedDictionaryFailsEveryValueThatNamesIt(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			damagedMemory.mu.Lock()
+			damagedMemory.mutex.Lock()
 			damagedMemory.names["00000000.log"].data[offset] ^= 1 << bit
-			damagedMemory.mu.Unlock()
+			damagedMemory.mutex.Unlock()
 			if value, _, _, err := getFrom(cold, "a"); err == nil {
 				t.Fatalf("flipping bit %d of byte %d of the dictionary left a read that returned %d bytes", bit, offset-currentNode.offset, len(value))
 			}

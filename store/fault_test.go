@@ -61,7 +61,7 @@ func runFaulted(memory *memoryFileSystem, steps []step, seed uint64) []string {
 	}
 	open()
 	mustRefuse, anySyncFailed, uncertain := false, false, 0
-	for i, st := range steps {
+	for i, workloadStep := range steps {
 		if s == nil {
 			if open(); s == nil {
 				continue
@@ -69,7 +69,7 @@ func runFaulted(memory *memoryFileSystem, steps []step, seed uint64) []string {
 			mustRefuse = false
 		}
 		triggered, writes := len(memory.triggered), memory.counts["write"]
-		switch st.name {
+		switch workloadStep.name {
 		case "compact":
 			s.Compact()
 		case "reopen":
@@ -83,7 +83,7 @@ func runFaulted(memory *memoryFileSystem, steps []step, seed uint64) []string {
 			mustRefuse = false
 			continue
 		case "commit":
-			err := commitStep(s, st)
+			err := commitStep(s, workloadStep)
 			acknowledged := err == nil
 			if acknowledged && mustRefuse {
 				violate("step %d: the store acknowledged a commit after a write or sync of its log failed", i)
@@ -99,34 +99,34 @@ func runFaulted(memory *memoryFileSystem, steps []step, seed uint64) []string {
 				} else {
 					for _, model := range allowed {
 						applied := maps.Clone(model)
-						applyStep(applied, st)
+						applyStep(applied, workloadStep)
 						allowed = append(allowed, applied)
 					}
 				}
 			}
 			if acknowledged {
 				for _, model := range allowed {
-					applyStep(model, st)
+					applyStep(model, workloadStep)
 				}
 			}
 		}
 		for _, c := range memory.triggered[triggered:] {
-			if c.isLog && (c.name == "write" || c.name == "sync") && st.name == "commit" {
+			if c.isLog && (c.name == "write" || c.name == "sync") && workloadStep.name == "commit" {
 				mustRefuse = true
 			}
 			anySyncFailed = anySyncFailed || c.name == "sync"
 		}
 		if found, err := contents(s); err == nil && !slices.ContainsFunc(allowed, equalTo(found)) {
-			violate("step %d (%s): the running store holds %s", i, st.name, short(found))
+			violate("step %d (%s): the running store holds %s", i, workloadStep.name, short(found))
 		}
 		savedInjection := memory.inject
 		memory.inject = nil
 		if _, err := recovered(memory.volatile(), allowed); err != nil {
-			violate("step %d (%s), then a restart without a power cut: %v", i, st.name, err)
+			violate("step %d (%s), then a restart without a power cut: %v", i, workloadStep.name, err)
 		}
 		memory.powerCutBaseAfter(len(memory.operations)).states(rand.New(rand.NewPCG(seed, uint64(i))), 4, func(files map[string][]byte, description string) {
 			if _, err := recovered(files, allowed); err != nil {
-				violate("step %d (%s), then a power cut that leaves [%s]: %v", i, st.name, description, err)
+				violate("step %d (%s), then a power cut that leaves [%s]: %v", i, workloadStep.name, description, err)
 			}
 		})
 		memory.inject = savedInjection

@@ -144,8 +144,8 @@ func TestBackupOnDisk(t *testing.T) {
 	if err != nil || len(entries) != 1 || entries[0].Name() != "00000000.log" {
 		t.Fatalf("the destination holds %v, %v", entries, err)
 	}
-	if info, err := entries[0].Info(); err != nil || info.Mode().Perm() != 0o600 || info.Size() != summary.Size {
-		t.Fatalf("the copy has the mode %v and size %d, %v, and the summary says %d bytes", info.Mode(), info.Size(), err, summary.Size)
+	if fileInformation, err := entries[0].Info(); err != nil || fileInformation.Mode().Perm() != 0o600 || fileInformation.Size() != summary.Size {
+		t.Fatalf("the copy has the mode %v and size %d, %v, and the summary says %d bytes", fileInformation.Mode(), fileInformation.Size(), err, summary.Size)
 	}
 	if verified, err := Verify(to); err != nil || verified != summary || summary.Sequence != 20 {
 		t.Fatalf("verify returned %v, %v for the copy of a store at sequence 20, and the backup returned %v", verified, err, summary)

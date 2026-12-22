@@ -179,9 +179,9 @@ func TestARangeDeleteRemovesAtMostTheCap(t *testing.T) {
 	// The cap is the number that docs/limits.md states.
 	const documentedCap = 100_000
 	total := documentedCap + 5
-	if err := s.store.Update(func(tx *store.Transaction) error {
+	if err := s.store.Update(func(transaction *store.Transaction) error {
 		for i := range total {
-			tx.Put(fmt.Appendf(nil, "pone\x00k%06d", i), nil)
+			transaction.Put(fmt.Appendf(nil, "pone\x00k%06d", i), nil)
 		}
 		return nil
 	}); err != nil {

@@ -22,10 +22,10 @@ func TestAppendValueMatchesGet(t *testing.T) {
 	if err := commitStep(s, step{changes: []change{{key: "empty", value: []byte{}}}}); err != nil {
 		t.Fatal(err)
 	}
-	memory.mu.Lock()
+	memory.mutex.Lock()
 	data := memory.names["00000000.log"].data
 	data[bytes.Index(data, []byte("the value of b"))+4] ^= 0x10
-	memory.mu.Unlock()
+	memory.mutex.Unlock()
 	s.View(func(r Reader) error {
 		prefix := []byte("prefix")
 		for _, key := range []string{"a", "c", "empty"} {

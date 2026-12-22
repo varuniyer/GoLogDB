@@ -15,8 +15,8 @@ func logOf(memory *memoryFileSystem, s *Store) []byte {
 func TestReadLogStates(t *testing.T) {
 	memory := newMemoryFileSystem(nil)
 	s, _ := openOn(memory, "d")
-	for _, st := range workload(1)[:6] {
-		commitStep(s, st)
+	for _, workloadStep := range workload(1)[:6] {
+		commitStep(s, workloadStep)
 	}
 	full, err := s.ReadLog(0, 0, nil, 1<<20)
 	if err != nil || full.State != LogData || int64(len(full.Data)) != s.size || full.Size != s.size || full.Sequence != s.sequence || !bytes.Equal(full.Data, logOf(memory, s)) {
@@ -119,9 +119,9 @@ func TestReadLogStopsAtTheCommittedSize(t *testing.T) {
 // TestChangedWakesAWaiter requires that a commit, a compaction, an appended chunk, and a segment copy each close the
 // channel that Changed returned before them.
 func TestChangedWakesAWaiter(t *testing.T) {
-	pm, fm := newMemoryFileSystem(nil), newMemoryFileSystem(nil)
-	primary, _ := openOn(pm, "d")
-	follower, _ := openOn(fm, "f")
+	primaryMemory, followerMemory := newMemoryFileSystem(nil), newMemoryFileSystem(nil)
+	primary, _ := openOn(primaryMemory, "d")
+	follower, _ := openOn(followerMemory, "f")
 	closed := func(c <-chan struct{}) bool {
 		select {
 		case <-c:

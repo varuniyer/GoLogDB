@@ -54,15 +54,15 @@ func (s *server) commitGroups() {
 		timer.Stop()
 		// Every lease of the group takes its expiry from this one reading of the clock.
 		now := time.Now()
-		err := s.store.Update(func(tx *store.Transaction) error {
+		err := s.store.Update(func(transaction *store.Transaction) error {
 			first, returned := group[0].writes[0], 0
 			for _, submitted := range group {
 				for _, queued := range submitted.writes {
 					// Each write takes a sequence number of its own, so a version names one write's value.
 					if queued != first {
-						tx.Advance()
+						transaction.Advance()
 					}
-					queued.reply = apply(tx, queued, now, &returned, s.limits.returnedBytes)
+					queued.reply = apply(transaction, queued, now, &returned, s.limits.returnedBytes)
 				}
 			}
 			if s.limits.failCommit != nil && s.limits.failCommit() {
@@ -94,23 +94,23 @@ func (s *server) commitGroups() {
 
 // apply stages one write in the commit and returns its reply. A write that the store refuses
 // leaves the commit as it was before the write. returned counts the previous values' bytes that the commit's replies hold, and the commit may return returnedBytes of them.
-func apply(tx *store.Transaction, queued *write, now time.Time, returned *int, returnedBytes int) []byte {
+func apply(transaction *store.Transaction, queued *write, now time.Time, returned *int, returnedBytes int) []byte {
 	if queued.from.revoked.Load() {
 		return []byte{statusForbidden}
 	}
 	r, stored := &queued.request, queued.from.stored
-	committed := binary.BigEndian.AppendUint64([]byte{statusOK}, tx.Sequence())
+	committed := binary.BigEndian.AppendUint64([]byte{statusOK}, transaction.Sequence())
 	switch r.operation {
 	case operationPut, operationSetCredential:
-		tx.Put(stored(r.key), r.value)
+		transaction.Put(stored(r.key), r.value)
 	case operationSetCompressionDictionary:
-		if err := tx.SetCompressionDictionary(r.number, r.dictionary); err != nil {
+		if err := transaction.SetCompressionDictionary(r.number, r.dictionary); err != nil {
 			return refusal(err)
 		}
 	case operationDelete, operationDeleteCredential:
-		tx.Delete(stored(r.key))
+		transaction.Delete(stored(r.key))
 	case operationPutReturningPrevious, operationDeleteReturningPrevious:
-		previous, version, found, err := tx.Get(stored(r.key))
+		previous, version, found, err := transaction.Get(stored(r.key))
 		if err != nil {
 			return refusal(err)
 		}
@@ -119,9 +119,9 @@ func apply(tx *store.Transaction, queued *write, now time.Time, returned *int, r
 		}
 		*returned += len(previous)
 		if r.operation == operationPutReturningPrevious {
-			tx.Put(stored(r.key), r.value)
+			transaction.Put(stored(r.key), r.value)
 		} else {
-			tx.Delete(stored(r.key))
+			transaction.Delete(stored(r.key))
 		}
 		committed = append(committed, asByte(found))
 		if found {
@@ -134,7 +134,7 @@ func apply(tx *store.Transaction, queued *write, now time.Time, returned *int, r
 			selected, limit = store.Range{HasEnd: true}, int(min(r.limit, maxRangeDeleteKeys))
 			selected.Start, selected.End = queued.from.storedRange(r.key, r.end)
 		}
-		deleted, last, more := tx.DeleteRange(selected, limit)
+		deleted, last, more := transaction.DeleteRange(selected, limit)
 		reply := append(binary.BigEndian.AppendUint64(committed, uint64(deleted)), asByte(more))
 		if r.operation == operationRangeDelete {
 			// A project's client names its keys without the prefix.
@@ -142,7 +142,7 @@ func apply(tx *store.Transaction, queued *write, now time.Time, returned *int, r
 		}
 		return reply
 	case operationLease:
-		expiry, taken, err := tx.Lease(stored(r.key), r.value, time.Duration(r.milliseconds)*time.Millisecond, now)
+		expiry, taken, err := transaction.Lease(stored(r.key), r.value, time.Duration(r.milliseconds)*time.Millisecond, now)
 		if err != nil {
 			return refusal(err)
 		}
@@ -167,15 +167,15 @@ func apply(tx *store.Transaction, queued *write, now time.Time, returned *int, r
 			return append([]byte{statusInvalid}, fmt.Sprintf("A transaction names at most %d range conditions and %d key conditions.", maxRangeConditions, maxKeyConditions)...)
 		}
 		var sums []byte
-		applied, err := tx.Batch(conditions, func() error {
+		applied, err := transaction.Batch(conditions, func() error {
 			for _, change := range r.effects {
 				switch change.operation {
 				case effectPut:
-					tx.Put(stored(change.key), change.value)
+					transaction.Put(stored(change.key), change.value)
 				case effectDelete:
-					tx.Delete(stored(change.key))
+					transaction.Delete(stored(change.key))
 				case effectAdd:
-					sum, err := tx.Add(stored(change.key), change.amount)
+					sum, err := transaction.Add(stored(change.key), change.amount)
 					if err != nil {
 						return err
 					}

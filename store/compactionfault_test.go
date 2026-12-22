@@ -21,8 +21,8 @@ func TestFailedCompaction(t *testing.T) {
 	before, after := map[string]int{}, map[string]int{}
 	clean := newMemoryFileSystem(nil)
 	s, _ := openOn(clean, "d")
-	for _, st := range steps[:3] {
-		commitStep(s, st)
+	for _, workloadStep := range steps[:3] {
+		commitStep(s, workloadStep)
 	}
 	maps.Copy(before, clean.counts)
 	if err := s.Compact(); err != nil {

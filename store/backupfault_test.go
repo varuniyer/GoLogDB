@@ -21,8 +21,8 @@ func TestBackupFaults(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			for _, st := range steps[:upTo] {
-				if s, err = runStep(s, memory, st); err != nil && err != errCondition {
+			for _, workloadStep := range steps[:upTo] {
+				if s, err = runStep(s, memory, workloadStep); err != nil && err != errCondition {
 					t.Fatal(err)
 				}
 			}

@@ -162,11 +162,11 @@ func promoteCommand(arguments []string) {
 // readPasswordFile returns the password that a file holds up to its first line end. The file must be
 // a regular file whose mode grants access to its owner alone.
 func readPasswordFile(name string) (string, error) {
-	info, err := os.Stat(name)
+	fileInformation, err := os.Stat(name)
 	if err != nil {
 		return "", err
 	}
-	if !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 {
+	if !fileInformation.Mode().IsRegular() || fileInformation.Mode().Perm()&0o077 != 0 {
 		return "", fmt.Errorf("%s must be a regular file with a mode of 0600 or tighter", name)
 	}
 	content, err := os.ReadFile(name)

@@ -81,9 +81,9 @@ func checkDeletedKeys(s *Store) error {
 
 func deleteKeys(t *testing.T, s *Store, keys ...string) {
 	t.Helper()
-	if err := s.Update(func(tx *Transaction) error {
+	if err := s.Update(func(transaction *Transaction) error {
 		for _, key := range keys {
-			tx.Delete([]byte(key))
+			transaction.Delete([]byte(key))
 		}
 		return nil
 	}); err != nil {
@@ -93,9 +93,9 @@ func deleteKeys(t *testing.T, s *Store, keys ...string) {
 
 func putKeys(t *testing.T, s *Store, keys ...string) {
 	t.Helper()
-	if err := s.Update(func(tx *Transaction) error {
+	if err := s.Update(func(transaction *Transaction) error {
 		for _, key := range keys {
-			tx.Put([]byte(key), []byte("v"))
+			transaction.Put([]byte(key), []byte("v"))
 		}
 		return nil
 	}); err != nil {
@@ -110,10 +110,10 @@ func TestDeletedKeysTakeTheCommitsLastSequence(t *testing.T) {
 	}
 	putKeys(t, s, "a", "b", "c")
 	deleteKeys(t, s, "a")
-	if err := s.Update(func(tx *Transaction) error {
-		tx.Delete([]byte("b"))
-		tx.Advance()
-		tx.Delete([]byte("c"))
+	if err := s.Update(func(transaction *Transaction) error {
+		transaction.Delete([]byte("b"))
+		transaction.Advance()
+		transaction.Delete([]byte("c"))
 		return nil
 	}); err != nil {
 		t.Fatal(err)
@@ -192,13 +192,13 @@ func TestOpeningAnUncompactedLogRebuildsTheTable(t *testing.T) {
 		t.Fatal(err)
 	}
 	for range 300 {
-		if err := s.Update(func(tx *Transaction) error {
+		if err := s.Update(func(transaction *Transaction) error {
 			for range 1 + random.IntN(4) {
 				key := fmt.Sprintf("key%02d", random.IntN(60))
 				if random.IntN(2) == 0 {
-					tx.Put([]byte(key), []byte("v"))
+					transaction.Put([]byte(key), []byte("v"))
 				} else {
-					tx.Delete([]byte(key))
+					transaction.Delete([]byte(key))
 				}
 			}
 			return nil
@@ -266,9 +266,9 @@ func TestTwoDeletesOfAKeyInOneCommitCountOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	putKeys(t, s, "a", "b", "c")
-	if err := s.Update(func(tx *Transaction) error {
-		tx.Delete([]byte("a"))
-		tx.Delete([]byte("a"))
+	if err := s.Update(func(transaction *Transaction) error {
+		transaction.Delete([]byte("a"))
+		transaction.Delete([]byte("a"))
 		return nil
 	}); err != nil {
 		t.Fatal(err)

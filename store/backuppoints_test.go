@@ -73,15 +73,15 @@ func TestBackupBetweenCalls(t *testing.T) {
 			t.Fatal(err)
 		}
 		states := map[uint64][]Entry{}
-		for i, st := range steps {
-			if s, err = runStep(s, clean, st); err != nil && err != errCondition {
+		for i, workloadStep := range steps {
+			if s, err = runStep(s, clean, workloadStep); err != nil && err != errCondition {
 				t.Fatalf("step %d: %v", i, err)
 			}
 			if states[s.sequence], err = entriesOf(s); err != nil {
 				t.Fatal(err)
 			}
 		}
-		for i, st := range steps {
+		for i, workloadStep := range steps {
 			// A run with the step at call -1 counts the calls. Each later run puts the step before one call.
 			for point, calls := -1, 0; point < calls || point == -1; point++ {
 				memory := newMemoryFileSystem(nil)
@@ -97,7 +97,7 @@ func TestBackupBetweenCalls(t *testing.T) {
 				seen, sequenceAtSize, taken := 0, uint64(0), false
 				source := observedFileSystem{memory, func(name string) {
 					if seen == point {
-						s, _ = runStep(s, memory, st)
+						s, _ = runStep(s, memory, workloadStep)
 					}
 					seen++
 					// Each listing starts an attempt, and the first seek to the end of the segment takes its size.
@@ -112,7 +112,7 @@ func TestBackupBetweenCalls(t *testing.T) {
 				if point == -1 {
 					calls = seen
 				}
-				where := fmt.Sprintf("workload %d, step %d (%s) before call %d of %d", seed, i, st.name, point, calls)
+				where := fmt.Sprintf("workload %d, step %d (%s) before call %d of %d", seed, i, workloadStep.name, point, calls)
 				if err != nil {
 					t.Fatalf("%s: %v", where, err)
 				}

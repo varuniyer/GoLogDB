@@ -25,15 +25,15 @@ func TestDeleteRangeMatchesAMap(t *testing.T) {
 	bounds := []string{"", "k", "k00", "k01", "k0", "k15", "k29", "k3", "z", "j"}
 	deletedInTotal := 0
 	for commit := range 400 {
-		err := s.Update(func(tx *Transaction) error {
+		err := s.Update(func(transaction *Transaction) error {
 			for range 1 + random.IntN(8) {
 				key := fmt.Sprintf("k%02d", random.IntN(30))
 				switch random.IntN(5) {
 				case 0:
-					tx.Delete([]byte(key))
+					transaction.Delete([]byte(key))
 					delete(model, key)
 				case 1, 2:
-					tx.Put([]byte(key), []byte(key))
+					transaction.Put([]byte(key), []byte(key))
 					model[key] = key
 				default:
 					start, end, hasEnd, limit := bounds[random.IntN(len(bounds))], bounds[random.IntN(len(bounds))], random.IntN(4) > 0, random.IntN(12)
@@ -44,7 +44,7 @@ func TestDeleteRangeMatchesAMap(t *testing.T) {
 						}
 					}
 					expectedDeleted := min(limit, len(inRange))
-					deleted, last, more := tx.DeleteRange(Range{Start: []byte(start), End: []byte(end), HasEnd: hasEnd}, limit)
+					deleted, last, more := transaction.DeleteRange(Range{Start: []byte(start), End: []byte(end), HasEnd: hasEnd}, limit)
 					if deleted != expectedDeleted || more != (len(inRange) > limit) || deleted > 0 && string(last) != inRange[deleted-1] || deleted == 0 && last != nil {
 						t.Fatalf("commit %d: DeleteRange(%q, %q, %v, limit %d) = %d, %v and the model holds %q", commit, start, end, hasEnd, limit, deleted, more, inRange)
 					}
@@ -81,19 +81,19 @@ func TestDeleteRangeSeesTheCommitsEarlierChanges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Update(func(tx *Transaction) error {
+	if err := s.Update(func(transaction *Transaction) error {
 		for _, key := range []string{"a", "b", "c"} {
-			tx.Put([]byte(key), nil)
+			transaction.Put([]byte(key), nil)
 		}
 		return nil
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Update(func(tx *Transaction) error {
-		tx.Put([]byte("b0"), nil)
-		tx.Put([]byte("d"), nil)
-		tx.Delete([]byte("b"))
-		deleted, _, more := tx.DeleteRange(Range{Start: []byte("a"), End: []byte("d"), HasEnd: true}, 100)
+	if err := s.Update(func(transaction *Transaction) error {
+		transaction.Put([]byte("b0"), nil)
+		transaction.Put([]byte("d"), nil)
+		transaction.Delete([]byte("b"))
+		deleted, _, more := transaction.DeleteRange(Range{Start: []byte("a"), End: []byte("d"), HasEnd: true}, 100)
 		if deleted != 3 || more {
 			t.Errorf("the range delete counts %d, more %v, and the range held a, b0, and c", deleted, more)
 		}
@@ -113,9 +113,9 @@ func TestDeleteRangeLimitAndResume(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Update(func(tx *Transaction) error {
+	if err := s.Update(func(transaction *Transaction) error {
 		for i := range 30 {
-			tx.Put(fmt.Appendf(nil, "k%02d", i), nil)
+			transaction.Put(fmt.Appendf(nil, "k%02d", i), nil)
 		}
 		return nil
 	}); err != nil {
@@ -129,8 +129,8 @@ func TestDeleteRangeLimitAndResume(t *testing.T) {
 		var deleted int
 		var last []byte
 		var more bool
-		if err := s.Update(func(tx *Transaction) error {
-			deleted, last, more = tx.DeleteRange(Range{Start: start, End: []byte("k25"), HasEnd: true}, 10)
+		if err := s.Update(func(transaction *Transaction) error {
+			deleted, last, more = transaction.DeleteRange(Range{Start: start, End: []byte("k25"), HasEnd: true}, 10)
 			return nil
 		}); err != nil {
 			t.Fatal(err)
@@ -155,19 +155,19 @@ func TestDeleteRangeInABatchThatFails(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Update(func(tx *Transaction) error {
+	if err := s.Update(func(transaction *Transaction) error {
 		for _, key := range []string{"a", "b", "c"} {
-			tx.Put([]byte(key), nil)
+			transaction.Put([]byte(key), nil)
 		}
 		return nil
 	}); err != nil {
 		t.Fatal(err)
 	}
 	failure := errors.New("the write fails")
-	if err := s.Update(func(tx *Transaction) error {
-		tx.DeleteRange(Range{Start: []byte("a"), End: []byte("b"), HasEnd: true}, 10)
-		applied, err := tx.Batch(nil, func() error {
-			tx.DeleteRange(Range{Start: []byte("b"), End: []byte("d"), HasEnd: true}, 10)
+	if err := s.Update(func(transaction *Transaction) error {
+		transaction.DeleteRange(Range{Start: []byte("a"), End: []byte("b"), HasEnd: true}, 10)
+		applied, err := transaction.Batch(nil, func() error {
+			transaction.DeleteRange(Range{Start: []byte("b"), End: []byte("d"), HasEnd: true}, 10)
 			return failure
 		})
 		if applied || err != failure {
@@ -190,8 +190,8 @@ func TestDeleteRangeRemovesLeasesAndRaisesVersions(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Unix(1_800_000_000, 0)
-	if err := s.Update(func(tx *Transaction) error {
-		if _, taken, err := tx.Lease([]byte("lease"), []byte("first"), time.Hour, now); err != nil || !taken {
+	if err := s.Update(func(transaction *Transaction) error {
+		if _, taken, err := transaction.Lease([]byte("lease"), []byte("first"), time.Hour, now); err != nil || !taken {
 			t.Fatalf("the first lease returned %v, %v", taken, err)
 		}
 		return nil
@@ -200,11 +200,11 @@ func TestDeleteRangeRemovesLeasesAndRaisesVersions(t *testing.T) {
 	}
 	var earlier uint64
 	s.View(func(r Reader) error { _, earlier, _, _ = r.Get([]byte("lease")); return nil })
-	if err := s.Update(func(tx *Transaction) error {
-		if deleted, _, _ := tx.DeleteRange(Range{Prefix: []byte("lease")}, 10); deleted != 1 {
+	if err := s.Update(func(transaction *Transaction) error {
+		if deleted, _, _ := transaction.DeleteRange(Range{Prefix: []byte("lease")}, 10); deleted != 1 {
 			t.Errorf("the range delete counts %d keys", deleted)
 		}
-		if _, taken, err := tx.Lease([]byte("lease"), []byte("second"), time.Hour, now); err != nil || !taken {
+		if _, taken, err := transaction.Lease([]byte("lease"), []byte("second"), time.Hour, now); err != nil || !taken {
 			t.Errorf("the lease after the range delete returned %v, %v", taken, err)
 		}
 		return nil
@@ -226,11 +226,11 @@ func TestDeleteRangeHoldsToItsPrefix(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Update(func(tx *Transaction) error {
+	if err := s.Update(func(transaction *Transaction) error {
 		for _, key := range []string{"a", "\xff", "\xff\xff", "\xfe\xff", "b"} {
-			tx.Put([]byte(key), nil)
+			transaction.Put([]byte(key), nil)
 		}
-		deleted, _, more := tx.DeleteRange(Range{Prefix: []byte("\xff")}, 10)
+		deleted, _, more := transaction.DeleteRange(Range{Prefix: []byte("\xff")}, 10)
 		if deleted != 2 || more {
 			t.Errorf("the range delete counts %d, more %v", deleted, more)
 		}

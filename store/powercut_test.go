@@ -36,9 +36,9 @@ func newPowerCutBase(initial map[string][]byte) *powerCutBase {
 		sorted = append(sorted, name)
 	}
 	sort.Strings(sorted)
-	for id, name := range sorted {
-		b.inodes[id] = &powerCutInode{durable: append([]byte(nil), initial[name]...)}
-		b.durableNames[name] = id
+	for inodeNumber, name := range sorted {
+		b.inodes[inodeNumber] = &powerCutInode{durable: append([]byte(nil), initial[name]...)}
+		b.durableNames[name] = inodeNumber
 	}
 	return b
 }
@@ -120,22 +120,22 @@ func (b *powerCutBase) uncertainChanges(random *rand.Rand) []uncertainChange {
 		uncertainChanges = append(uncertainChanges, uncertainChange{name: &b.pendingNames[i], options: 2})
 	}
 	reachable := map[int]bool{}
-	for _, id := range b.durableNames {
-		reachable[id] = true
+	for _, inodeNumber := range b.durableNames {
+		reachable[inodeNumber] = true
 	}
 	for _, held := range b.pendingNames {
 		reachable[held.inode] = true
 	}
-	ids := make([]int, 0, len(reachable))
-	for id := range reachable {
-		ids = append(ids, id)
+	inodeNumbers := make([]int, 0, len(reachable))
+	for inodeNumber := range reachable {
+		inodeNumbers = append(inodeNumbers, inodeNumber)
 	}
-	sort.Ints(ids)
-	for _, id := range ids {
-		at := b.inodes[id]
+	sort.Ints(inodeNumbers)
+	for _, inodeNumber := range inodeNumbers {
+		at := b.inodes[inodeNumber]
 		for i := range at.pending {
 			held := &at.pending[i]
-			s := uncertainChange{inode: id, data: &held.operation, options: 2}
+			s := uncertainChange{inode: inodeNumber, data: &held.operation, options: 2}
 			if held.forced {
 				s.options = 1
 			} else if held.operation.action == actionWrite {
@@ -164,8 +164,8 @@ func (b *powerCutBase) uncertainChanges(random *rand.Rand) []uncertainChange {
 // filesAfterChoice returns the files that one choice of every uncertain change leaves, and a description of the choice.
 func (b *powerCutBase) filesAfterChoice(uncertainChanges []uncertainChange, choice []int) (map[string][]byte, string) {
 	names := map[string]int{}
-	for name, id := range b.durableNames {
-		names[name] = id
+	for name, inodeNumber := range b.durableNames {
+		names[name] = inodeNumber
 	}
 	inodeData := map[int][]byte{}
 	var outcomes []string
@@ -207,11 +207,11 @@ func (b *powerCutBase) filesAfterChoice(uncertainChanges []uncertainChange, choi
 		outcomes = append(outcomes, fmt.Sprintf("%v=%s", *s.data, outcome))
 	}
 	files := map[string][]byte{}
-	for name, id := range names {
-		if data, changed := inodeData[id]; changed {
+	for name, inodeNumber := range names {
+		if data, changed := inodeData[inodeNumber]; changed {
 			files[name] = data
 		} else {
-			files[name] = b.inodes[id].durable
+			files[name] = b.inodes[inodeNumber].durable
 		}
 	}
 	return files, strings.Join(outcomes, ", ")
@@ -274,8 +274,8 @@ func (b *powerCutBase) states(random *rand.Rand, limit int, each func(files map[
 }
 
 func (m *memoryFileSystem) powerCutBaseAfter(upTo int) *powerCutBase {
-	m.mu.Lock()
-	defer m.mu.Unlock()
+	m.mutex.Lock()
+	defer m.mutex.Unlock()
 	b := newPowerCutBase(m.initial)
 	for _, o := range m.operations[:upTo] {
 		b.advance(o)

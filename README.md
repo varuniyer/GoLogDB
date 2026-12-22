@@ -56,8 +56,8 @@ You need Go, Python, and a checkout of this repository. The steps run the server
    		log.Fatal(err)
    	}
    	defer s.Close()
-   	if err := s.Update(func(tx *store.Transaction) error {
-   		tx.Put([]byte("greeting"), []byte("hello"))
+   	if err := s.Update(func(transaction *store.Transaction) error {
+   		transaction.Put([]byte("greeting"), []byte("hello"))
    		return nil
    	}); err != nil {
    		log.Fatal(err)

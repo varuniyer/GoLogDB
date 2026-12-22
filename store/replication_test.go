@@ -70,36 +70,36 @@ func TestFollowerEqualsPrimary(t *testing.T) {
 	segmentCopies := 0
 	for seed := uint64(1); seed <= 3; seed++ {
 		for _, most := range []int{1, 100, 1 << 20} {
-			pm, fm := newMemoryFileSystem(nil), newMemoryFileSystem(nil)
-			primary, err := openOn(pm, "d")
+			primaryMemory, followerMemory := newMemoryFileSystem(nil), newMemoryFileSystem(nil)
+			primary, err := openOn(primaryMemory, "d")
 			if err != nil {
 				t.Fatal(err)
 			}
-			follower, err := openOn(fm, "f")
+			follower, err := openOn(followerMemory, "f")
 			if err != nil {
 				t.Fatal(err)
 			}
-			for i, st := range workload(seed) {
+			for i, workloadStep := range workload(seed) {
 				segment := primary.segment
-				if primary, err = runStep(primary, pm, st); err != nil && err != errCondition {
+				if primary, err = runStep(primary, primaryMemory, workloadStep); err != nil && err != errCondition {
 					t.Fatalf("step %d: %v", i, err)
 				}
 				if err := pull(primary, follower, most); err != nil {
-					t.Fatalf("workload %d, chunks of %d, step %d (%s): %v", seed, most, i, st.name, err)
+					t.Fatalf("workload %d, chunks of %d, step %d (%s): %v", seed, most, i, workloadStep.name, err)
 				}
 				segmentCopies += int(follower.segment - segment)
 				if i%5 == 4 {
 					follower.Close()
-					if follower, err = openGuarded(fm, "f"); err != nil {
+					if follower, err = openGuarded(followerMemory, "f"); err != nil {
 						t.Fatal(err)
 					}
 				}
 				want, _ := contents(primary)
 				got, err := contents(follower)
 				if err != nil || !maps.Equal(got, want) || follower.sequence != primary.sequence || follower.segment != primary.segment ||
-					!bytes.Equal(logOf(fm, follower), logOf(pm, primary)) {
+					!bytes.Equal(logOf(followerMemory, follower), logOf(primaryMemory, primary)) {
 					t.Fatalf("workload %d, chunks of %d, step %d (%s): the follower holds %s at sequence %d, segment %d, and the primary %s at %d, %d (%v)",
-						seed, most, i, st.name, short(got), follower.sequence, follower.segment, short(want), primary.sequence, primary.segment, err)
+						seed, most, i, workloadStep.name, short(got), follower.sequence, follower.segment, short(want), primary.sequence, primary.segment, err)
 				}
 			}
 		}
@@ -113,9 +113,9 @@ func TestFollowerEqualsPrimary(t *testing.T) {
 // TestAppendLogRefusesWhatItCannotVerify gives a follower chunks that break each check and requires that
 // each leaves the follower as it was and that the follower then accepts the right chunk.
 func TestAppendLogRefusesWhatItCannotVerify(t *testing.T) {
-	pm, fm := newMemoryFileSystem(nil), newMemoryFileSystem(nil)
-	primary, _ := openOn(pm, "d")
-	follower, _ := openOn(fm, "f")
+	primaryMemory, followerMemory := newMemoryFileSystem(nil), newMemoryFileSystem(nil)
+	primary, _ := openOn(primaryMemory, "d")
+	follower, _ := openOn(followerMemory, "f")
 	for i := range 4 {
 		commitStep(primary, step{changes: []change{{key: fmt.Sprint("k", i), value: []byte(fmt.Sprint("value", i))}}})
 	}
@@ -142,12 +142,12 @@ func TestAppendLogRefusesWhatItCannotVerify(t *testing.T) {
 		"a chunk that ends inside a header":    records[:ends[0]+5],
 		"bytes after the records":              append(bytes.Clone(records[:cutAt]), 0),
 	} {
-		before, sequence := bytes.Clone(logOf(fm, follower)), follower.sequence
-		writes := fm.counts["write"]
+		before, sequence := bytes.Clone(logOf(followerMemory, follower)), follower.sequence
+		writes := followerMemory.counts["write"]
 		if err := follower.AppendLog(chunk); err == nil {
 			t.Errorf("%s: the follower accepted the chunk", name)
 		}
-		if got, _ := contents(follower); len(got) != 0 || follower.sequence != sequence || !bytes.Equal(logOf(fm, follower), before) || fm.counts["write"] != writes {
+		if got, _ := contents(follower); len(got) != 0 || follower.sequence != sequence || !bytes.Equal(logOf(followerMemory, follower), before) || followerMemory.counts["write"] != writes {
 			t.Errorf("%s: the refused chunk changed the follower", name)
 		}
 	}
@@ -167,27 +167,27 @@ func TestAppendLogRefusesWhatItCannotVerify(t *testing.T) {
 // TestAppendLogWritesOneRecordPerSync counts the syncs of a chunk of five commits. Each commit's record is
 // the last bytes of its write and the last marker has a write of its own, so six writes and six syncs follow.
 func TestAppendLogWritesOneRecordPerSync(t *testing.T) {
-	pm, fm := newMemoryFileSystem(nil), newMemoryFileSystem(nil)
-	primary, _ := openOn(pm, "d")
-	follower, _ := openOn(fm, "f")
+	primaryMemory, followerMemory := newMemoryFileSystem(nil), newMemoryFileSystem(nil)
+	primary, _ := openOn(primaryMemory, "d")
+	follower, _ := openOn(followerMemory, "f")
 	for i := range 5 {
 		commitStep(primary, step{changes: []change{{key: fmt.Sprint("k", i), value: []byte("v")}}})
 	}
-	writes, syncs := fm.counts["write"], fm.counts["sync"]
+	writes, syncs := followerMemory.counts["write"], followerMemory.counts["sync"]
 	if err := pull(primary, follower, 1<<20); err != nil {
 		t.Fatal(err)
 	}
-	if fm.counts["write"]-writes != 6 || fm.counts["sync"]-syncs != 6 {
-		t.Fatalf("five commits took %d writes and %d syncs, and the test expects six of each", fm.counts["write"]-writes, fm.counts["sync"]-syncs)
+	if followerMemory.counts["write"]-writes != 6 || followerMemory.counts["sync"]-syncs != 6 {
+		t.Fatalf("five commits took %d writes and %d syncs, and the test expects six of each", followerMemory.counts["write"]-writes, followerMemory.counts["sync"]-syncs)
 	}
 }
 
 // TestSegmentCopy checks the steps of a segment copy: it is incomplete until the first marker, Finish
 // refuses it then, Abort removes its file, and a finished one leaves a single segment.
 func TestSegmentCopy(t *testing.T) {
-	pm, fm := newMemoryFileSystem(nil), newMemoryFileSystem(nil)
-	primary, _ := openOn(pm, "d")
-	follower, _ := openOn(fm, "f")
+	primaryMemory, followerMemory := newMemoryFileSystem(nil), newMemoryFileSystem(nil)
+	primary, _ := openOn(primaryMemory, "d")
+	follower, _ := openOn(followerMemory, "f")
 	for i := range 20 {
 		commitStep(primary, step{changes: []change{{key: fmt.Sprint("k", i), value: make([]byte, 200)}}})
 	}
@@ -211,7 +211,7 @@ func TestSegmentCopy(t *testing.T) {
 		t.Fatal("Finish took a segment copy that ends before the first marker")
 	}
 	segmentCopy.Abort()
-	if _, held := fm.volatile()["00000001.log.tmp"]; held {
+	if _, held := followerMemory.volatile()["00000001.log.tmp"]; held {
 		t.Fatal("Abort left the temporary file")
 	}
 	if got, _ := contents(follower); len(got) != 20 || follower.segment != 0 {
@@ -220,7 +220,7 @@ func TestSegmentCopy(t *testing.T) {
 	if err := pull(primary, follower, 500); err != nil {
 		t.Fatal(err)
 	}
-	names := fm.volatile()
+	names := followerMemory.volatile()
 	if _, held := names["00000000.log"]; held || len(names) != 2 || follower.segment != 1 {
 		t.Fatalf("after the segment copy the follower's files are %d and its segment is %d", len(names), follower.segment)
 	}

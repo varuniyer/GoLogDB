@@ -55,8 +55,8 @@ func TestTheServerReturnsCompressedValuesWhole(t *testing.T) {
 	if value, _, _ := c.get(t, "flag"); value != "held" {
 		t.Errorf("a value condition on a compressed key did not hold, and flag reads %q", value)
 	}
-	if info, err := os.Stat(filepath.Join(directory, "00000000.log")); err != nil || info.Size() > 20000 {
-		t.Errorf("the log holds %v bytes for about 600,000 bytes of compressible values, %v", info.Size(), err)
+	if fileInformation, err := os.Stat(filepath.Join(directory, "00000000.log")); err != nil || fileInformation.Size() > 20000 {
+		t.Errorf("the log holds %v bytes for about 600,000 bytes of compressible values, %v", fileInformation.Size(), err)
 	}
 }
 
@@ -64,8 +64,8 @@ func TestTheServerCapsTheBytesOfAReplyWithCompressedValues(t *testing.T) {
 	opened, directory := compressingStore(t)
 	_, address := serveStore(t, opened, nil, keepLimits)
 	capReplyBytes(t, address)
-	if info, err := os.Stat(filepath.Join(directory, "00000000.log")); err != nil || info.Size() > 1<<20 {
-		t.Errorf("the log holds %v bytes for 20 MiB of values, %v", info.Size(), err)
+	if fileInformation, err := os.Stat(filepath.Join(directory, "00000000.log")); err != nil || fileInformation.Size() > 1<<20 {
+		t.Errorf("the log holds %v bytes for 20 MiB of values, %v", fileInformation.Size(), err)
 	}
 }
 
@@ -130,11 +130,11 @@ func TestTheAdministrativeCredentialSetsTheCompressionDictionary(t *testing.T) {
 				t.Errorf("round %d: k%d reads back as %d bytes", round, i, len(value))
 			}
 		}
-		info, err := os.Stat(filepath.Join(directory, "00000000.log"))
+		fileInformation, err := os.Stat(filepath.Join(directory, "00000000.log"))
 		if err != nil {
 			t.Fatal(err)
 		}
-		sizes[round] = info.Size()
+		sizes[round] = fileInformation.Size()
 	}
 	if sizes[1] >= sizes[0] {
 		t.Errorf("the log holds %d bytes without the dictionary and %d bytes with it", sizes[0], sizes[1])

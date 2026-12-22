@@ -95,9 +95,9 @@ func TestRangeConditionLimits(t *testing.T) {
 	c.must(t, statusOK, keys(maxKeyConditions))
 	c.must(t, statusInvalid, keys(maxKeyConditions+1))
 	// A range that holds one key more than the 1,000,000 that docs/limits.md gives as the scan limit.
-	if err := s.store.Update(func(tx *store.Transaction) error {
+	if err := s.store.Update(func(transaction *store.Transaction) error {
 		for i := range 1_000_001 {
-			tx.Put(fmt.Appendf(nil, "pone\x00big%07d", i), nil)
+			transaction.Put(fmt.Appendf(nil, "pone\x00big%07d", i), nil)
 		}
 		return nil
 	}); err != nil {

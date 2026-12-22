@@ -151,7 +151,7 @@ func runReadSetModel(seed uint64, operations int, lowered bool) (restarts, accep
 		case r < 78:
 			minimum := s.deleted.minimum
 			working, sequence := model.clone(), take().sequence+1
-			err := s.Update(func(tx *Transaction) error {
+			err := s.Update(func(transaction *Transaction) error {
 				batches := 1 + random.IntN(3)
 				if lowered {
 					batches = 1
@@ -165,15 +165,15 @@ func runReadSetModel(seed uint64, operations int, lowered bool) (restarts, accep
 						mayBeAccepted = mayBeAccepted || c.OnRange && c.Since < minimum
 					}
 					drawn := working.clone()
-					applied, err := tx.Batch(b.conditions, func() error {
+					applied, err := transaction.Batch(b.conditions, func() error {
 						for _, w := range b.writes {
 							switch w.kind {
 							case 'p':
-								tx.Put([]byte(w.key), []byte(w.value))
+								transaction.Put([]byte(w.key), []byte(w.value))
 							case 'd':
-								tx.Delete([]byte(w.key))
+								transaction.Delete([]byte(w.key))
 							default:
-								tx.DeleteRange(Range{Start: []byte(w.key), End: []byte(w.end), HasEnd: w.hasEnd}, w.limit)
+								transaction.DeleteRange(Range{Start: []byte(w.key), End: []byte(w.end), HasEnd: w.hasEnd}, w.limit)
 							}
 						}
 						if b.failWrite {

@@ -82,7 +82,7 @@ var errPowerCut = errors.New("the power is cut")
 // that changes the disk, and injects faults. With cutting set, the power is cut after cutAt
 // operations. retried holds each sync that followed a failed sync of the same file.
 type memoryFileSystem struct {
-	mu         sync.Mutex
+	mutex      sync.Mutex
 	names      map[string]*inode
 	initial    map[string][]byte
 	next       int
@@ -111,7 +111,7 @@ func newMemoryFileSystem(files map[string][]byte) *memoryFileSystem {
 	return m
 }
 
-// begin counts a call and returns the fault that replaces it, if any. The caller holds mu.
+// begin counts a call and returns the fault that replaces it, if any. The caller holds mutex.
 func (m *memoryFileSystem) begin(name string, target *inode) *fault {
 	if m.stopped {
 		return &fault{err: errPowerCut}
@@ -142,15 +142,15 @@ func (m *memoryFileSystem) record(o operation) {
 }
 
 func (m *memoryFileSystem) operationCount() int {
-	m.mu.Lock()
-	defer m.mu.Unlock()
+	m.mutex.Lock()
+	defer m.mutex.Unlock()
 	return len(m.operations)
 }
 
 // volatile returns what a process that restarts without a power cut finds.
 func (m *memoryFileSystem) volatile() map[string][]byte {
-	m.mu.Lock()
-	defer m.mu.Unlock()
+	m.mutex.Lock()
+	defer m.mutex.Unlock()
 	files := map[string][]byte{}
 	for name, at := range m.names {
 		files[name] = append([]byte(nil), at.data...)
@@ -161,8 +161,8 @@ func (m *memoryFileSystem) volatile() map[string][]byte {
 // restarted clears what a process holds. A restart is a new process on the same disk, which may
 // sync every file, while a reopen is a close and an open by one process.
 func (m *memoryFileSystem) restarted() {
-	m.mu.Lock()
-	defer m.mu.Unlock()
+	m.mutex.Lock()
+	defer m.mutex.Unlock()
 	for _, at := range m.names {
 		at.syncFailed = false
 	}
@@ -177,8 +177,8 @@ type memoryFile struct {
 }
 
 func (m *memoryFileSystem) OpenFile(name string, flag int, mode os.FileMode) (file, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
+	m.mutex.Lock()
+	defer m.mutex.Unlock()
 	base := filepath.Base(name)
 	at := m.names[base]
 	if injected := m.begin("open", at); injected != nil {
@@ -203,8 +203,8 @@ func (m *memoryFileSystem) OpenFile(name string, flag int, mode os.FileMode) (fi
 }
 
 func (m *memoryFileSystem) Rename(from, to string) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
+	m.mutex.Lock()
+	defer m.mutex.Unlock()
 	from, to = filepath.Base(from), filepath.Base(to)
 	at := m.names[from]
 	injected := m.begin("rename", at)
@@ -224,8 +224,8 @@ func (m *memoryFileSystem) Rename(from, to string) error {
 }
 
 func (m *memoryFileSystem) Remove(name string) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
+	m.mutex.Lock()
+	defer m.mutex.Unlock()
 	base := filepath.Base(name)
 	at := m.names[base]
 	if injected := m.begin("remove", at); injected != nil {
@@ -240,8 +240,8 @@ func (m *memoryFileSystem) Remove(name string) error {
 }
 
 func (m *memoryFileSystem) ReadDirectory(directory string) ([]string, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
+	m.mutex.Lock()
+	defer m.mutex.Unlock()
 	if injected := m.begin("readdir", nil); injected != nil {
 		return nil, injected.err
 	}
@@ -254,8 +254,8 @@ func (m *memoryFileSystem) ReadDirectory(directory string) ([]string, error) {
 }
 
 func (m *memoryFileSystem) SyncDirectory(directory string) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
+	m.mutex.Lock()
+	defer m.mutex.Unlock()
 	if injected := m.begin("syncdir", nil); injected != nil {
 		return injected.err
 	}
@@ -264,8 +264,8 @@ func (m *memoryFileSystem) SyncDirectory(directory string) error {
 }
 
 func (f *memoryFile) Read(to []byte) (int, error) {
-	f.m.mu.Lock()
-	defer f.m.mu.Unlock()
+	f.m.mutex.Lock()
+	defer f.m.mutex.Unlock()
 	if f.closed {
 		return 0, os.ErrClosed
 	}
@@ -281,8 +281,8 @@ func (f *memoryFile) Read(to []byte) (int, error) {
 }
 
 func (f *memoryFile) ReadAt(to []byte, offset int64) (int, error) {
-	f.m.mu.Lock()
-	defer f.m.mu.Unlock()
+	f.m.mutex.Lock()
+	defer f.m.mutex.Unlock()
 	if f.closed {
 		return 0, os.ErrClosed
 	}
@@ -303,8 +303,8 @@ func (f *memoryFile) ReadAt(to []byte, offset int64) (int, error) {
 }
 
 func (f *memoryFile) Write(from []byte) (int, error) {
-	f.m.mu.Lock()
-	defer f.m.mu.Unlock()
+	f.m.mutex.Lock()
+	defer f.m.mutex.Unlock()
 	if f.closed {
 		return 0, os.ErrClosed
 	}
@@ -328,8 +328,8 @@ func (f *memoryFile) Write(from []byte) (int, error) {
 }
 
 func (f *memoryFile) Seek(offset int64, whence int) (int64, error) {
-	f.m.mu.Lock()
-	defer f.m.mu.Unlock()
+	f.m.mutex.Lock()
+	defer f.m.mutex.Unlock()
 	if f.m.stopped {
 		return 0, errPowerCut
 	}
@@ -345,8 +345,8 @@ func (f *memoryFile) Seek(offset int64, whence int) (int64, error) {
 }
 
 func (f *memoryFile) Sync() error {
-	f.m.mu.Lock()
-	defer f.m.mu.Unlock()
+	f.m.mutex.Lock()
+	defer f.m.mutex.Unlock()
 	if f.closed {
 		return os.ErrClosed
 	}
@@ -365,8 +365,8 @@ func (f *memoryFile) Sync() error {
 }
 
 func (f *memoryFile) Truncate(size int64) error {
-	f.m.mu.Lock()
-	defer f.m.mu.Unlock()
+	f.m.mutex.Lock()
+	defer f.m.mutex.Unlock()
 	if f.closed {
 		return os.ErrClosed
 	}
@@ -382,8 +382,8 @@ func (f *memoryFile) Truncate(size int64) error {
 }
 
 func (f *memoryFile) Close() error {
-	f.m.mu.Lock()
-	defer f.m.mu.Unlock()
+	f.m.mutex.Lock()
+	defer f.m.mutex.Unlock()
 	f.closed = true
 	return nil
 }

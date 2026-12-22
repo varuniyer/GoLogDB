@@ -43,11 +43,11 @@ func (c *valueCondition) holds(value string, found bool) bool {
 
 var errCondition = errors.New("the condition fails")
 
-func commitStep(s *Store, st step) error {
+func commitStep(s *Store, workloadStep step) error {
 	defer s.CompactIfDue()
-	return s.Update(func(tx *Transaction) error {
-		if c := st.condition; c != nil {
-			value, _, found, err := tx.Get([]byte(c.key))
+	return s.Update(func(transaction *Transaction) error {
+		if c := workloadStep.condition; c != nil {
+			value, _, found, err := transaction.Get([]byte(c.key))
 			if err != nil {
 				return err
 			}
@@ -55,30 +55,30 @@ func commitStep(s *Store, st step) error {
 				return errCondition
 			}
 		}
-		for _, c := range st.changes {
+		for _, c := range workloadStep.changes {
 			if c.isDelete {
-				tx.Delete([]byte(c.key))
+				transaction.Delete([]byte(c.key))
 			} else {
-				tx.Put([]byte(c.key), c.value)
+				transaction.Put([]byte(c.key), c.value)
 			}
 		}
-		if d := st.deletion; d != nil {
-			tx.DeleteRange(Range{Start: []byte(d.start), End: []byte(d.end), HasEnd: d.hasEnd}, d.limit)
+		if d := workloadStep.deletion; d != nil {
+			transaction.DeleteRange(Range{Start: []byte(d.start), End: []byte(d.end), HasEnd: d.hasEnd}, d.limit)
 		}
 		return nil
 	})
 }
 
 // runStep runs a step on a store and returns the store that the step leaves open.
-func runStep(s *Store, files fileSystem, st step) (*Store, error) {
-	switch st.name {
+func runStep(s *Store, files fileSystem, workloadStep step) (*Store, error) {
+	switch workloadStep.name {
 	case "compact":
 		return s, s.Compact()
 	case "reopen":
 		s.Close()
 		return openOn(files, "d")
 	}
-	return s, commitStep(s, st)
+	return s, commitStep(s, workloadStep)
 }
 
 // equalTo returns the test of whether a model equals the contents that a store holds.
@@ -87,20 +87,20 @@ func equalTo(found map[string]string) func(map[string]string) bool {
 }
 
 // applyStep applies a commit to the model and reports whether its condition held.
-func applyStep(model map[string]string, st step) bool {
-	if c := st.condition; c != nil {
+func applyStep(model map[string]string, workloadStep step) bool {
+	if c := workloadStep.condition; c != nil {
 		if value, found := model[c.key]; !c.holds(value, found) {
 			return false
 		}
 	}
-	for _, c := range st.changes {
+	for _, c := range workloadStep.changes {
 		if c.isDelete {
 			delete(model, c.key)
 		} else {
 			model[c.key] = string(c.value)
 		}
 	}
-	if d := st.deletion; d != nil {
+	if d := workloadStep.deletion; d != nil {
 		for _, key := range firstKeysInRange(model, d.start, d.end, d.hasEnd, d.limit) {
 			delete(model, key)
 		}
@@ -197,20 +197,20 @@ func workload(seed uint64) []step {
 	commit := func(changes ...change) { steps = append(steps, step{name: "commit", changes: changes}) }
 	counter := 0
 	batch := func() {
-		st := step{name: "commit", condition: &valueCondition{key: "counter", value: fmt.Sprint(counter), absent: counter == 0}}
+		workloadStep := step{name: "commit", condition: &valueCondition{key: "counter", value: fmt.Sprint(counter), absent: counter == 0}}
 		counter++
-		st.changes = append(st.changes, change{key: "counter", value: []byte(fmt.Sprint(counter))})
+		workloadStep.changes = append(workloadStep.changes, change{key: "counter", value: []byte(fmt.Sprint(counter))})
 		for i := range 4 {
-			st.changes = append(st.changes, put(fmt.Sprintf("batch/%d/%d", counter%3, i), 5+random.IntN(40)))
+			workloadStep.changes = append(workloadStep.changes, put(fmt.Sprintf("batch/%d/%d", counter%3, i), 5+random.IntN(40)))
 		}
 		if counter%2 == 0 {
-			st.changes = append(st.changes, change{key: "batch/flag", isDelete: true})
+			workloadStep.changes = append(workloadStep.changes, change{key: "batch/flag", isDelete: true})
 		} else {
-			st.changes = append(st.changes, put("batch/flag", 3))
+			workloadStep.changes = append(workloadStep.changes, put("batch/flag", 3))
 		}
-		steps = append(steps, st)
+		steps = append(steps, workloadStep)
 		// The same condition fails the second time, because the first batch raised the counter.
-		steps = append(steps, step{name: "commit", condition: st.condition, changes: []change{put("never", 9)}})
+		steps = append(steps, step{name: "commit", condition: workloadStep.condition, changes: []change{put("never", 9)}})
 	}
 	for i := range 6 {
 		commit(put(fmt.Sprintf("k%02d", i), 1+random.IntN(30)))
@@ -278,11 +278,11 @@ func runClean(t *testing.T, memory *memoryFileSystem, files fileSystem, steps []
 	}
 	model := map[string]string{}
 	var commits []acknowledgement
-	for i, st := range steps {
+	for i, workloadStep := range steps {
 		start := memory.operationCount()
-		s, err = runStep(s, files, st)
-		if st.name == "commit" {
-			if applyStep(model, st) {
+		s, err = runStep(s, files, workloadStep)
+		if workloadStep.name == "commit" {
+			if applyStep(model, workloadStep) {
 				if memory.operationCount() > start {
 					commits = append(commits, acknowledgement{start: start, ack: memory.operationCount(), after: maps.Clone(model)})
 				}
@@ -293,7 +293,7 @@ func runClean(t *testing.T, memory *memoryFileSystem, files fileSystem, steps []
 			}
 		}
 		if err != nil {
-			t.Fatalf("step %d (%s): %v", i, st.name, err)
+			t.Fatalf("step %d (%s): %v", i, workloadStep.name, err)
 		}
 		found, err := contents(s)
 		if err != nil || !maps.Equal(found, model) {
@@ -311,8 +311,8 @@ func TestWorkloadOnMemFS(t *testing.T) {
 		steps := workload(seed)
 		commits := runClean(t, memory, memory, steps)
 		requested := 0
-		for _, st := range steps {
-			if st.name == "compact" {
+		for _, workloadStep := range steps {
+			if workloadStep.name == "compact" {
 				requested++
 			}
 		}

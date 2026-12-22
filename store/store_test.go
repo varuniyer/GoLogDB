@@ -57,8 +57,8 @@ func TestOpenStartsAnEmptyLog(t *testing.T) {
 		t.Fatal(err)
 	}
 	requireAbsent(t, s, "a")
-	if info, err := os.Stat(filepath.Join(directory, "00000000.log")); err != nil || info.Size() != 0 {
-		t.Errorf("the new log: %v, %v", info, err)
+	if fileInformation, err := os.Stat(filepath.Join(directory, "00000000.log")); err != nil || fileInformation.Size() != 0 {
+		t.Errorf("the new log: %v, %v", fileInformation, err)
 	}
 	if err := s.Close(); err != nil {
 		t.Error(err)

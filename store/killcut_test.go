@@ -17,8 +17,8 @@ func TestKillThenPowerCut(t *testing.T) {
 		memory := newMemoryFileSystem(nil)
 		memory.cutting, memory.cutAt = true, n
 		if s, err := openOn(memory, "d"); err == nil {
-			for _, st := range steps {
-				if s, err = runStep(s, memory, st); err != nil && err != errCondition {
+			for _, workloadStep := range steps {
+				if s, err = runStep(s, memory, workloadStep); err != nil && err != errCondition {
 					break
 				}
 			}
