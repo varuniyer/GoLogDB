@@ -34,9 +34,9 @@ func TestTheBinaryTakesTheIndexFlags(t *testing.T) {
 		}
 		process, address := runBinary(t, built, flags...)
 		login(t, address, nil, adminName, adminPassword).must(t, statusOK, setCredentialRequest("one", "one password"))
-		c := login(t, address, nil, "one", "one password")
+		client := login(t, address, nil, "one", "one password")
 		for i := range 40 {
-			c.must(t, statusOK, putRequest(fmt.Sprint("key", i), strings.Repeat("v", 50)))
+			client.must(t, statusOK, putRequest(fmt.Sprint("key", i), strings.Repeat("v", 50)))
 		}
 		indexFile := filepath.Join(data, "00000000.index-log")
 		if !ignoring {

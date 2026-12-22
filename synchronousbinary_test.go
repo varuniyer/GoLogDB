@@ -13,7 +13,7 @@ import (
 // is promoted, and the promoted server holds the write.
 func TestTheBinariesAcknowledgeAWriteOnlyOnceTheFollowerHoldsIt(t *testing.T) {
 	built, directory := buildBinary(t), t.TempDir()
-	write := func(name, content string) string {
+	writeFile := func(name, content string) string {
 		path := filepath.Join(directory, name)
 		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 			t.Fatal(err)
@@ -28,7 +28,7 @@ func TestTheBinariesAcknowledgeAWriteOnlyOnceTheFollowerHoldsIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	adminFile, replicationFile, passwordFile := write("admin-hash", adminHash), write("replication-hash", replicationHash), write("password", replicationPassword+"\n")
+	adminFile, replicationFile, passwordFile := writeFile("admin-hash", adminHash), writeFile("replication-hash", replicationHash), writeFile("password", replicationPassword+"\n")
 	_, clientTLS := newCertificate(t, directory)
 	certificate := filepath.Join(directory, "certificate.pem")
 	primary, primaryAddress := runBinary(t, built, "-data-directory", filepath.Join(directory, "primary"), "-admin-password-hash", adminFile,
@@ -45,10 +45,10 @@ func TestTheBinariesAcknowledgeAWriteOnlyOnceTheFollowerHoldsIt(t *testing.T) {
 			t.Fatalf("the primary answered %v, %v for twenty seconds", reply, err)
 		}
 	}
-	c := login(t, primaryAddress, clientTLS, "one", "one password")
+	client := login(t, primaryAddress, clientTLS, "one", "one password")
 	var last uint64
 	for _, key := range []string{"a", "b", "c"} {
-		reply, err := c.call(putRequest(key, "value of "+key))
+		reply, err := client.call(putRequest(key, "value of "+key))
 		if err != nil || reply[0] != statusOK {
 			t.Fatalf("a put answered %v, %v", reply, err)
 		}

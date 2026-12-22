@@ -60,21 +60,21 @@ func TestBackupCommandBesideAWritingServer(t *testing.T) {
 	var stop atomic.Bool
 	var writing sync.WaitGroup
 	padding := strings.Repeat("x", 32<<10)
-	for client := range clients {
-		c := login(t, address, nil, "one", "one password")
+	for clientNumber := range clients {
+		client := login(t, address, nil, "one", "one password")
 		writing.Go(func() {
 			for number := uint64(1); !stop.Load(); number++ {
-				reply, err := c.call(putRequest(fmt.Sprint("client", client), fmt.Sprintf("%012d", number)+padding))
+				reply, err := client.call(putRequest(fmt.Sprint("client", clientNumber), fmt.Sprintf("%012d", number)+padding))
 				if err != nil || len(reply) != 9 || reply[0] != statusOK {
-					t.Errorf("a put of client %d answered %q, %v", client, reply, err)
+					t.Errorf("a put of client %d answered %q, %v", clientNumber, reply, err)
 					return
 				}
 				version := uint64(0)
-				for _, b := range reply[1:] {
-					version = version<<8 | uint64(b)
+				for _, replyByte := range reply[1:] {
+					version = version<<8 | uint64(replyByte)
 				}
 				mutex.Lock()
-				acknowledged[client] = append(acknowledged[client], put{number, version})
+				acknowledged[clientNumber] = append(acknowledged[clientNumber], put{number, version})
 				mutex.Unlock()
 				for seen := highest.Load(); version > seen && !highest.CompareAndSwap(seen, version); seen = highest.Load() {
 				}
@@ -128,17 +128,17 @@ func TestBackupCommandBesideAWritingServer(t *testing.T) {
 		second, secondAddress := runBinary(t, built, "-data-directory", restored, "-admin-password-hash", hashFile)
 		check := login(t, secondAddress, nil, "one", "one password")
 		mutex.Lock()
-		for client := range clients {
-			value, version, found := check.get(t, fmt.Sprint("client", client))
+		for clientNumber := range clients {
+			value, version, found := check.get(t, fmt.Sprint("client", clientNumber))
 			number, _ := strconv.ParseUint(value[:min(12, len(value))], 10, 64)
 			covered := uint64(0)
-			for _, p := range acknowledged[client] {
-				if p.version <= sequence {
-					covered = p.number
+			for _, pendingPut := range acknowledged[clientNumber] {
+				if pendingPut.version <= sequence {
+					covered = pendingPut.number
 				}
 			}
 			if !found || version > sequence || number < covered {
-				t.Fatalf("backup %d at sequence %d holds put %d of client %d at version %d, found %v, and the client's acknowledged put %d is covered", round, sequence, number, client, version, found, covered)
+				t.Fatalf("backup %d at sequence %d holds put %d of client %d at version %d, found %v, and the client's acknowledged put %d is covered", round, sequence, number, clientNumber, version, found, covered)
 			}
 		}
 		mutex.Unlock()

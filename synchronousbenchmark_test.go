@@ -13,15 +13,15 @@ import (
 // startMeasured serves a primary whose store lives under TMPDIR, with a synchronous follower on another directory
 // when synchronous is set, and returns once a write is acknowledged.
 func startMeasured(t *testing.T, synchronous bool) (*server, string) {
-	s, address := startPrimary(t, nil, func(l *limits) { l.synchronousTimeout = time.Minute })
-	c := newProject(t, address, nil, "one")
+	runningServer, address := startPrimary(t, nil, func(serverLimits *limits) { serverLimits.synchronousTimeout = time.Minute })
+	client := newProject(t, address, nil, "one")
 	if synchronous {
-		s.waitForFollowers(1)
+		runningServer.waitForFollowers(1)
 		startFollowerOf(t, t.TempDir(), address, "", true)
 	}
 	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-		if reply, _ := c.call(putRequest("ready", "1")); len(reply) > 0 && reply[0] == statusOK {
-			return s, address
+		if reply, _ := client.call(putRequest("ready", "1")); len(reply) > 0 && reply[0] == statusOK {
+			return runningServer, address
 		} else if time.Now().After(deadline) {
 			t.Fatalf("the primary answered %v for twenty seconds", reply)
 		}
@@ -33,7 +33,7 @@ func putFor(t *testing.T, address string, connections int, value string, stop ti
 	var mutex sync.Mutex
 	var wait sync.WaitGroup
 	for i := range connections {
-		c := login(t, address, nil, "one", "one password")
+		client := login(t, address, nil, "one", "one password")
 		wait.Add(1)
 		go func() {
 			defer wait.Done()
@@ -41,7 +41,7 @@ func putFor(t *testing.T, address string, connections int, value string, stop ti
 			var began []time.Time
 			for n := 0; time.Now().Before(stop); n++ {
 				start := time.Now()
-				reply, err := c.call(putRequest(fmt.Sprint("k", i, "-", n%50), value))
+				reply, err := client.call(putRequest(fmt.Sprint("k", i, "-", n%50), value))
 				if err != nil || reply[0] != statusOK {
 					t.Error(reply, err)
 					return
@@ -77,17 +77,17 @@ func TestMeasureSynchronousWrites(t *testing.T) {
 		}
 	}
 	for _, synchronous := range []bool{false, true} {
-		s, address := startMeasured(t, synchronous)
-		c := login(t, address, nil, "one", "one password")
+		runningServer, address := startMeasured(t, synchronous)
+		client := login(t, address, nil, "one", "one password")
 		for i := range 256 {
-			c.must(t, statusOK, putRequest(fmt.Sprint("live", i), string(make([]byte, 256<<10))))
+			client.must(t, statusOK, putRequest(fmt.Sprint("live", i), string(make([]byte, 256<<10))))
 		}
 		var compacted atomic.Int64
 		var compactionStart atomic.Int64
 		go func() {
 			time.Sleep(time.Second)
 			compactionStart.Store(time.Now().UnixNano())
-			if err := s.store.Compact(); err != nil {
+			if err := runningServer.store.Compact(); err != nil {
 				t.Error(err)
 			}
 			compacted.Store(time.Now().UnixNano())

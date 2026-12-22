@@ -5,9 +5,9 @@ import (
 )
 
 // The put makes each call a write, so the primary checks the read set and the follower refuses it.
-func commitReadSet(t *testing.T, c *testClient, conditions []condition) byte {
+func commitReadSet(t *testing.T, client *testClient, conditions []condition) byte {
 	t.Helper()
-	reply, err := c.call(transactionRequest(conditions, []effect{{operation: effectPut, key: []byte("result"), value: []byte("done")}}))
+	reply, err := client.call(transactionRequest(conditions, []effect{{operation: effectPut, key: []byte("result"), value: []byte("done")}}))
 	if err != nil || len(reply) == 0 {
 		t.Fatalf("a transaction answered %q, %v", reply, err)
 	}
@@ -19,13 +19,13 @@ func commitReadSet(t *testing.T, c *testClient, conditions []condition) byte {
 // exactly the conditions that name a change after the follower's sequence.
 func TestAReadSetFromAFollowerIsCheckedAtThePrimary(t *testing.T) {
 	_, address := startPrimary(t, nil, keepLimits)
-	c := newProject(t, address, nil, "one")
+	client := newProject(t, address, nil, "one")
 	for _, key := range []string{"a", "b", "c", "d"} {
-		c.must(t, statusOK, putRequest(key, "first"))
+		client.must(t, statusOK, putRequest(key, "first"))
 	}
-	c.must(t, statusOK, deleteRequest("d"))
+	client.must(t, statusOK, deleteRequest("d"))
 	running := startFollower(t, t.TempDir(), address, "")
-	last := c.must(t, statusOK, putRequest("e", "first")).uint64()
+	last := client.must(t, statusOK, putRequest("e", "first")).uint64()
 	running.waitFor(t, last)
 	reader := login(t, running.address, nil, "one", "one password")
 	_, versionOfA, _ := reader.get(t, "a")
@@ -35,9 +35,9 @@ func TestAReadSetFromAFollowerIsCheckedAtThePrimary(t *testing.T) {
 	}
 	// The follower stops following, so it serves its state while the primary moves on.
 	running.stop()
-	c.must(t, statusOK, putRequest("a", "second"))
-	c.must(t, statusOK, deleteRequest("c"))
-	c.must(t, statusOK, putRequest("d", "again"))
+	client.must(t, statusOK, putRequest("a", "second"))
+	client.must(t, statusOK, deleteRequest("c"))
+	client.must(t, statusOK, putRequest("d", "again"))
 	for _, test := range []struct {
 		name       string
 		conditions []condition
@@ -50,7 +50,7 @@ func TestAReadSetFromAFollowerIsCheckedAtThePrimary(t *testing.T) {
 		{"a range without a changed key", []condition{{key: []byte("b"), end: []byte("c"), onRange: true, since: sequence}}, statusOK},
 		{"a range above the changes", []condition{{key: []byte("e"), end: []byte("f"), onRange: true, since: sequence}}, statusOK},
 	} {
-		if status := commitReadSet(t, c, test.conditions); status != test.status {
+		if status := commitReadSet(t, client, test.conditions); status != test.status {
 			t.Errorf("%s: the primary answered %d and the test expects %d", test.name, status, test.status)
 		}
 	}

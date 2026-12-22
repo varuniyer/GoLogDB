@@ -41,12 +41,12 @@ func TestConcurrentTransfersKeepTheSum(t *testing.T) {
 	applied, refused, readOnlyTransactions := map[int]int{}, 0, 0
 	var running sync.WaitGroup
 	started := time.Now()
-	for client := range clients {
-		x := &transactionClient{t: t, c: login(t, address, nil, "one", "one password"), random: rand.New(rand.NewPCG(uint64(client), 3)), started: started}
+	for clientNumber := range clients {
+		client := &transactionClient{t: t, c: login(t, address, nil, "one", "one password"), random: rand.New(rand.NewPCG(uint64(clientNumber), 3)), started: started}
 		running.Go(func() {
 			for written := 0; written < writesOfEach; {
-				transactionType := x.random.IntN(transactionTypes)
-				done, ok := x.run(transactionType)
+				transactionType := client.random.IntN(transactionTypes)
+				done, ok := client.run(transactionType)
 				if !ok {
 					return
 				}
@@ -60,9 +60,9 @@ func TestConcurrentTransfersKeepTheSum(t *testing.T) {
 				case transactionType == readAllByPoints:
 					readOnlyTransactions++
 					values := map[string]string{}
-					for _, o := range done.reads {
-						if o.found {
-							values[accountKey(o.account)] = o.value
+					for _, observed := range done.reads {
+						if observed.found {
+							values[accountKey(observed.account)] = observed.value
 						}
 					}
 					if err := checkTotals(values); err != nil {

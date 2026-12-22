@@ -37,8 +37,8 @@ func startHashOnTerminal(t *testing.T, hashing *exec.Cmd) (terminalMaster, termi
 	}
 	t.Cleanup(func() { terminalMaster.Close() })
 	var number, unlocked uint32
-	for request, argument := range map[uintptr]*uint32{syscall.TIOCSPTLCK: &unlocked, syscall.TIOCGPTN: &number} {
-		if _, _, errno := syscall.Syscall(syscall.SYS_IOCTL, terminalMaster.Fd(), request, uintptr(unsafe.Pointer(argument))); errno != 0 {
+	for ioctlRequest, argument := range map[uintptr]*uint32{syscall.TIOCSPTLCK: &unlocked, syscall.TIOCGPTN: &number} {
+		if _, _, errno := syscall.Syscall(syscall.SYS_IOCTL, terminalMaster.Fd(), ioctlRequest, uintptr(unsafe.Pointer(argument))); errno != 0 {
 			t.Fatal(errno)
 		}
 	}

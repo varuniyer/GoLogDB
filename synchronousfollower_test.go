@@ -11,14 +11,14 @@ import (
 	"gologdb/store"
 )
 
-func waitForRequests(t *testing.T, p *scriptedPrimary, count int) []request {
+func waitForRequests(t *testing.T, primary *scriptedPrimary, count int) []request {
 	t.Helper()
 	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
-		if got := p.received(); len(got) >= count {
+		if got := primary.received(); len(got) >= count {
 			return got
 		}
 	}
-	t.Fatalf("the scripted primary received %d requests, and the test waits for %d", len(p.received()), count)
+	t.Fatalf("the scripted primary received %d requests, and the test waits for %d", len(primary.received()), count)
 	return nil
 }
 
@@ -31,9 +31,9 @@ func TestASynchronousFollowerSendsItsIdentityAndRecordsTheReportedState(t *testi
 		return streamAnswer(0, reported...)
 	})
 	directory := t.TempDir()
-	f := startFollowerOf(t, directory, primary.address, "", true).follower
+	followerUnderTest := startFollowerOf(t, directory, primary.address, "", true).follower
 	got := waitForRequests(t, primary, 2)
-	if got[0].operation != operationStreamSynchronous || !bytes.Equal(got[0].identity, f.identity) || got[0].storedSequence != 0 {
+	if got[0].operation != operationStreamSynchronous || !bytes.Equal(got[0].identity, followerUnderTest.identity) || got[0].storedSequence != 0 {
 		t.Fatalf("the first request is operation %d with identity %x and sequence %d", got[0].operation, got[0].identity, got[0].storedSequence)
 	}
 	state, found, err := readSynchronousState(directory)
@@ -59,9 +59,9 @@ func TestAFollowerOutsideTheModeSendsOperation20AndWritesTheFilesNowhere(t *test
 	primary := startScriptedPrimary(t, func(request) []byte { return streamAnswer(0) })
 	directory := t.TempDir()
 	startFollowerOf(t, directory, primary.address, "", false)
-	for _, r := range waitForRequests(t, primary, 2) {
-		if r.operation != operationStream {
-			t.Fatalf("the follower sent operation %d", r.operation)
+	for _, decodedRequest := range waitForRequests(t, primary, 2) {
+		if decodedRequest.operation != operationStream {
+			t.Fatalf("the follower sent operation %d", decodedRequest.operation)
 		}
 	}
 	for _, name := range []string{identityFile, synchronousStateFile} {

@@ -25,13 +25,13 @@ func streamAnswer(sequence uint64, extra ...byte) []byte {
 	return append(appendBytes(reply, nil), extra...)
 }
 
-func startScriptedPrimary(t *testing.T, reply func(r request) []byte) *scriptedPrimary {
+func startScriptedPrimary(t *testing.T, reply func(decodedRequest request) []byte) *scriptedPrimary {
 	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := &scriptedPrimary{address: listener.Addr().String()}
+	primary := &scriptedPrimary{address: listener.Addr().String()}
 	t.Cleanup(func() { listener.Close() })
 	go func() {
 		for {
@@ -54,23 +54,23 @@ func startScriptedPrimary(t *testing.T, reply func(r request) []byte) *scriptedP
 					if err != nil {
 						return
 					}
-					r, defined := decodeRequest(body)
+					decodedRequest, defined := decodeRequest(body)
 					if !defined {
 						return
 					}
-					p.mutex.Lock()
-					p.requests = append(p.requests, r)
-					p.mutex.Unlock()
-					send(reply(r))
+					primary.mutex.Lock()
+					primary.requests = append(primary.requests, decodedRequest)
+					primary.mutex.Unlock()
+					send(reply(decodedRequest))
 				}
 			}()
 		}
 	}()
-	return p
+	return primary
 }
 
-func (p *scriptedPrimary) received() []request {
-	p.mutex.Lock()
-	defer p.mutex.Unlock()
-	return append([]request(nil), p.requests...)
+func (primary *scriptedPrimary) received() []request {
+	primary.mutex.Lock()
+	defer primary.mutex.Unlock()
+	return append([]request(nil), primary.requests...)
 }
