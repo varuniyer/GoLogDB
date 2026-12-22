@@ -16,7 +16,7 @@ import (
 	"gologdb/benchmark/ycsb/rows"
 )
 
-type db struct {
+type database struct {
 	address, name, password string
 	tls                     *tls.Config
 	fieldCount              int
@@ -25,14 +25,14 @@ type db struct {
 
 type creator struct{}
 
-type connKey struct{}
+type connectionKey struct{}
 
 func (creator) Create(p *properties.Properties) (ycsb.DB, error) {
-	d := &db{address: p.GetString("gologdb.address", "127.0.0.1:7001"), name: p.GetString("gologdb.name", "ycsb"),
+	d := &database{address: p.GetString("gologdb.address", "127.0.0.1:7001"), name: p.GetString("gologdb.name", "ycsb"),
 		fieldCount: int(p.GetInt64(prop.FieldCount, prop.FieldCountDefault)), r: util.NewRowCodec(p)}
 	if certificateAuthorityFile := p.GetString("gologdb.certificate_authority_file", ""); certificateAuthorityFile != "" {
 		var err error
-		if d.tls, err = client.TLSConfig(certificateAuthorityFile); err != nil {
+		if d.tls, err = client.TLSConfiguration(certificateAuthorityFile); err != nil {
 			return nil, err
 		}
 	}
@@ -51,22 +51,22 @@ func (creator) Create(p *properties.Properties) (ycsb.DB, error) {
 	return d, c.Close()
 }
 
-func (d *db) Close() error { return nil }
+func (d *database) Close() error { return nil }
 
-func (d *db) InitThread(ctx context.Context, _ int, _ int) context.Context {
+func (d *database) InitThread(ctx context.Context, _ int, _ int) context.Context {
 	c, err := client.Dial(d.address, d.tls, d.name, d.password)
 	if err != nil {
 		panic(err)
 	}
-	return context.WithValue(ctx, connKey{}, c)
+	return context.WithValue(ctx, connectionKey{}, c)
 }
 
-func (d *db) CleanupThread(ctx context.Context) {
-	ctx.Value(connKey{}).(*client.Conn).Close()
+func (d *database) CleanupThread(ctx context.Context) {
+	ctx.Value(connectionKey{}).(*client.Connection).Close()
 }
 
-func (d *db) Read(ctx context.Context, table string, key string, fields []string) (map[string][]byte, error) {
-	found, _, value, _, err := ctx.Value(connKey{}).(*client.Conn).Get(rows.Key(table, key), 0, 0)
+func (d *database) Read(ctx context.Context, table string, key string, fields []string) (map[string][]byte, error) {
+	found, _, value, _, err := ctx.Value(connectionKey{}).(*client.Connection).Get(rows.Key(table, key), 0, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -76,10 +76,10 @@ func (d *db) Read(ctx context.Context, table string, key string, fields []string
 	return d.r.Decode(value, fields)
 }
 
-func (d *db) Scan(ctx context.Context, table string, startKey string, count int, fields []string) ([]map[string][]byte, error) {
-	c := ctx.Value(connKey{}).(*client.Conn)
+func (d *database) Scan(ctx context.Context, table string, startKey string, count int, fields []string) ([]map[string][]byte, error) {
+	c := ctx.Value(connectionKey{}).(*client.Connection)
 	cursor := rows.CursorBefore(table, startKey)
-	res := make([]map[string][]byte, 0, count)
+	scannedRows := make([]map[string][]byte, 0, count)
 	var scanErr error
 	for count > 0 {
 		more, last, n, err := c.Scan(rows.TablePrefix(table), client.FlagResume, cursor, count, func(_ []byte, _ uint64, value []byte) {
@@ -87,11 +87,11 @@ func (d *db) Scan(ctx context.Context, table string, startKey string, count int,
 				return
 			}
 			m, err := d.r.Decode(value, fields)
-			res = append(res, m)
+			scannedRows = append(scannedRows, m)
 			scanErr = err
 		})
 		if err != nil || scanErr != nil {
-			return res, errors.Join(err, scanErr)
+			return scannedRows, errors.Join(err, scanErr)
 		}
 		count -= n
 		if !more || n == 0 {
@@ -99,11 +99,11 @@ func (d *db) Scan(ctx context.Context, table string, startKey string, count int,
 		}
 		cursor = append([]byte(nil), last...)
 	}
-	return res, nil
+	return scannedRows, nil
 }
 
-func (d *db) Update(ctx context.Context, table string, key string, values map[string][]byte) error {
-	c := ctx.Value(connKey{}).(*client.Conn)
+func (d *database) Update(ctx context.Context, table string, key string, values map[string][]byte) error {
+	c := ctx.Value(connectionKey{}).(*client.Connection)
 	k := rows.Key(table, key)
 	row, err := rows.UpdatedRow(d.r, d.fieldCount, key, values, func() ([]byte, bool, error) {
 		found, _, value, _, err := c.Get(k, 0, 0)
@@ -115,16 +115,16 @@ func (d *db) Update(ctx context.Context, table string, key string, values map[st
 	return c.Put(k, row)
 }
 
-func (d *db) Insert(ctx context.Context, table string, key string, values map[string][]byte) error {
+func (d *database) Insert(ctx context.Context, table string, key string, values map[string][]byte) error {
 	row, err := d.r.Encode(nil, values)
 	if err != nil {
 		return err
 	}
-	return ctx.Value(connKey{}).(*client.Conn).Put(rows.Key(table, key), row)
+	return ctx.Value(connectionKey{}).(*client.Connection).Put(rows.Key(table, key), row)
 }
 
-func (d *db) Delete(ctx context.Context, table string, key string) error {
-	return ctx.Value(connKey{}).(*client.Conn).Delete(rows.Key(table, key))
+func (d *database) Delete(ctx context.Context, table string, key string) error {
+	return ctx.Value(connectionKey{}).(*client.Connection).Delete(rows.Key(table, key))
 }
 
 func init() {

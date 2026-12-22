@@ -19,15 +19,15 @@ var value = make([]byte, 100)
 
 // result is the outcome of one run.
 type result struct {
-	operations int
-	seconds    float64
-	p50, p99   time.Duration
-	errors     int
+	operations                           int
+	seconds                              float64
+	medianLatency, latency99thPercentile time.Duration
+	errors                               int
 }
 
 // putFor sends puts from connections until stop, each to one of 50 keys of its own, and returns the run's result.
-func putFor(dial func() (*client.Conn, error), connections int, stop time.Time) (result, error) {
-	conns := make([]*client.Conn, connections)
+func putFor(dial func() (*client.Connection, error), connections int, stop time.Time) (result, error) {
+	conns := make([]*client.Connection, connections)
 	for i := range conns {
 		c, err := dial()
 		if err != nil {
@@ -46,17 +46,17 @@ func putFor(dial func() (*client.Conn, error), connections int, stop time.Time) 
 		go func() {
 			defer wait.Done()
 			var ownLatencies []time.Duration
-			errs := 0
+			errorCount := 0
 			for n := 0; time.Now().Before(stop); n++ {
-				t0 := time.Now()
+				started := time.Now()
 				if err := c.Put(fmt.Appendf(nil, "k%d-%d", i, n%50), value); err != nil {
-					errs++
+					errorCount++
 					continue
 				}
-				ownLatencies = append(ownLatencies, time.Since(t0))
+				ownLatencies = append(ownLatencies, time.Since(started))
 			}
 			mutex.Lock()
-			latencies, failed = append(latencies, ownLatencies...), failed+errs
+			latencies, failed = append(latencies, ownLatencies...), failed+errorCount
 			mutex.Unlock()
 		}()
 	}
@@ -81,14 +81,16 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	cfg, err := client.TLSConfig(*certificateAuthorityFile)
+	tlsConfiguration, err := client.TLSConfiguration(*certificateAuthorityFile)
 	if *certificateAuthorityFile == "" {
-		cfg, err = nil, nil
+		tlsConfiguration, err = nil, nil
 	}
 	if err != nil {
 		log.Fatal(err)
 	}
-	dial := func() (*client.Conn, error) { return client.Dial(*address, cfg, "ycsb", string(password)) }
+	dial := func() (*client.Connection, error) {
+		return client.Dial(*address, tlsConfiguration, "ycsb", string(password))
+	}
 	for _, field := range strings.Split(*counts, ",") {
 		var n int
 		fmt.Sscan(field, &n)
@@ -97,6 +99,6 @@ func main() {
 			log.Fatal(err)
 		}
 		fmt.Printf("S %s connections=%d ops=%d secs=%.1f ops_s=%.0f p50us=%d p99us=%d errors=%d\n", *label, n, r.operations, r.seconds,
-			float64(r.operations)/r.seconds, r.p50.Microseconds(), r.p99.Microseconds(), r.errors)
+			float64(r.operations)/r.seconds, r.medianLatency.Microseconds(), r.latency99thPercentile.Microseconds(), r.errors)
 	}
 }

@@ -57,18 +57,18 @@ func start(t *testing.T, useTLS bool) (string, string) {
 	if out, err := hash.CombinedOutput(); err != nil {
 		t.Fatalf("hash: %v %s", err, out)
 	}
-	args := []string{"-data-directory", filepath.Join(dir, "data"), "-admin-password-hash", filepath.Join(dir, "hash"), "-listen", "127.0.0.1:0"}
+	arguments := []string{"-data-directory", filepath.Join(dir, "data"), "-admin-password-hash", filepath.Join(dir, "hash"), "-listen", "127.0.0.1:0"}
 	certificateFile := filepath.Join(dir, "certificate.pem")
-	var cfg *tls.Config
+	var tlsConfiguration *tls.Config
 	if useTLS {
 		writeCertificate(t, certificateFile, filepath.Join(dir, "key.pem"))
-		args = append(args, "-certificate", certificateFile, "-key", filepath.Join(dir, "key.pem"))
+		arguments = append(arguments, "-certificate", certificateFile, "-key", filepath.Join(dir, "key.pem"))
 		var err error
-		if cfg, err = client.TLSConfig(certificateFile); err != nil {
+		if tlsConfiguration, err = client.TLSConfiguration(certificateFile); err != nil {
 			t.Fatal(err)
 		}
 	}
-	server := exec.Command(binary, args...)
+	server := exec.Command(binary, arguments...)
 	var log bytes.Buffer
 	server.Stderr = &log
 	if err := server.Start(); err != nil {
@@ -86,7 +86,7 @@ func start(t *testing.T, useTLS bool) (string, string) {
 	if address == "" {
 		t.Fatalf("the server's log names no address: %q", log.String())
 	}
-	admin, err := client.Dial(address, cfg, "admin", AdminPassword)
+	admin, err := client.Dial(address, tlsConfiguration, "admin", AdminPassword)
 	if err != nil {
 		t.Fatal(err)
 	}

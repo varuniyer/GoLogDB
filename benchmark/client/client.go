@@ -19,27 +19,27 @@ type Counts struct {
 	Sent, Received atomic.Int64
 }
 
-func CountConn(c net.Conn, counts *Counts) net.Conn { return countingConn{c, counts} }
+func CountingConnection(c net.Conn, counts *Counts) net.Conn { return countingConnection{c, counts} }
 
-type countingConn struct {
+type countingConnection struct {
 	net.Conn
 	counts *Counts
 }
 
-func (c countingConn) Read(p []byte) (int, error) {
+func (c countingConnection) Read(p []byte) (int, error) {
 	n, err := c.Conn.Read(p)
 	c.counts.Received.Add(int64(n))
 	return n, err
 }
 
-func (c countingConn) Write(p []byte) (int, error) {
+func (c countingConnection) Write(p []byte) (int, error) {
 	n, err := c.Conn.Write(p)
 	c.counts.Sent.Add(int64(n))
 	return n, err
 }
 
-// TLSConfig trusts the certificates of one PEM file alone.
-func TLSConfig(certificateAuthorityFile string) (*tls.Config, error) {
+// TLSConfiguration trusts the certificates of one PEM file alone.
+func TLSConfiguration(certificateAuthorityFile string) (*tls.Config, error) {
 	pem, err := os.ReadFile(certificateAuthorityFile)
 	if err != nil {
 		return nil, err
@@ -51,58 +51,60 @@ func TLSConfig(certificateAuthorityFile string) (*tls.Config, error) {
 	return &tls.Config{RootCAs: pool}, nil
 }
 
-// Conn is one logged-in connection, which one goroutine uses at a time.
-type Conn struct {
+// Connection is one logged-in connection, which one goroutine uses at a time.
+type Connection struct {
 	c       net.Conn
 	r       *bufio.Reader
 	request []byte
 	reply   []byte
 }
 
-// Dial connects, inside TLS when cfg is set, and logs in.
-func Dial(address string, cfg *tls.Config, name, password string) (*Conn, error) {
-	return DialCounting(address, cfg, name, password, nil)
+// Dial connects, inside TLS when tlsConfiguration is set, and logs in.
+func Dial(address string, tlsConfiguration *tls.Config, name, password string) (*Connection, error) {
+	return DialCountingBytes(address, tlsConfiguration, name, password, nil)
 }
 
-// DialCounting is Dial with counts, which sees the bytes of the connection below TLS.
-func DialCounting(address string, cfg *tls.Config, name, password string, counts *Counts) (*Conn, error) {
+// DialCountingBytes is Dial with counts, which sees the bytes of the connection below TLS.
+func DialCountingBytes(address string, tlsConfiguration *tls.Config, name, password string, counts *Counts) (*Connection, error) {
 	raw, err := net.Dial("tcp", address)
 	if err != nil {
 		return nil, err
 	}
 	var c net.Conn = raw
 	if counts != nil {
-		c = CountConn(raw, counts)
+		c = CountingConnection(raw, counts)
 	}
-	if cfg != nil {
+	if tlsConfiguration != nil {
 		host, _, err := net.SplitHostPort(address)
 		if err != nil {
 			c.Close()
 			return nil, err
 		}
-		named := cfg.Clone()
+		named := tlsConfiguration.Clone()
 		named.ServerName = host
-		tc := tls.Client(c, named)
-		if err := tc.Handshake(); err != nil {
+		tlsConnection := tls.Client(c, named)
+		if err := tlsConnection.Handshake(); err != nil {
 			c.Close()
 			return nil, err
 		}
-		c = tc
+		c = tlsConnection
 	}
-	cn := &Conn{c: c, r: bufio.NewReaderSize(c, 64<<10)}
-	b := cn.begin(1)
+	connection := &Connection{c: c, r: bufio.NewReaderSize(c, 64<<10)}
+	b := connection.begin(1)
 	b = appendBytes(b, []byte(name))
 	b = appendBytes(b, []byte(password))
-	if _, _, err := cn.Call(b); err != nil {
+	if _, _, err := connection.Call(b); err != nil {
 		c.Close()
 		return nil, fmt.Errorf("login: %w", err)
 	}
-	return cn, nil
+	return connection, nil
 }
 
-func (c *Conn) Close() error { return c.c.Close() }
+func (c *Connection) Close() error { return c.c.Close() }
 
-func (c *Conn) begin(operation byte) []byte { return append(c.request[:0], 0, 0, 0, 0, operation) }
+func (c *Connection) begin(operation byte) []byte {
+	return append(c.request[:0], 0, 0, 0, 0, operation)
+}
 
 func appendBytes(b, v []byte) []byte {
 	b = binary.BigEndian.AppendUint32(b, uint32(len(v)))
@@ -114,17 +116,17 @@ const StatusRefused = 1
 
 // Call sends a frame that begin started and returns the reply's status and the fields after it.
 // The fields stay valid until the next call. A status above StatusRefused is an error.
-func (c *Conn) Call(frame []byte) (status byte, fields []byte, err error) {
+func (c *Connection) Call(frame []byte) (status byte, fields []byte, err error) {
 	c.request = frame
 	binary.BigEndian.PutUint32(frame, uint32(len(frame)-4))
 	if _, err := c.c.Write(frame); err != nil {
 		return 0, nil, err
 	}
-	var head [4]byte
-	if _, err := io.ReadFull(c.r, head[:]); err != nil {
+	var lengthPrefix [4]byte
+	if _, err := io.ReadFull(c.r, lengthPrefix[:]); err != nil {
 		return 0, nil, err
 	}
-	n := int(binary.BigEndian.Uint32(head[:]))
+	n := int(binary.BigEndian.Uint32(lengthPrefix[:]))
 	if cap(c.reply) < n {
 		c.reply = make([]byte, n)
 	}
@@ -155,7 +157,7 @@ func takeBytes(b []byte) (v, rest []byte, err error) {
 }
 
 // SetCredential is the administrative operation 16.
-func (c *Conn) SetCredential(name, password string) error {
+func (c *Connection) SetCredential(name, password string) error {
 	b := appendBytes(appendBytes(c.begin(16), []byte(name)), []byte(password))
 	_, _, err := c.Call(b)
 	return err
@@ -163,7 +165,7 @@ func (c *Conn) SetCredential(name, password string) error {
 
 // Get returns a key's version and value. A key at the version that the caller holds comes back with its version
 // alone, and so does every key under FlagKeysOnly.
-func (c *Conn) Get(key []byte, flags byte, held uint64) (found bool, version uint64, value []byte, hasValue bool, err error) {
+func (c *Connection) Get(key []byte, flags byte, held uint64) (found bool, version uint64, value []byte, hasValue bool, err error) {
 	b := appendBytes(c.begin(1), key)
 	b = append(b, flags)
 	b = binary.BigEndian.AppendUint64(b, held)
@@ -190,7 +192,7 @@ func (c *Conn) Get(key []byte, flags byte, held uint64) (found bool, version uin
 
 // MultiGet returns the number of keys the server answered and, for each, whether the project has it. The
 // callback gets each present key's index, version, and value.
-func (c *Conn) MultiGet(keys [][]byte, each func(i int, version uint64, value []byte)) (answered int, err error) {
+func (c *Connection) MultiGet(keys [][]byte, each func(i int, version uint64, value []byte)) (answered int, err error) {
 	b := binary.BigEndian.AppendUint32(c.begin(2), uint32(len(keys)))
 	for _, k := range keys {
 		b = appendBytes(b, k)
@@ -235,7 +237,7 @@ const (
 )
 
 // Scan sends one scan request and calls each for its entries. It returns whether more keys follow and the last key.
-func (c *Conn) Scan(prefix []byte, flags byte, cursor []byte, limit int, each func(key []byte, version uint64, value []byte)) (more bool, last []byte, n int, err error) {
+func (c *Connection) Scan(prefix []byte, flags byte, cursor []byte, limit int, each func(key []byte, version uint64, value []byte)) (more bool, last []byte, n int, err error) {
 	b := appendBytes(c.begin(3), prefix)
 	b = append(b, flags)
 	b = appendBytes(b, cursor)
@@ -273,7 +275,7 @@ func eachEntry(r []byte, n int, flags byte, each func(key []byte, version uint64
 }
 
 // Count returns the number of keys under a prefix.
-func (c *Conn) Count(prefix []byte) (uint64, error) {
+func (c *Connection) Count(prefix []byte) (uint64, error) {
 	b := appendBytes(c.begin(4), prefix)
 	b = append(b, 0, 0, 0, 0, 0)
 	_, r, err := c.Call(b)
@@ -284,7 +286,7 @@ func (c *Conn) Count(prefix []byte) (uint64, error) {
 }
 
 // CountByDelimiter returns the number of groups of the keys under a prefix, grouped through a delimiter byte.
-func (c *Conn) CountByDelimiter(prefix []byte, delimiter byte) (groups int, err error) {
+func (c *Connection) CountByDelimiter(prefix []byte, delimiter byte) (groups int, err error) {
 	b := appendBytes(c.begin(4), prefix)
 	b = append(b, 1)
 	b = binary.BigEndian.AppendUint32(b, uint32(delimiter))
@@ -298,12 +300,12 @@ func (c *Conn) CountByDelimiter(prefix []byte, delimiter byte) (groups int, err 
 	return int(binary.BigEndian.Uint32(r)), nil
 }
 
-func (c *Conn) Put(key, value []byte) error {
+func (c *Connection) Put(key, value []byte) error {
 	_, _, err := c.Call(appendBytes(appendBytes(c.begin(5), key), value))
 	return err
 }
 
-func (c *Conn) Delete(key []byte) error {
+func (c *Connection) Delete(key []byte) error {
 	_, _, err := c.Call(appendBytes(c.begin(6), key))
 	return err
 }
@@ -331,7 +333,7 @@ type Effect struct {
 }
 
 // Transaction returns false when a condition failed.
-func (c *Conn) Transaction(conditions []Condition, effects []Effect) (applied bool, err error) {
+func (c *Connection) Transaction(conditions []Condition, effects []Effect) (applied bool, err error) {
 	b := binary.BigEndian.AppendUint32(c.begin(7), uint32(len(conditions)))
 	for _, cond := range conditions {
 		b = appendBytes(b, cond.Key)
@@ -362,7 +364,7 @@ func (c *Conn) Transaction(conditions []Condition, effects []Effect) (applied bo
 }
 
 // Lease returns whether the owner holds the key's lease afterward.
-func (c *Conn) Lease(key, owner []byte, milliseconds uint64) (taken bool, err error) {
+func (c *Connection) Lease(key, owner []byte, milliseconds uint64) (taken bool, err error) {
 	b := appendBytes(appendBytes(c.begin(8), key), owner)
 	b = binary.BigEndian.AppendUint64(b, milliseconds)
 	status, _, err := c.Call(b)
@@ -372,7 +374,7 @@ func (c *Conn) Lease(key, owner []byte, milliseconds uint64) (taken bool, err er
 // RangeScan sends one range scan request from start up to but not including the non-empty key end.
 // It returns the sequence number of the state that the reply reads, whether more keys follow, and the entries'
 // count.
-func (c *Conn) RangeScan(start, end []byte, flags byte, cursor []byte, limit int, each func(key []byte, version uint64, value []byte)) (sequence uint64, more bool, n int, err error) {
+func (c *Connection) RangeScan(start, end []byte, flags byte, cursor []byte, limit int, each func(key []byte, version uint64, value []byte)) (sequence uint64, more bool, n int, err error) {
 	b := appendBytes(appendBytes(c.begin(9), start), end)
 	b = append(b, flags)
 	b = appendBytes(b, cursor)
@@ -390,7 +392,7 @@ func (c *Conn) RangeScan(start, end []byte, flags byte, cursor []byte, limit int
 }
 
 // RangeDelete deletes up to limit keys from start up to but not including the non-empty key end, and returns how many it deleted.
-func (c *Conn) RangeDelete(start, end []byte, limit int) (deleted uint64, more bool, err error) {
+func (c *Connection) RangeDelete(start, end []byte, limit int) (deleted uint64, more bool, err error) {
 	b := binary.BigEndian.AppendUint32(appendBytes(appendBytes(c.begin(10), start), end), uint32(limit))
 	_, r, err := c.Call(b)
 	if err != nil {
@@ -403,7 +405,7 @@ func (c *Conn) RangeDelete(start, end []byte, limit int) (deleted uint64, more b
 }
 
 // Sequence returns the sequence number of the last commit that the server's state includes.
-func (c *Conn) Sequence() (uint64, error) {
+func (c *Connection) Sequence() (uint64, error) {
 	_, r, err := c.Call(c.begin(11))
 	if err != nil {
 		return 0, err
@@ -422,17 +424,17 @@ type Previous struct {
 }
 
 // PutReturningPrevious puts the value, and returns the new version and what the key held before.
-func (c *Conn) PutReturningPrevious(key, value []byte) (version uint64, previous Previous, err error) {
+func (c *Connection) PutReturningPrevious(key, value []byte) (version uint64, previous Previous, err error) {
 	return c.returningPrevious(appendBytes(appendBytes(c.begin(12), key), value))
 }
 
 // DeleteReturningPrevious deletes the key, and returns the write's sequence number and what the key held before.
-func (c *Conn) DeleteReturningPrevious(key []byte) (sequence uint64, previous Previous, err error) {
+func (c *Connection) DeleteReturningPrevious(key []byte) (sequence uint64, previous Previous, err error) {
 	return c.returningPrevious(appendBytes(c.begin(13), key))
 }
 
 // returningPrevious sends a write of operation 12 or 13 and returns the number that its reply starts with and the previous value.
-func (c *Conn) returningPrevious(frame []byte) (number uint64, previous Previous, err error) {
+func (c *Connection) returningPrevious(frame []byte) (number uint64, previous Previous, err error) {
 	_, r, err := c.Call(frame)
 	if err != nil {
 		return 0, Previous{}, err

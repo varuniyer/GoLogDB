@@ -46,7 +46,7 @@ func TestGetPutScanDelete(t *testing.T) {
 
 func TestMultiGetCountAndTransactionAndLeaseOperations(t *testing.T) {
 	var counts client.Counts
-	c, err := client.DialCounting(testserver.Start(t), nil, "ycsb", testserver.ProjectPassword, &counts)
+	c, err := client.DialCountingBytes(testserver.Start(t), nil, "ycsb", testserver.ProjectPassword, &counts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,11 +109,11 @@ func TestMultiGetCountAndTransactionAndLeaseOperations(t *testing.T) {
 
 func TestTLS(t *testing.T) {
 	address, certificateFile := testserver.StartTLS(t)
-	cfg, err := client.TLSConfig(certificateFile)
+	tlsConfiguration, err := client.TLSConfiguration(certificateFile)
 	if err != nil {
 		t.Fatal(err)
 	}
-	c, err := client.Dial(address, cfg, "ycsb", testserver.ProjectPassword)
+	c, err := client.Dial(address, tlsConfiguration, "ycsb", testserver.ProjectPassword)
 	if err != nil {
 		t.Fatal(err)
 	}

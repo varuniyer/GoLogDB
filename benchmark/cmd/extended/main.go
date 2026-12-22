@@ -27,17 +27,17 @@ import (
 var tenants = 100
 
 const (
-	itemsPerTenant = 5000
-	valueSize      = 1000
-	leaseKeys      = 10000
-	scratchKeys    = 100000
+	itemsPerTenant    = 5000
+	valueSize         = 1000
+	leaseKeys         = 10000
+	temporaryKeyCount = 100000
 )
 
 func itemKey(tenant, item int) string { return fmt.Sprintf("tenant/%03d/item/%05d", tenant, item) }
 func tenantPrefix(tenant int) string  { return fmt.Sprintf("tenant/%03d/item/", tenant) }
 func counterKey(tenant int) string    { return fmt.Sprintf("counter/%03d", tenant) }
 func leaseKey(i int) string           { return fmt.Sprintf("lease/%05d", i) }
-func scratchKey(i int) string         { return fmt.Sprintf("scratch/item/%06d", i) }
+func temporaryKey(i int) string       { return fmt.Sprintf("temporary/item/%06d", i) }
 
 // upperBound is the smallest text above every text that starts with prefix, whose last byte is below 0xff.
 func upperBound(prefix string) string {
@@ -53,15 +53,15 @@ var value = func() []byte {
 	return b
 }()
 
-// worker is one thread of a run.
-type worker struct {
-	rng         *rand.Rand
-	g           *client.Conn
-	ctx         context.Context
-	held        map[string]uint64
-	owner       []byte
-	scratchNext *atomic.Int64
-	since       uint64
+// benchmarkThread is one thread of a run.
+type benchmarkThread struct {
+	random           *rand.Rand
+	g                *client.Connection
+	ctx              context.Context
+	versionsOfKeys   map[string]uint64
+	owner            []byte
+	nextTemporaryKey *atomic.Int64
+	since            uint64
 }
 
 var errDone = fmt.Errorf("the case has no more work")
@@ -70,29 +70,31 @@ var errDone = fmt.Errorf("the case has no more work")
 // each thread before the timed loop.
 type testCase struct {
 	name, variant string
-	setup         func(env *env) error
-	begin         func(w *worker) error
-	operation     func(w *worker) error
+	setup         func(run *benchmarkRun) error
+	begin         func(w *benchmarkThread) error
+	operation     func(w *benchmarkThread) error
 }
 
-type env struct {
+type benchmarkRun struct {
 	address, password string
 	tls               *tls.Config
 	counts            client.Counts
 	runDuration       time.Duration
-	scratchNext       atomic.Int64
+	nextTemporaryKey  atomic.Int64
 	controlAddress    string
 }
 
-func (e *env) dialGologdb() *client.Conn {
-	c, err := client.DialCounting(e.address, e.tls, "ycsb", e.password, &e.counts)
+func (e *benchmarkRun) dialGologdb() *client.Connection {
+	c, err := client.DialCountingBytes(e.address, e.tls, "ycsb", e.password, &e.counts)
 	if err != nil {
 		log.Fatal(err)
 	}
 	return c
 }
 
-func randomItem(w *worker) string { return itemKey(w.rng.IntN(tenants), w.rng.IntN(itemsPerTenant)) }
+func randomItem(w *benchmarkThread) string {
+	return itemKey(w.random.IntN(tenants), w.random.IntN(itemsPerTenant))
+}
 
 func main() {
 	address := flag.String("address", "127.0.0.1:7001", "This sets the address of the gologdb server.")
@@ -106,7 +108,7 @@ func main() {
 	variants := flag.String("variants", "", "This lists the variants to run, from extended and plain, and runs every variant when it is empty.")
 	only := flag.String("cases", "", "This lists the case names to run, and runs every case when it is empty.")
 	flag.Parse()
-	e := &env{address: *address, runDuration: time.Duration(*seconds) * time.Second, controlAddress: *controlAddress}
+	e := &benchmarkRun{address: *address, runDuration: time.Duration(*seconds) * time.Second, controlAddress: *controlAddress}
 	if *passwordFile != "" {
 		b, err := os.ReadFile(*passwordFile)
 		if err != nil {
@@ -116,7 +118,7 @@ func main() {
 	}
 	var err error
 	if *certificateAuthorityFile != "" {
-		if e.tls, err = client.TLSConfig(*certificateAuthorityFile); err != nil {
+		if e.tls, err = client.TLSConfiguration(*certificateAuthorityFile); err != nil {
 			log.Fatal(err)
 		}
 	}
@@ -140,18 +142,18 @@ func main() {
 }
 
 // runCase runs one case for one thread count, prints its line, and returns the number of operations that failed.
-func runCase(e *env, c testCase, threads int) int {
+func runCase(e *benchmarkRun, c testCase, threads int) int {
 	if c.setup != nil {
 		if err := c.setup(e); err != nil {
 			log.Fatalf("%s %s: %v", c.name, c.variant, err)
 		}
 	}
 	ctx := context.Background()
-	ws := make([]*worker, threads)
-	for i := range ws {
-		w := &worker{rng: rand.New(rand.NewPCG(uint64(i)+1, 99)), ctx: ctx, held: map[string]uint64{}, owner: fmt.Appendf(nil, "worker-%d", i), scratchNext: &e.scratchNext}
+	benchmarkThreads := make([]*benchmarkThread, threads)
+	for i := range benchmarkThreads {
+		w := &benchmarkThread{random: rand.New(rand.NewPCG(uint64(i)+1, 99)), ctx: ctx, versionsOfKeys: map[string]uint64{}, owner: fmt.Appendf(nil, "worker-%d", i), nextTemporaryKey: &e.nextTemporaryKey}
 		w.g = e.dialGologdb()
-		ws[i] = w
+		benchmarkThreads[i] = w
 		if c.begin != nil {
 			if err := c.begin(w); err != nil {
 				log.Fatalf("%s %s begin: %v", c.name, c.variant, err)
@@ -159,73 +161,73 @@ func runCase(e *env, c testCase, threads int) int {
 		}
 	}
 	for i := 0; i < 200; i++ {
-		_ = c.operation(ws[i%threads])
+		_ = c.operation(benchmarkThreads[i%threads])
 	}
-	sent0, recv0 := e.bytes()
+	sentBefore, receivedBefore := e.bytes()
 	if e.controlAddress != "" {
 		e.callControlEndpoint("netreset")
 	}
-	lat := make([][]int64, threads)
-	errs := make([]int, threads)
-	var wg sync.WaitGroup
+	latencies := make([][]int64, threads)
+	errorCounts := make([]int, threads)
+	var threadsDone sync.WaitGroup
 	stop := time.Now().Add(e.runDuration)
 	start := time.Now()
-	for i, w := range ws {
-		wg.Add(1)
+	for i, w := range benchmarkThreads {
+		threadsDone.Add(1)
 		go func() {
-			defer wg.Done()
+			defer threadsDone.Done()
 			for time.Now().Before(stop) {
-				t0 := time.Now()
+				started := time.Now()
 				err := c.operation(w)
 				if err == errDone {
 					return
 				}
 				if err != nil {
-					errs[i]++
-					if errs[i] == 1 {
+					errorCounts[i]++
+					if errorCounts[i] == 1 {
 						fmt.Fprintf(os.Stderr, "E %s %s error: %v\n", c.name, c.variant, err)
 					}
 					continue
 				}
-				lat[i] = append(lat[i], int64(time.Since(t0)/time.Microsecond))
+				latencies[i] = append(latencies[i], int64(time.Since(started)/time.Microsecond))
 			}
 		}()
 	}
-	wg.Wait()
+	threadsDone.Wait()
 	elapsed := time.Since(start).Seconds()
-	sent1, recv1 := e.bytes()
-	wireIn, wireOut := e.netStat()
+	sentAfter, receivedAfter := e.bytes()
+	wireIn, wireOut := e.networkCounters()
 	var all []int64
-	nerr := 0
-	for i := range lat {
-		all = append(all, lat[i]...)
-		nerr += errs[i]
+	errorCount := 0
+	for i := range latencies {
+		all = append(all, latencies[i]...)
+		errorCount += errorCounts[i]
 	}
 	slices.Sort(all)
 	n := len(all)
 	if n == 0 {
-		fmt.Printf("T %s %s t%d ops=0 errors=%d\n", c.name, c.variant, threads, nerr)
-		return nerr + 1
+		fmt.Printf("T %s %s t%d ops=0 errors=%d\n", c.name, c.variant, threads, errorCount)
+		return errorCount + 1
 	}
 	// The warm-up operations run before the counters are read, so the counters hold the timed loop's bytes alone.
 	fmt.Printf("T %s %s t%d ops=%d secs=%.1f ops_s=%.0f p50us=%d p99us=%d sent=%.0f received=%.0f wire_in=%.0f wire_out=%.0f errors=%d\n", c.name, c.variant, threads,
-		n, elapsed, float64(n)/elapsed, all[n/2], all[n*99/100], float64(sent1-sent0)/float64(n), float64(recv1-recv0)/float64(n),
-		float64(wireIn)/float64(n), float64(wireOut)/float64(n), nerr)
-	for _, w := range ws {
+		n, elapsed, float64(n)/elapsed, all[n/2], all[n*99/100], float64(sentAfter-sentBefore)/float64(n), float64(receivedAfter-receivedBefore)/float64(n),
+		float64(wireIn)/float64(n), float64(wireOut)/float64(n), errorCount)
+	for _, w := range benchmarkThreads {
 		w.g.Close()
 	}
-	return nerr
+	return errorCount
 }
 
-func loadGologdb(e *env) {
+func loadGologdb(e *benchmarkRun) {
 	var next atomic.Int64
 	total := int64(tenants * itemsPerTenant)
-	var wg sync.WaitGroup
-	t0 := time.Now()
+	var threadsDone sync.WaitGroup
+	started := time.Now()
 	for i := 0; i < 64; i++ {
-		wg.Add(1)
+		threadsDone.Add(1)
 		go func() {
-			defer wg.Done()
+			defer threadsDone.Done()
 			c := e.dialGologdb()
 			defer c.Close()
 			for {
@@ -239,12 +241,12 @@ func loadGologdb(e *env) {
 			}
 		}()
 	}
-	wg.Wait()
-	fmt.Printf("L gologdb records=%d secs=%.0f\n", total, time.Since(t0).Seconds())
+	threadsDone.Wait()
+	fmt.Printf("L gologdb records=%d secs=%.0f\n", total, time.Since(started).Seconds())
 }
 
-// netStat returns the bytes that the server instance's counters hold for packets into and out of the stores' ports.
-func (e *env) netStat() (in, out int64) {
+// networkCounters returns the bytes that the server instance's counters hold for packets into and out of the stores' ports.
+func (e *benchmarkRun) networkCounters() (in, out int64) {
 	if e.controlAddress == "" {
 		return 0, 0
 	}
@@ -262,17 +264,17 @@ func (e *env) netStat() (in, out int64) {
 
 var wireCounter = regexp.MustCompile(`(cin|cout)=(\d+)/(\d+)`)
 
-func (e *env) callControlEndpoint(action string) string {
-	resp, err := http.Get(e.controlAddress + "/do?a=" + action)
+func (e *benchmarkRun) callControlEndpoint(action string) string {
+	response, err := http.Get(e.controlAddress + "/do?a=" + action)
 	if err != nil {
 		log.Fatal(err)
 	}
-	defer resp.Body.Close()
-	b, _ := io.ReadAll(resp.Body)
+	defer response.Body.Close()
+	b, _ := io.ReadAll(response.Body)
 	return string(b)
 }
 
 // bytes returns the bytes that the connections of gologdb sent and received.
-func (e *env) bytes() (sent, received int64) {
+func (e *benchmarkRun) bytes() (sent, received int64) {
 	return e.counts.Sent.Load(), e.counts.Received.Load()
 }

@@ -22,7 +22,7 @@ type pendingWrite struct {
 	done  chan error
 }
 
-type db struct {
+type database struct {
 	store      *store.Store
 	pending    chan pendingWrite
 	fieldCount int
@@ -43,12 +43,12 @@ func (creator) Create(p *properties.Properties) (ycsb.DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	d := &db{store: st, pending: make(chan pendingWrite), fieldCount: int(p.GetInt64(prop.FieldCount, prop.FieldCountDefault)), r: util.NewRowCodec(p)}
+	d := &database{store: st, pending: make(chan pendingWrite), fieldCount: int(p.GetInt64(prop.FieldCount, prop.FieldCountDefault)), r: util.NewRowCodec(p)}
 	go d.commitGroups()
 	return d, nil
 }
 
-func (d *db) commitGroups() {
+func (d *database) commitGroups() {
 	for {
 		group := []pendingWrite{<-d.pending}
 		timer := time.NewTimer(store.GroupCommitWait)
@@ -77,19 +77,19 @@ func (d *db) commitGroups() {
 	}
 }
 
-func (d *db) commit(write func(*store.Transaction)) error {
+func (d *database) commit(write func(*store.Transaction)) error {
 	s := pendingWrite{write, make(chan error, 1)}
 	d.pending <- s
 	return <-s.done
 }
 
-func (d *db) Close() error { return d.store.Close() }
+func (d *database) Close() error { return d.store.Close() }
 
-func (d *db) InitThread(ctx context.Context, _ int, _ int) context.Context { return ctx }
+func (d *database) InitThread(ctx context.Context, _ int, _ int) context.Context { return ctx }
 
-func (d *db) CleanupThread(context.Context) {}
+func (d *database) CleanupThread(context.Context) {}
 
-func (d *db) get(table, key string) (value []byte, found bool, err error) {
+func (d *database) get(table, key string) (value []byte, found bool, err error) {
 	err = d.store.View(func(r store.Reader) error {
 		value, _, found, err = r.Get(rows.Key(table, key))
 		return err
@@ -97,7 +97,7 @@ func (d *db) get(table, key string) (value []byte, found bool, err error) {
 	return value, found, err
 }
 
-func (d *db) Read(_ context.Context, table string, key string, fields []string) (map[string][]byte, error) {
+func (d *database) Read(_ context.Context, table string, key string, fields []string) (map[string][]byte, error) {
 	value, found, err := d.get(table, key)
 	if err != nil {
 		return nil, err
@@ -108,8 +108,8 @@ func (d *db) Read(_ context.Context, table string, key string, fields []string) 
 	return d.r.Decode(value, fields)
 }
 
-func (d *db) Scan(_ context.Context, table string, startKey string, count int, fields []string) ([]map[string][]byte, error) {
-	res := make([]map[string][]byte, 0, count)
+func (d *database) Scan(_ context.Context, table string, startKey string, count int, fields []string) ([]map[string][]byte, error) {
+	scannedRows := make([]map[string][]byte, 0, count)
 	err := d.store.View(func(r store.Reader) error {
 		entries, _, err := r.Scan(store.Range{Prefix: rows.TablePrefix(table), Resume: true, After: rows.CursorBefore(table, startKey)}, false, count)
 		for _, e := range entries {
@@ -117,14 +117,14 @@ func (d *db) Scan(_ context.Context, table string, startKey string, count int, f
 			if decodeErr != nil {
 				return decodeErr
 			}
-			res = append(res, m)
+			scannedRows = append(scannedRows, m)
 		}
 		return err
 	})
-	return res, err
+	return scannedRows, err
 }
 
-func (d *db) Update(_ context.Context, table string, key string, values map[string][]byte) error {
+func (d *database) Update(_ context.Context, table string, key string, values map[string][]byte) error {
 	row, err := rows.UpdatedRow(d.r, d.fieldCount, key, values, func() ([]byte, bool, error) { return d.get(table, key) })
 	if err != nil {
 		return err
@@ -132,7 +132,7 @@ func (d *db) Update(_ context.Context, table string, key string, values map[stri
 	return d.commit(func(transaction *store.Transaction) { transaction.Put(rows.Key(table, key), row) })
 }
 
-func (d *db) Insert(_ context.Context, table string, key string, values map[string][]byte) error {
+func (d *database) Insert(_ context.Context, table string, key string, values map[string][]byte) error {
 	row, err := d.r.Encode(nil, values)
 	if err != nil {
 		return err
@@ -140,7 +140,7 @@ func (d *db) Insert(_ context.Context, table string, key string, values map[stri
 	return d.commit(func(transaction *store.Transaction) { transaction.Put(rows.Key(table, key), row) })
 }
 
-func (d *db) Delete(_ context.Context, table string, key string) error {
+func (d *database) Delete(_ context.Context, table string, key string) error {
 	return d.commit(func(transaction *store.Transaction) { transaction.Delete(rows.Key(table, key)) })
 }
 

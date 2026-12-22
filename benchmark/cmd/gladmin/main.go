@@ -25,13 +25,13 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	var cfg *tls.Config
+	var tlsConfiguration *tls.Config
 	if *certificateAuthorityFile != "" {
-		if cfg, err = client.TLSConfig(*certificateAuthorityFile); err != nil {
+		if tlsConfiguration, err = client.TLSConfiguration(*certificateAuthorityFile); err != nil {
 			log.Fatal(err)
 		}
 	}
-	c, err := client.Dial(*address, cfg, "admin", string(admin))
+	c, err := client.Dial(*address, tlsConfiguration, "admin", string(admin))
 	if err != nil {
 		log.Fatal(err)
 	}

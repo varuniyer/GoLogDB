@@ -15,14 +15,14 @@ var safeName = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 func main() {
 	dir := os.Args[1]
 	http.HandleFunc("/do", func(w http.ResponseWriter, r *http.Request) {
-		args := r.URL.Query()["a"]
-		for _, a := range args {
+		arguments := r.URL.Query()["a"]
+		for _, a := range arguments {
 			if !safeName.MatchString(a) {
 				http.Error(w, "bad argument", 400)
 				return
 			}
 		}
-		out, err := exec.Command(dir+"/server.sh", args...).CombinedOutput()
+		out, err := exec.Command(dir+"/server.sh", arguments...).CombinedOutput()
 		if err != nil {
 			w.WriteHeader(500)
 			out = append(out, []byte("\n"+err.Error()+"\n")...)

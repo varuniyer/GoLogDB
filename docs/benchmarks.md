@@ -179,7 +179,7 @@ The bytes are per operation and come from the server's network counters at 1 thr
 
 The next table gives rates in operations per second and latencies in microseconds. A batch at 64 threads can fail its condition, because 64 threads update the same 100 counters at once.
 
-| Operation | Way | Rate at 1 thread | p50 at 1 thread | p99 at 1 thread | Rate at 64 threads | p50 at 64 threads | p99 at 64 threads |
+| Operation | Variant | Rate at 1 thread | p50 at 1 thread | p99 at 1 thread | Rate at 64 threads | p50 at 64 threads | p99 at 64 threads |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | get | extended | 8,768 | 109 | 175 | 127,111 | 482 | 894 |
 | multiget | extended | 5,294 | 180 | 324 | 16,457 | 3,737 | 12,103 |
