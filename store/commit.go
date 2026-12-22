@@ -84,7 +84,7 @@ func (s *Store) Update(write func(*Transaction) error) error {
 	if err != nil {
 		return err
 	}
-	encoded, offsets := encodeRecord(t.sequence, storedChanges, s.chain)
+	encoded, offsets := encodeRecord(t.sequence, storedChanges, s.chainedChecksum)
 	if len(encoded)-headerBytes > math.MaxUint32 {
 		return errors.New("the commit is larger than a record's length can state")
 	}
@@ -97,8 +97,8 @@ func (s *Store) Update(write func(*Transaction) error) error {
 		s.failed = err
 		return err
 	}
-	chain := binary.BigEndian.Uint32(encoded[8:])
-	if _, err := s.log.Write(encodeMarker(chain)); err != nil {
+	chainedChecksum := binary.BigEndian.Uint32(encoded[8:])
+	if _, err := s.log.Write(encodeMarker(chainedChecksum)); err != nil {
 		s.failed = err
 		return err
 	}
@@ -108,7 +108,7 @@ func (s *Store) Update(write func(*Transaction) error) error {
 	}
 	s.reading.Lock()
 	applyChanges(&s.keys, storedChanges, offsets, s.size)
-	s.size, s.chain, s.sequence = s.size+int64(len(encoded))+headerBytes, chain, t.sequence
+	s.size, s.chainedChecksum, s.sequence = s.size+int64(len(encoded))+headerBytes, chainedChecksum, t.sequence
 	s.notify()
 	s.reading.Unlock()
 	s.deleted.record(t.changes, t.sequence)

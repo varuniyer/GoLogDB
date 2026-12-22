@@ -86,7 +86,7 @@ type reading struct {
 // and everywhere else the outcomes are equal. A lowered cap limits the deleted-key table.
 func runReadSetModel(seed uint64, operations int, lowered bool) (restarts, accepted, refusals int, err error) {
 	random := rand.New(rand.NewPCG(seed, 5))
-	memory := newMemFS(nil)
+	memory := newMemoryFileSystem(nil)
 	s, err := openGuarded(memory, "d")
 	if err != nil {
 		return 0, 0, 0, err
@@ -159,10 +159,10 @@ func runReadSetModel(seed uint64, operations int, lowered bool) (restarts, accep
 				for range batches {
 					b := batch()
 					expected := true
-					lenient := false
+					mayBeAccepted := false
 					for _, c := range b.conditions {
 						expected = expected && working.holds(c)
-						lenient = lenient || c.OnRange && c.Since < minimum
+						mayBeAccepted = mayBeAccepted || c.OnRange && c.Since < minimum
 					}
 					drawn := working.clone()
 					applied, err := tx.Batch(b.conditions, func() error {
@@ -186,7 +186,7 @@ func runReadSetModel(seed uint64, operations int, lowered bool) (restarts, accep
 						return fmt.Errorf("%s: a batch returned %v", when, err)
 					case applied && !expected:
 						return fmt.Errorf("%s: the store accepted conditions %+v that the model refuses", when, b.conditions)
-					case !applied && expected && !lenient && err == nil:
+					case !applied && expected && !mayBeAccepted && err == nil:
 						return fmt.Errorf("%s: the store refused conditions %+v that the model accepts at or above the minimum %d", when, b.conditions, minimum)
 					case !applied && err == nil:
 						refusals++

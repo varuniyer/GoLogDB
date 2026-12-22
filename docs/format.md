@@ -67,7 +67,7 @@ A write or a sync that fails leaves the file's end unknown, so the store returns
 
 `Open` first removes every file whose name ends in `.tmp`, which is a segment or an index file that a compaction left unfinished. It returns an error for a `.log` file whose name is other than eight decimal digits. With several segments it syncs the directory, keeps the segment with the highest number, and removes the others, because a compaction's segment holds every live record. It also removes each index file whose segment number differs from the kept segment's.
 
-`Open` then looks for the kept segment's index file. An index file that it accepts (see [Index File](#index-file)) gives it the index, the sequence number, and the chain checksum at the index file's covered position, and `Open` reads the segment from that position on. Otherwise `Open` reads the segment from its start. Either way it puts each record's changes into the index and stops at the first of these:
+`Open` then looks for the kept segment's index file. An index file that it accepts (see [Index File](#index-file)) gives it the index, the sequence number, and the chained checksum at the index file's covered position, and `Open` reads the segment from that position on. Otherwise `Open` reads the segment from its start. Either way it puts each record's changes into the index and stops at the first of these:
 
 - The file ends inside a header or inside the payload that a header states. That is a commit that a power cut interrupted.
 - A header's two length fields disagree. When only zero bytes follow that header, a length reached the disk without its bytes, which is also an interrupted commit. Any other byte after it is damage.
@@ -90,7 +90,7 @@ The index file's records have the header of a segment's records (see [Records](#
 | 4 | the format version, which is 1 |
 | 4 | the segment's number |
 | 8 | the covered position, which is the offset where a marker of the segment ends |
-| 4 | the segment's chain checksum at the covered position |
+| 4 | the segment's chained checksum at the covered position |
 | 8 | the sequence number of the last commit before the covered position |
 | 8 | the sequence number of the segment's first record, which is 0 for the first segment |
 | 8 | the minimum accepted sequence |
@@ -109,7 +109,7 @@ The deletions are the deleted-key table's entries after the segment's first sequ
 | the stored length of the value, doubled, plus 1 for a compressed value | unsigned varint |
 | the version | unsigned varint |
 
-`Open` accepts an index file when all of these hold. Every record verifies, and nothing follows the last one. The keys increase, and their count equals the header's. Every value lies between the first record and the covered position. The segment holds at least the covered position and has a marker there. The test of the marker is one read of the 12 bytes that end at the covered position, whose header must be a marker's and whose checksum must equal the index file's chain checksum. The chain checksum makes an index file fit only the history that it covers, so an index file of another log, a log that a restore or a truncation changed before the covered position, and a log that ends earlier all fail it.
+`Open` accepts an index file when all of these hold. Every record verifies, and nothing follows the last one. The keys increase, and their count equals the header's. Every value lies between the first record and the covered position. The segment holds at least the covered position and has a marker there. The test of the marker is one read of the 12 bytes that end at the covered position, whose header must be a marker's and whose checksum must equal the index file's chained checksum. The chained checksum makes an index file fit only the history that it covers, so an index file of another log, a log that a restore or a truncation changed before the covered position, and a log that ends earlier all fail it.
 
 The store writes an index file to the file's name with `.tmp` added, syncs it, and renames it, so a reader sees the old file or the new one. A commit leaves the index file alone. The store writes an index file at these times:
 

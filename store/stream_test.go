@@ -7,13 +7,13 @@ import (
 )
 
 // logOf returns the bytes of a store's segment on a memory disk.
-func logOf(memory *memFS, s *Store) []byte {
+func logOf(memory *memoryFileSystem, s *Store) []byte {
 	return memory.volatile()[fmt.Sprintf("%08d.log", s.segment)]
 }
 
 // TestReadLogStates asks for each state that ReadLog answers.
 func TestReadLogStates(t *testing.T) {
-	memory := newMemFS(nil)
+	memory := newMemoryFileSystem(nil)
 	s, _ := openOn(memory, "d")
 	for _, st := range workload(1)[:6] {
 		commitStep(s, st)
@@ -55,7 +55,7 @@ func TestReadLogStates(t *testing.T) {
 // TestReadLogCutsAtWholeRecords reads in chunks that are smaller than each record and in chunks that end
 // inside one, and requires each chunk to hold whole records and the chunks to add up to the log.
 func TestReadLogCutsAtWholeRecords(t *testing.T) {
-	memory := newMemFS(nil)
+	memory := newMemoryFileSystem(nil)
 	s, _ := openOn(memory, "d")
 	commitStep(s, step{changes: []change{{key: "a", value: make([]byte, 300)}, {key: "b", value: []byte("x")}}})
 	commitStep(s, step{changes: []change{{key: "c", value: make([]byte, 5000)}}})
@@ -73,7 +73,7 @@ func TestReadLogCutsAtWholeRecords(t *testing.T) {
 			if len(got.Data) == 0 {
 				break
 			}
-			if good, err := readRecords(bytes.NewReader(got.Data), 0, crcAfter(collected), int64(len(got.Data)), func(logRecord) error { return nil }); err != nil || good != int64(len(got.Data)) {
+			if good, err := readRecords(bytes.NewReader(got.Data), 0, checksumAfter(collected), int64(len(got.Data)), func(logRecord) error { return nil }); err != nil || good != int64(len(got.Data)) {
 				t.Fatalf("chunks of %d: a chunk is not whole records: %d of %d bytes, %v", most, good, len(got.Data), err)
 			}
 			collected = append(collected, got.Data...)
@@ -84,23 +84,23 @@ func TestReadLogCutsAtWholeRecords(t *testing.T) {
 	}
 }
 
-// crcAfter returns the chain after the records in a prefix of a segment 0 log.
-func crcAfter(prefix []byte) uint32 {
-	chain := uint32(0)
-	readRecords(bytes.NewReader(prefix), 0, 0, int64(len(prefix)), func(r logRecord) error { chain = r.chain; return nil })
-	return chain
+// checksumAfter returns the chained checksum after the records in a prefix of a segment 0 log.
+func checksumAfter(prefix []byte) uint32 {
+	chainedChecksum := uint32(0)
+	readRecords(bytes.NewReader(prefix), 0, 0, int64(len(prefix)), func(r logRecord) error { chainedChecksum = r.chainedChecksum; return nil })
+	return chainedChecksum
 }
 
 // TestReadLogStopsAtTheCommittedSize fails the sync of a commit's marker, which leaves the record and its
 // marker in the file and the commit unacknowledged, and requires ReadLog to return none of their bytes.
 func TestReadLogStopsAtTheCommittedSize(t *testing.T) {
-	memory := newMemFS(nil)
+	memory := newMemoryFileSystem(nil)
 	s, _ := openOn(memory, "d")
 	commitStep(s, step{changes: []change{{key: "a", value: []byte("one")}}})
 	size, syncs := s.size, memory.counts["sync"]
 	memory.inject = func(c call) *fault {
 		if c.name == "sync" && c.index == syncs+1 {
-			return &fault{err: errIO}
+			return &fault{err: errDiskFault}
 		}
 		return nil
 	}
@@ -119,7 +119,7 @@ func TestReadLogStopsAtTheCommittedSize(t *testing.T) {
 // TestChangedWakesAWaiter requires that a commit, a compaction, an appended chunk, and a replacement each close the
 // channel that Changed returned before them.
 func TestChangedWakesAWaiter(t *testing.T) {
-	pm, fm := newMemFS(nil), newMemFS(nil)
+	pm, fm := newMemoryFileSystem(nil), newMemoryFileSystem(nil)
 	primary, _ := openOn(pm, "d")
 	follower, _ := openOn(fm, "f")
 	closed := func(c <-chan struct{}) bool {

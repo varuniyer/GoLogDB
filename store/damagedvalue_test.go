@@ -9,7 +9,7 @@ import (
 // over it must return an error, other keys must still read, and a compaction must fail and leave the
 // directory as it was, so the damaged value never gets a valid checksum.
 func TestDamagedValue(t *testing.T) {
-	memory := newMemFS(nil)
+	memory := newMemoryFileSystem(nil)
 	s, err := openOn(memory, "d")
 	if err != nil {
 		t.Fatal(err)
@@ -52,7 +52,7 @@ func TestDamagedValue(t *testing.T) {
 	if err := commitStep(s, step{changes: []change{{key: "d", value: []byte("later")}}}); err != nil {
 		t.Errorf("a commit after the failed compaction returned %v", err)
 	}
-	if _, err := openGuarded(newMemFS(memory.volatile()), "d"); err == nil {
+	if _, err := openGuarded(newMemoryFileSystem(memory.volatile()), "d"); err == nil {
 		t.Error("a new store opened the damaged log without an error")
 	}
 }

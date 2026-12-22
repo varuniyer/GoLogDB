@@ -52,7 +52,7 @@ func TestScanReturnsAPrefixInKeyOrder(t *testing.T) {
 
 // TestKeysOnlyScanListsAKeyWithADamagedValue flips one bit of a stored value under a running store.
 func TestKeysOnlyScanListsAKeyWithADamagedValue(t *testing.T) {
-	memory := newMemFS(nil)
+	memory := newMemoryFileSystem(nil)
 	s, err := openOn(memory, "d")
 	if err != nil {
 		t.Fatal(err)
@@ -132,7 +132,7 @@ func checkScanAgainstAMap(t *testing.T, s *Store, random *rand.Rand, model map[s
 // TestScanMatchesAMap scans prefixes forward and in reverse, with and without a limit, after random
 // commits. Half of the scans resume after a random key, which the store holds or lacks.
 func TestScanMatchesAMap(t *testing.T) {
-	s, err := openOn(newMemFS(nil), "d")
+	s, err := openOn(newMemoryFileSystem(nil), "d")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,7 +148,7 @@ func TestScanMatchesAMap(t *testing.T) {
 // TestReverseScanOfAPrefixThatEndsIn0xff bounds the prefix's keys by the prefix without its last
 // bytes of 0xff.
 func TestReverseScanOfAPrefixThatEndsIn0xff(t *testing.T) {
-	s, err := openOn(newMemFS(nil), "d")
+	s, err := openOn(newMemoryFileSystem(nil), "d")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -174,7 +174,7 @@ func TestReverseScanOfAPrefixThatEndsIn0xff(t *testing.T) {
 
 // TestRangeScanMatchesAMap scans random ranges, with and without an end, after random commits.
 func TestRangeScanMatchesAMap(t *testing.T) {
-	s, err := openOn(newMemFS(nil), "d")
+	s, err := openOn(newMemoryFileSystem(nil), "d")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -191,7 +191,7 @@ func TestRangeScanMatchesAMap(t *testing.T) {
 // TestPrefixScanEqualsItsRange scans each prefix of keys with 0xff bytes, and the range from the
 // prefix to its end, forward and in reverse, and requires the same entries.
 func TestPrefixScanEqualsItsRange(t *testing.T) {
-	s, err := openOn(newMemFS(nil), "d")
+	s, err := openOn(newMemoryFileSystem(nil), "d")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -230,7 +230,7 @@ func TestPrefixScanEqualsItsRange(t *testing.T) {
 
 // TestRangeScanOf0xffKeys scans ranges whose bounds and stored keys hold 0xff bytes.
 func TestRangeScanOf0xffKeys(t *testing.T) {
-	s, err := openOn(newMemFS(nil), "d")
+	s, err := openOn(newMemoryFileSystem(nil), "d")
 	if err != nil {
 		t.Fatal(err)
 	}

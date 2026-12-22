@@ -67,7 +67,7 @@ func TestBackupBetweenCalls(t *testing.T) {
 	for seed := uint64(1); seed <= 3; seed++ {
 		steps := workload(seed)
 		// The states of a run without a backup, by sequence number, are what a backup may hold.
-		clean := newMemFS(nil)
+		clean := newMemoryFileSystem(nil)
 		s, err := openOn(clean, "d")
 		if err != nil {
 			t.Fatal(err)
@@ -84,7 +84,7 @@ func TestBackupBetweenCalls(t *testing.T) {
 		for i, st := range steps {
 			// A run with the step at call -1 counts the calls. Each later run puts the step before one call.
 			for point, calls := -1, 0; point < calls || point == -1; point++ {
-				memory := newMemFS(nil)
+				memory := newMemoryFileSystem(nil)
 				s, err := openOn(memory, "d")
 				if err != nil {
 					t.Fatal(err)
@@ -107,7 +107,7 @@ func TestBackupBetweenCalls(t *testing.T) {
 						sequenceAtSize, taken = s.sequence, true
 					}
 				}}
-				destination := newMemFS(nil)
+				destination := newMemoryFileSystem(nil)
 				summary, err := backupOn(source, destination, "d", "b")
 				if point == -1 {
 					calls = seen
@@ -117,7 +117,7 @@ func TestBackupBetweenCalls(t *testing.T) {
 					t.Fatalf("%s: %v", where, err)
 				}
 				runs++
-				restoredStore, err := openGuarded(newMemFS(destination.volatile()), "b")
+				restoredStore, err := openGuarded(newMemoryFileSystem(destination.volatile()), "b")
 				if err != nil {
 					t.Fatalf("%s: %v", where, err)
 				}
@@ -139,7 +139,7 @@ func TestBackupPowerCut(t *testing.T) {
 	for seed := uint64(1); seed <= 3; seed++ {
 		steps := workload(seed)
 		for i := 0; i <= len(steps); i += 3 {
-			memory := newMemFS(nil)
+			memory := newMemoryFileSystem(nil)
 			s, err := openOn(memory, "d")
 			if err != nil {
 				t.Fatal(err)
@@ -149,7 +149,7 @@ func TestBackupPowerCut(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			destination := newMemFS(nil)
+			destination := newMemoryFileSystem(nil)
 			summary, err := backupOn(memory, destination, "d", "b")
 			if err != nil {
 				t.Fatal(err)
@@ -170,7 +170,7 @@ func TestBackupPowerCut(t *testing.T) {
 					}
 					for name, data := range files {
 						if name == final {
-							if got, err := verifyOn(newMemFS(map[string][]byte{name: data}), "d"); err != nil || got != summary {
+							if got, err := verifyOn(newMemoryFileSystem(map[string][]byte{name: data}), "d"); err != nil || got != summary {
 								fail("%s holds %d bytes that verify as %v, %v and the backup is %v", name, len(data), got, err, summary)
 							}
 						} else if name != final+".tmp" {

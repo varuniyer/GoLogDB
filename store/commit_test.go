@@ -97,7 +97,7 @@ func TestClosedStoreRefusesACommit(t *testing.T) {
 }
 
 func TestSequenceIsTheVersionOfTheCommitsPuts(t *testing.T) {
-	s, err := openOn(newMemFS(nil), "d")
+	s, err := openOn(newMemoryFileSystem(nil), "d")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,7 +116,7 @@ func TestSequenceIsTheVersionOfTheCommitsPuts(t *testing.T) {
 }
 
 func TestAdvanceGivesLaterPutsTheNextVersion(t *testing.T) {
-	memory := newMemFS(nil)
+	memory := newMemoryFileSystem(nil)
 	s, err := openOn(memory, "d")
 	if err != nil {
 		t.Fatal(err)
@@ -151,7 +151,7 @@ func TestAdvanceGivesLaterPutsTheNextVersion(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		if s, err = openOn(newMemFS(memory.volatile()), "d"); err != nil {
+		if s, err = openOn(newMemoryFileSystem(memory.volatile()), "d"); err != nil {
 			t.Fatal(err)
 		}
 	}

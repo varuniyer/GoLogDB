@@ -19,7 +19,7 @@ func TestFailedCompaction(t *testing.T) {
 	}
 	// The calls of the first compaction are those between the counts before and after it.
 	before, after := map[string]int{}, map[string]int{}
-	clean := newMemFS(nil)
+	clean := newMemoryFileSystem(nil)
 	s, _ := openOn(clean, "d")
 	for _, st := range steps[:3] {
 		commitStep(s, st)
@@ -32,7 +32,7 @@ func TestFailedCompaction(t *testing.T) {
 	points, violations := 0, 0
 	for _, injection := range injections {
 		for index := before[injection.name]; index < after[injection.name]; index++ {
-			memory := newMemFS(nil)
+			memory := newMemoryFileSystem(nil)
 			injected := injection.fault
 			memory.inject = func(c call) *fault {
 				if c.name == injection.name && c.index == index {

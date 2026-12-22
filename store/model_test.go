@@ -30,7 +30,7 @@ var modelBackups, modelPulls atomic.Int64
 // where an open while the earlier store's files stay open takes the place of a power cut.
 func runModel(seed uint64, operations int, directory string, onDisk, compress bool) (restarts int, err error) {
 	random := rand.New(rand.NewPCG(seed, 99))
-	memory := newMemFS(nil)
+	memory := newMemoryFileSystem(nil)
 	open := func() (*Store, error) {
 		var s *Store
 		var err error
@@ -50,7 +50,7 @@ func runModel(seed uint64, operations int, directory string, onDisk, compress bo
 	}
 	// The follower holds a prefix of the primary's history on a disk of its own, which a power cut of the
 	// primary leaves alone.
-	followerMemory, followerDirectory := newMemFS(nil), ""
+	followerMemory, followerDirectory := newMemoryFileSystem(nil), ""
 	if onDisk {
 		if followerDirectory, err = os.MkdirTemp(filepath.Dir(directory), "follower"); err != nil {
 			return 0, err
@@ -191,11 +191,11 @@ func runModel(seed uint64, operations int, directory string, onDisk, compress bo
 				}
 				b.open = func() (*Store, error) { return openGuarded(disk{}, to) }
 			} else {
-				destination := newMemFS(nil)
+				destination := newMemoryFileSystem(nil)
 				if _, err := backupOn(memory, destination, directory, "b"); err != nil {
 					return restarts, fmt.Errorf("%s: backup: %w", when, err)
 				}
-				b.open = func() (*Store, error) { return openGuarded(newMemFS(destination.volatile()), "b") }
+				b.open = func() (*Store, error) { return openGuarded(newMemoryFileSystem(destination.volatile()), "b") }
 			}
 			var err error
 			if b.entries, err = entriesOf(s); err != nil {
@@ -282,26 +282,26 @@ func runModel(seed uint64, operations int, directory string, onDisk, compress bo
 			}
 			// A backup of the bytes that the process left in the page cache holds the model, or the commit
 			// that the cut interrupted when its marker reached the cache.
-			cached := newMemFS(nil)
-			if _, err := backupOn(newMemFS(memory.volatile()), cached, "d", "b"); err != nil {
+			cached := newMemoryFileSystem(nil)
+			if _, err := backupOn(newMemoryFileSystem(memory.volatile()), cached, "d", "b"); err != nil {
 				return restarts, fmt.Errorf("%s: backup of the page cache after a cut: %w", when, err)
 			}
-			if restored, err := openGuarded(newMemFS(cached.volatile()), "b"); err != nil {
+			if restored, err := openGuarded(newMemoryFileSystem(cached.volatile()), "b"); err != nil {
 				return restarts, fmt.Errorf("%s: open the backup of the page cache: %w", when, err)
 			} else if found, err := contents(restored); err != nil || !maps.Equal(found, model) && !maps.Equal(found, with) {
 				return restarts, fmt.Errorf("%s: the backup of the page cache holds %s, %v, and the model holds %s", when, short(found), err, short(model))
 			}
 			// One power cut in four keeps the durable bytes alone, and the others draw each choice.
 			base := memory.powerCutBaseAfter(memory.operationCount())
-			slots := base.slots(random)
-			choice := make([]int, len(slots))
+			uncertainChanges := base.uncertainChanges(random)
+			choice := make([]int, len(uncertainChanges))
 			if random.IntN(4) > 0 {
 				for i := range choice {
-					choice[i] = random.IntN(slots[i].options)
+					choice[i] = random.IntN(uncertainChanges[i].options)
 				}
 			}
-			files, description := base.materialize(slots, choice)
-			memory = newMemFS(files)
+			files, description := base.filesAfterChoice(uncertainChanges, choice)
+			memory = newMemoryFileSystem(files)
 			restarts++
 			if s, err = open(); err != nil {
 				return restarts, fmt.Errorf("%s: open after a power cut that left [%s]: %w", when, description, err)

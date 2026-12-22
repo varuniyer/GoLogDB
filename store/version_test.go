@@ -12,7 +12,7 @@ import (
 // TestVersionsSurviveCompactionsAndRestarts compares each key's version with a map after random
 // commits, compactions, and restarts, and requires each commit's version to pass every earlier one.
 func TestVersionsSurviveCompactionsAndRestarts(t *testing.T) {
-	memory := newMemFS(nil)
+	memory := newMemoryFileSystem(nil)
 	s, err := openOn(memory, "d")
 	if err != nil {
 		t.Fatal(err)
@@ -27,7 +27,7 @@ func TestVersionsSurviveCompactionsAndRestarts(t *testing.T) {
 				t.Fatal(err)
 			}
 		case 1:
-			memory = newMemFS(memory.volatile())
+			memory = newMemoryFileSystem(memory.volatile())
 			if s, err = openOn(memory, "d"); err != nil {
 				t.Fatal(err)
 			}
@@ -66,7 +66,7 @@ func TestVersionsSurviveCompactionsAndRestarts(t *testing.T) {
 // TestCommittedSequenceIsTheLastCommit checks the sequence before any commit, after puts, and after a
 // commit that deletes a key, which takes a sequence number too.
 func TestCommittedSequenceIsTheLastCommit(t *testing.T) {
-	s, err := openOn(newMemFS(nil), "d")
+	s, err := openOn(newMemoryFileSystem(nil), "d")
 	if err != nil {
 		t.Fatal(err)
 	}

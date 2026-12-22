@@ -9,7 +9,7 @@ import (
 )
 
 func TestExistsFollowsPutsAndDeletes(t *testing.T) {
-	s, err := openOn(newMemFS(nil), "d")
+	s, err := openOn(newMemoryFileSystem(nil), "d")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +59,7 @@ func commitRandomly(t *testing.T, s *Store, random *rand.Rand, model map[string]
 // TestMultiGetMatchesAMap asks for random keys, present and missing and repeated, after random
 // commits.
 func TestMultiGetMatchesAMap(t *testing.T) {
-	s, err := openOn(newMemFS(nil), "d")
+	s, err := openOn(newMemoryFileSystem(nil), "d")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,7 +91,7 @@ func TestMultiGetMatchesAMap(t *testing.T) {
 // TestAppendValueIfVersionDiffersMatchesAMap asks for random keys under the version that an
 // earlier read returned, under another version, and for missing keys.
 func TestAppendValueIfVersionDiffersMatchesAMap(t *testing.T) {
-	s, err := openOn(newMemFS(nil), "d")
+	s, err := openOn(newMemoryFileSystem(nil), "d")
 	if err != nil {
 		t.Fatal(err)
 	}

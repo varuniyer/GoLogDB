@@ -11,17 +11,17 @@ import (
 	"github.com/anishathalye/porcupine"
 )
 
-type kvInput struct {
+type keyValueInput struct {
 	operation, key, value, conditionValue string
 }
 
-type kvOutput struct {
+type keyValueOutput struct {
 	value   string
 	found   bool
 	applied bool
 }
 
-type kvState struct {
+type keyValueState struct {
 	value string
 	found bool
 }
@@ -56,9 +56,9 @@ func linearizable(t *testing.T, s *Store, clients, each int) {
 			defer group.Done()
 			random := rand.New(rand.NewPCG(uint64(client), 5))
 			for range each {
-				request := kvInput{key: fmt.Sprintf("key%d", random.IntN(4)), value: fmt.Sprint(random.IntN(5)), conditionValue: fmt.Sprint(random.IntN(5))}
+				request := keyValueInput{key: fmt.Sprintf("key%d", random.IntN(4)), value: fmt.Sprint(random.IntN(5)), conditionValue: fmt.Sprint(random.IntN(5))}
 				request.operation = []string{"get", "get", "put", "delete", "conditional put"}[random.IntN(5)]
-				var reply kvOutput
+				var reply keyValueOutput
 				var err error
 				called := time.Since(started).Nanoseconds()
 				switch request.operation {
@@ -96,7 +96,7 @@ func linearizable(t *testing.T, s *Store, clients, each int) {
 		Partition: func(history []porcupine.Operation) [][]porcupine.Operation {
 			byKey := map[string][]porcupine.Operation{}
 			for _, o := range history {
-				key := o.Input.(kvInput).key
+				key := o.Input.(keyValueInput).key
 				byKey[key] = append(byKey[key], o)
 			}
 			var parts [][]porcupine.Operation
@@ -105,20 +105,20 @@ func linearizable(t *testing.T, s *Store, clients, each int) {
 			}
 			return parts
 		},
-		Init: func() any { return kvState{} },
+		Init: func() any { return keyValueState{} },
 		Step: func(state, call, result any) (bool, any) {
-			held, request, reply := state.(kvState), call.(kvInput), result.(kvOutput)
+			held, request, reply := state.(keyValueState), call.(keyValueInput), result.(keyValueOutput)
 			switch request.operation {
 			case "get":
 				return reply.found == held.found && (!held.found || reply.value == held.value), held
 			case "put":
-				return true, kvState{request.value, true}
+				return true, keyValueState{request.value, true}
 			case "delete":
-				return true, kvState{}
+				return true, keyValueState{}
 			}
 			// A conditional put takes effect only when the key holds the conditionValue value.
 			if held.found && held.value == request.conditionValue {
-				return reply.applied, kvState{request.value, true}
+				return reply.applied, keyValueState{request.value, true}
 			}
 			return !reply.applied, held
 		},
@@ -130,7 +130,7 @@ func linearizable(t *testing.T, s *Store, clients, each int) {
 }
 
 func TestLinearizable(t *testing.T) {
-	s, err := openGuarded(newMemFS(nil), "d")
+	s, err := openGuarded(newMemoryFileSystem(nil), "d")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -162,7 +162,7 @@ type rangeOutput struct {
 }
 
 // A rangeState holds each key of the universe.
-type rangeState [8]kvState
+type rangeState [8]keyValueState
 
 // rangeLinearizable requires an order of the clients' calls that a map of eight keys explains, where
 // the calls include scans of ranges and range deletes, with every key's state in the model.
@@ -232,10 +232,10 @@ func rangeLinearizable(t *testing.T, s *Store, clients, each int) {
 			case "get":
 				return reply.found == held[number].found && (!held[number].found || reply.value == held[number].value), held
 			case "put":
-				held[number] = kvState{request.value, true}
+				held[number] = keyValueState{request.value, true}
 				return true, held
 			case "delete":
-				held[number] = kvState{}
+				held[number] = keyValueState{}
 				return true, held
 			}
 			// A range delete runs in key order whatever the request's reverse field holds.
@@ -261,7 +261,7 @@ func rangeLinearizable(t *testing.T, s *Store, clients, each int) {
 				return false, held
 			}
 			for _, member := range chosen {
-				held[member] = kvState{}
+				held[member] = keyValueState{}
 			}
 			return reply.last == "" && len(chosen) == 0 || len(chosen) > 0 && reply.last == fmt.Sprint("key", chosen[len(chosen)-1]), held
 		},
@@ -285,7 +285,7 @@ func rangeLinearizable(t *testing.T, s *Store, clients, each int) {
 }
 
 func TestRangeLinearizable(t *testing.T) {
-	s, err := openGuarded(newMemFS(nil), "d")
+	s, err := openGuarded(newMemoryFileSystem(nil), "d")
 	if err != nil {
 		t.Fatal(err)
 	}

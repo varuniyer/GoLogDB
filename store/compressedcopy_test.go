@@ -7,7 +7,7 @@ import (
 )
 
 // compressedPrimary returns a store that holds 200 compressible values of 2000 bytes, and the files of its disk.
-func compressedPrimary(t *testing.T) (*Store, *memFS) {
+func compressedPrimary(t *testing.T) (*Store, *memoryFileSystem) {
 	s, memory := compressedStore(t, 256, 5)
 	for i := range 200 {
 		put(t, s, fmt.Sprintf("key%03d", i), compressible(2000+i))
@@ -23,7 +23,7 @@ func TestFollowerAndBackupCopyStoredBytes(t *testing.T) {
 	if raw := 200 * 2000; len(log) > raw/5 {
 		t.Fatalf("the primary's log holds %d bytes for %d bytes of compressible values", len(log), raw)
 	}
-	followerMemory := newMemFS(nil)
+	followerMemory := newMemoryFileSystem(nil)
 	follower, err := openOn(followerMemory, "f")
 	if err != nil {
 		t.Fatal(err)
@@ -34,7 +34,7 @@ func TestFollowerAndBackupCopyStoredBytes(t *testing.T) {
 	if got := followerMemory.volatile()["00000000.log"]; !bytes.Equal(got, log) {
 		t.Errorf("the follower's log holds %d bytes and the primary's %d", len(got), len(log))
 	}
-	backups := newMemFS(nil)
+	backups := newMemoryFileSystem(nil)
 	summary, err := backupOn(memory, backups, "d", "b")
 	if err != nil {
 		t.Fatal(err)
@@ -42,7 +42,7 @@ func TestFollowerAndBackupCopyStoredBytes(t *testing.T) {
 	if got := backups.volatile()["00000000.log"]; !bytes.Equal(got, log) || summary.Size != int64(len(log)) {
 		t.Errorf("the backup holds %d bytes and the primary's log %d", len(got), len(log))
 	}
-	restored, err := openOn(newMemFS(backups.volatile()), "b")
+	restored, err := openOn(newMemoryFileSystem(backups.volatile()), "b")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,16 +78,16 @@ func TestVerifyAndCopiesCheckStoredBytesWithoutInflating(t *testing.T) {
 	if _, err := verifyBytes(0, log); err != nil {
 		t.Errorf("verify returned %v", err)
 	}
-	memory := newMemFS(map[string][]byte{"00000000.log": log})
-	backups := newMemFS(nil)
+	memory := newMemoryFileSystem(map[string][]byte{"00000000.log": log})
+	backups := newMemoryFileSystem(nil)
 	if _, err := backupOn(memory, backups, "d", "b"); err != nil {
 		t.Errorf("backup returned %v", err)
 	}
-	s, err := openOn(newMemFS(memory.volatile()), "d")
+	s, err := openOn(newMemoryFileSystem(memory.volatile()), "d")
 	if err != nil {
 		t.Fatal(err)
 	}
-	follower, err := openOn(newMemFS(nil), "f")
+	follower, err := openOn(newMemoryFileSystem(nil), "f")
 	if err != nil {
 		t.Fatal(err)
 	}

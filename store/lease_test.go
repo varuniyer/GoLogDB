@@ -11,7 +11,7 @@ import (
 // TestLeaseMatchesAMap has three owners ask for four leases while a clock advances, and follows
 // each lease's owner and expiry in a map.
 func TestLeaseMatchesAMap(t *testing.T) {
-	s, err := openOn(newMemFS(nil), "d")
+	s, err := openOn(newMemoryFileSystem(nil), "d")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,7 +50,7 @@ func TestLeaseMatchesAMap(t *testing.T) {
 }
 
 func TestLeaseReturnsAnErrorForAValueWithoutAnExpiry(t *testing.T) {
-	s, err := openOn(newMemFS(nil), "d")
+	s, err := openOn(newMemoryFileSystem(nil), "d")
 	if err != nil {
 		t.Fatal(err)
 	}

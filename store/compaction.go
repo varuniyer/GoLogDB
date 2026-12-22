@@ -46,10 +46,10 @@ func (s *Store) compact() error {
 	var offsets []int64
 	var written int64
 	var group []change
-	groupSize, chain := 0, next
+	groupSize, chainedChecksum := 0, next
 	flush := func() error {
-		encoded, within := encodeRecord(s.sequence, group, chain)
-		chain = binary.BigEndian.Uint32(encoded[8:])
+		encoded, within := encodeRecord(s.sequence, group, chainedChecksum)
+		chainedChecksum = binary.BigEndian.Uint32(encoded[8:])
 		for _, offset := range within {
 			offsets = append(offsets, written+offset)
 		}
@@ -77,7 +77,7 @@ func (s *Store) compact() error {
 	}
 	if err == nil {
 		written += headerBytes
-		_, err = compacted.Write(encodeMarker(chain))
+		_, err = compacted.Write(encodeMarker(chainedChecksum))
 	}
 	if err == nil {
 		err = compacted.Sync()
@@ -91,7 +91,7 @@ func (s *Store) compact() error {
 	var indexSize int64
 	indexed := s.useIndexFiles
 	if indexed {
-		indexSize, err = writeIndexFile(s.files, s.directory, next, indexHeaderOf(&s.keys, newDeletedKeys(), s.sequence, written, chain, s.sequence), &s.keys, offsets)
+		indexSize, err = writeIndexFile(s.files, s.directory, next, indexHeaderOf(&s.keys, newDeletedKeys(), s.sequence, written, chainedChecksum, s.sequence), &s.keys, offsets)
 		indexed = err == nil
 	}
 	if err = s.files.Rename(temporary, s.path(next)); err == nil {
@@ -110,7 +110,7 @@ func (s *Store) compact() error {
 		i++
 	}
 	old, obsolete, obsoleteIndex := s.log, s.path(s.segment), indexPath(s.directory, s.segment)
-	s.log, s.segment, s.size, s.chain, s.firstSequence = compacted, next, written, chain, s.sequence
+	s.log, s.segment, s.size, s.chainedChecksum, s.firstSequence = compacted, next, written, chainedChecksum, s.sequence
 	s.hasIndexFile, s.covered, s.indexSize, s.indexFailed = false, 0, 0, false
 	if indexed {
 		s.hasIndexFile, s.covered, s.indexSize = true, written, indexSize

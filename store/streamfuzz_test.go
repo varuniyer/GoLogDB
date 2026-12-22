@@ -23,7 +23,7 @@ func FuzzChunk(f *testing.F) {
 	f.Add(encodeMarker(0))
 	f.Add([]byte{0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0, 1, 2, 3, 4, 5})
 	f.Fuzz(func(t *testing.T, chunk []byte) {
-		memory := newMemFS(map[string][]byte{"00000000.log": valid[:held]})
+		memory := newMemoryFileSystem(map[string][]byte{"00000000.log": valid[:held]})
 		follower, err := openOn(memory, "f")
 		if err != nil {
 			t.Fatal(err)
@@ -49,7 +49,7 @@ func FuzzChunk(f *testing.F) {
 		if !maps.Equal(found, combinedModels[whole]) || !bytes.Equal(logOf(memory, follower), combined) {
 			t.Fatalf("after a chunk of %d bytes the follower holds %s and the records hold %s", len(chunk), short(found), short(combinedModels[whole]))
 		}
-		again, err := openOn(newMemFS(memory.volatile()), "f")
+		again, err := openOn(newMemoryFileSystem(memory.volatile()), "f")
 		if err != nil {
 			t.Fatal(err)
 		}

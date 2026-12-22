@@ -11,7 +11,7 @@ import (
 // primaryStates returns the contents of a workload's primary by sequence number, after each of its steps.
 func primaryStates(t *testing.T, seed uint64) map[uint64]map[string]string {
 	t.Helper()
-	memory := newMemFS(nil)
+	memory := newMemoryFileSystem(nil)
 	s, err := openOn(memory, "d")
 	if err != nil {
 		t.Fatal(err)
@@ -31,7 +31,7 @@ func primaryStates(t *testing.T, seed uint64) map[uint64]map[string]string {
 // A followedRun is a workload on a primary with a pull into a follower after each step. A follower that
 // a pull fails restarts on the disk it left, which is the process that a crash ends and a supervisor starts again.
 type followedRun struct {
-	primaryDisk *memFS
+	primaryDisk *memoryFileSystem
 	primary     *Store
 }
 
@@ -52,7 +52,7 @@ func checkFollower(s *Store, states map[uint64]map[string]string) string {
 // runPrimary opens a primary on a disk of its own and runs a workload's steps on it. It calls after once per
 // step and stops when after returns false or when violate has reported the primary's failure.
 func runPrimary(seed uint64, run *followedRun, violate func(string, ...any), after func(step int) bool) {
-	*run = followedRun{primaryDisk: newMemFS(nil)}
+	*run = followedRun{primaryDisk: newMemoryFileSystem(nil)}
 	var err error
 	if run.primary, err = openOn(run.primaryDisk, "d"); err != nil {
 		violate("the primary does not open: %v", err)
@@ -71,7 +71,7 @@ func runPrimary(seed uint64, run *followedRun, violate func(string, ...any), aft
 
 // followWorkload runs a workload on a primary and a follower on followerDisk, and reports each broken
 // requirement. The follower must end equal to the primary after a restart and a last pull.
-func followWorkload(seed uint64, followerDisk *memFS, most int, states map[uint64]map[string]string, violate func(string, ...any)) {
+func followWorkload(seed uint64, followerDisk *memoryFileSystem, most int, states map[uint64]map[string]string, violate func(string, ...any)) {
 	var run followedRun
 	var err error
 	var follower *Store
@@ -124,7 +124,7 @@ func followWorkload(seed uint64, followerDisk *memFS, most int, states map[uint6
 func TestFollowerFaultInjection(t *testing.T) {
 	const seed, most = 1, 150
 	states := primaryStates(t, seed)
-	counting := newMemFS(nil)
+	counting := newMemoryFileSystem(nil)
 	followWorkload(seed, counting, most, states, func(format string, arguments ...any) { t.Fatalf("the run without faults: "+format, arguments...) })
 	points, failed := 0, map[string][]string{}
 	for _, injection := range injections {
@@ -134,12 +134,12 @@ func TestFollowerFaultInjection(t *testing.T) {
 				label += " (that call and every later one)"
 			}
 			// The reads of a follower's values are many, so every fifth one of them takes a fault.
-			stride := 1
+			pointSpacing := 1
 			if injection.name == "read" || injection.name == "readat" {
-				stride = 5
+				pointSpacing = 5
 			}
-			for index := 0; index < counting.counts[injection.name]; index += stride {
-				memory := newMemFS(nil)
+			for index := 0; index < counting.counts[injection.name]; index += pointSpacing {
+				memory := newMemoryFileSystem(nil)
 				injected := injection.fault
 				memory.inject = func(c call) *fault {
 					if c.name == injection.name && (c.index == index || (repeating && c.index > index)) {
@@ -163,21 +163,21 @@ func TestFollowerFaultInjection(t *testing.T) {
 // TestFollowerPowerCutPoints cuts the power after every prefix of a follower's disk operations. Each state
 // that a power cut can leave must open as a follower at a state of the primary, and the follower must then catch up.
 func TestFollowerPowerCutPoints(t *testing.T) {
-	if violations := powerCutPoints(t, func(memory *memFS) fileSystem { return memory }, t.Errorf, false, followerScenario); violations > 0 {
+	if violations := powerCutPoints(t, func(memory *memoryFileSystem) fileSystem { return memory }, t.Errorf, false, followerScenario); violations > 0 {
 		t.Errorf("%d states broke a requirement", violations)
 	}
 }
 
 // TestFollowerPowerCutPointsFindLoss requires that the enumeration fails a follower whose sync does nothing.
 func TestFollowerPowerCutPointsFindLoss(t *testing.T) {
-	if violations := powerCutPoints(t, func(memory *memFS) fileSystem { return unsynced{memory} }, t.Logf, true, followerScenario); violations == 0 {
+	if violations := powerCutPoints(t, func(memory *memoryFileSystem) fileSystem { return unsynced{memory} }, t.Logf, true, followerScenario); violations == 0 {
 		t.Fatal("the enumeration passed a follower whose sync does nothing")
 	}
 }
 
 // followerScenario runs a workload on a primary and a follower and checks that a follower disk which a power cut left
 // opens at a state of the primary and catches up to the primary's last commit.
-func followerScenario(t *testing.T, seed uint64, memory *memFS, disk fileSystem) func(int, map[string][]byte) (*memFS, error) {
+func followerScenario(t *testing.T, seed uint64, memory *memoryFileSystem, disk fileSystem) func(int, map[string][]byte) (*memoryFileSystem, error) {
 	states := primaryStates(t, seed)
 	violate := func(format string, arguments ...any) { t.Fatalf("the run without a power cut: "+format, arguments...) }
 	follower, err := openOn(disk, "f")
@@ -191,8 +191,8 @@ func followerScenario(t *testing.T, seed uint64, memory *memFS, disk fileSystem)
 		}
 		return true
 	})
-	return func(n int, files map[string][]byte) (*memFS, error) {
-		recoveredDisk := newMemFS(files)
+	return func(n int, files map[string][]byte) (*memoryFileSystem, error) {
+		recoveredDisk := newMemoryFileSystem(files)
 		recoveredFollower, err := openGuarded(recoveredDisk, "f")
 		if err != nil {
 			return recoveredDisk, fmt.Errorf("open: %w", err)
@@ -202,7 +202,7 @@ func followerScenario(t *testing.T, seed uint64, memory *memFS, disk fileSystem)
 		}
 		// The catch-up runs on a copy and the result is an empty disk, so a second power cut during the open is left to
 		// TestPowerCutPoints, whose store opens the same way.
-		caughtUp, err := openGuarded(newMemFS(recoveredDisk.volatile()), "f")
+		caughtUp, err := openGuarded(newMemoryFileSystem(recoveredDisk.volatile()), "f")
 		if err != nil {
 			return recoveredDisk, fmt.Errorf("second open: %w", err)
 		}
@@ -212,7 +212,7 @@ func followerScenario(t *testing.T, seed uint64, memory *memFS, disk fileSystem)
 		if want, _ := contents(run.primary); !maps.Equal(mustContents(caughtUp), want) {
 			return recoveredDisk, errors.New("the follower ends unlike the primary")
 		}
-		return newMemFS(nil), nil
+		return newMemoryFileSystem(nil), nil
 	}
 }
 

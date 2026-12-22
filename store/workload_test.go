@@ -153,7 +153,7 @@ func openGuarded(files fileSystem, directory string) (s *Store, err error) {
 // replayOf opens a copy of files by replaying the whole data log and returns an error when the copy holds a state
 // other than s's.
 func replayOf(s *Store, files map[string][]byte) (*Store, error) {
-	replayed, err := openWith(newMemFS(files), "d", false)
+	replayed, err := openWith(newMemoryFileSystem(files), "d", false)
 	if err != nil {
 		return nil, fmt.Errorf("the replay of the data log fails: %w", err)
 	}
@@ -271,7 +271,7 @@ type acknowledgement struct {
 
 // runClean runs a workload without faults, compares the store with the model after each step, and
 // returns the commits that changed the store.
-func runClean(t *testing.T, memory *memFS, files fileSystem, steps []step) []acknowledgement {
+func runClean(t *testing.T, memory *memoryFileSystem, files fileSystem, steps []step) []acknowledgement {
 	s, err := openOn(files, "d")
 	if err != nil {
 		t.Fatal(err)
@@ -307,7 +307,7 @@ func runClean(t *testing.T, memory *memFS, files fileSystem, steps []step) []ack
 // workload requests compactions, so a commit made one due.
 func TestWorkloadOnMemFS(t *testing.T) {
 	for seed := uint64(1); seed <= 3; seed++ {
-		memory := newMemFS(nil)
+		memory := newMemoryFileSystem(nil)
 		steps := workload(seed)
 		commits := runClean(t, memory, memory, steps)
 		requested := 0

@@ -10,7 +10,7 @@ import (
 
 // An index file is the file NNNNNNNN.index-log of a segment. It holds the segment's keys in order with
 // the place of each value, so Open reads the keys from it and replays only the data log after the position it covers.
-// The file's records are framed as record.go frames the data log's, with a checksum chain that starts at the segment's number.
+// The file's records are framed as record.go frames the data log's, with chained checksums that start at the segment's number.
 const (
 	indexHeaderTag  = 3
 	indexChunkTag   = 1
@@ -20,21 +20,21 @@ const (
 )
 
 // An indexHeader is what an index file states about the data log besides the keys: the covered position, which
-// is the end offset of a marker with the log's chain checksum there, the last sequence number, and the deleted-key table.
+// is the end offset of a marker with the log's chained checksum there, the last sequence number, and the deleted-key table.
 type indexHeader struct {
-	covered       int64
-	chain         uint32
-	sequence      uint64
-	firstSequence uint64
-	minimum       uint64
-	count         uint64
-	deletions     []deletion
+	covered         int64
+	chainedChecksum uint32
+	sequence        uint64
+	firstSequence   uint64
+	minimum         uint64
+	count           uint64
+	deletions       []deletion
 }
 
 // indexHeaderOf returns the indexHeader of a log of a segment that ends at a marker at the covered position. The deleted-key table keeps the
 // deletions after the segment's first sequence number alone, which are the ones that a replay of the segment rebuilds.
-func indexHeaderOf(keys *index, deleted *deletedKeys, firstSequence uint64, covered int64, chain uint32, sequence uint64) indexHeader {
-	c := indexHeader{covered: covered, chain: chain, sequence: sequence, firstSequence: firstSequence, minimum: max(deleted.minimum, firstSequence), count: uint64(keys.count)}
+func indexHeaderOf(keys *index, deleted *deletedKeys, firstSequence uint64, covered int64, chainedChecksum uint32, sequence uint64) indexHeader {
+	c := indexHeader{covered: covered, chainedChecksum: chainedChecksum, sequence: sequence, firstSequence: firstSequence, minimum: max(deleted.minimum, firstSequence), count: uint64(keys.count)}
 	for _, d := range deleted.queue[deleted.head:] {
 		if d.sequence > firstSequence {
 			c.deletions = append(c.deletions, d)
@@ -49,9 +49,9 @@ func writeIndex(w io.Writer, segment uint32, c indexHeader, keys *index, offsets
 	// A small index file takes small buffers, so that a store of a few keys allocates little.
 	bufferBytes := min(indexChunkBytes, 4096+keys.count*40)
 	buffered := bufio.NewWriterSize(w, bufferBytes)
-	chain, written := segment, int64(0)
+	chainedChecksum, written := segment, int64(0)
 	emit := func(record []byte) error {
-		chain = binary.BigEndian.Uint32(writeHeader(record, chain)[8:])
+		chainedChecksum = binary.BigEndian.Uint32(writeHeader(record, chainedChecksum)[8:])
 		written += int64(len(record))
 		_, err := buffered.Write(record)
 		return err
@@ -61,7 +61,7 @@ func writeIndex(w io.Writer, segment uint32, c indexHeader, keys *index, offsets
 	header = binary.BigEndian.AppendUint32(header, indexFormat)
 	header = binary.BigEndian.AppendUint32(header, segment)
 	header = binary.BigEndian.AppendUint64(header, uint64(c.covered))
-	header = binary.BigEndian.AppendUint32(header, c.chain)
+	header = binary.BigEndian.AppendUint32(header, c.chainedChecksum)
 	for _, number := range []uint64{c.sequence, c.firstSequence, c.minimum, c.count, uint64(len(c.deletions))} {
 		header = binary.BigEndian.AppendUint64(header, number)
 	}
@@ -215,7 +215,7 @@ func decodeIndexHeader(payload []byte, segment uint32, loaded *loadedIndex) bool
 	}
 	at += 8
 	c := &loaded.header
-	c.covered, c.chain = int64(binary.BigEndian.Uint64(payload[at:])), binary.BigEndian.Uint32(payload[at+8:])
+	c.covered, c.chainedChecksum = int64(binary.BigEndian.Uint64(payload[at:])), binary.BigEndian.Uint32(payload[at+8:])
 	at += 12
 	var numbers [5]uint64
 	for i := range numbers {

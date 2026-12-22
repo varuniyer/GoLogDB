@@ -15,7 +15,7 @@ import (
 // TestBatchMatchesAMap commits one to three random batches at a time and applies each to a map of
 // values and versions by the rules of Batch. Some counters hold text, and some sums overflow.
 func TestBatchMatchesAMap(t *testing.T) {
-	memory := newMemFS(nil)
+	memory := newMemoryFileSystem(nil)
 	s, err := openOn(memory, "d")
 	if err != nil {
 		t.Fatal(err)
@@ -149,7 +149,7 @@ func TestBatchMatchesAMap(t *testing.T) {
 // TestVersionConditionReadsNoValue checks that a version condition reads no byte of the log, so its cost does not
 // follow the size of the value.
 func TestVersionConditionReadsNoValue(t *testing.T) {
-	memory := newMemFS(nil)
+	memory := newMemoryFileSystem(nil)
 	s, err := openOn(memory, "d")
 	if err != nil {
 		t.Fatal(err)
@@ -191,7 +191,7 @@ func TestVersionConditionReadsNoValue(t *testing.T) {
 // TestValueConditionReadsOnlyEqualLengths checks the bytes that a value condition reads from the log: none when the
 // key's length differs from the condition's, and the one value when the lengths match.
 func TestValueConditionReadsOnlyEqualLengths(t *testing.T) {
-	memory := newMemFS(nil)
+	memory := newMemoryFileSystem(nil)
 	s, err := openOn(memory, "d")
 	if err != nil {
 		t.Fatal(err)
@@ -234,7 +234,7 @@ func TestValueConditionReadsOnlyEqualLengths(t *testing.T) {
 
 // TestValueConditionSeesTheCommitsOwnChanges checks that a value condition reads a put and a delete of the same commit.
 func TestValueConditionSeesTheCommitsOwnChanges(t *testing.T) {
-	s, err := openOn(newMemFS(nil), "d")
+	s, err := openOn(newMemoryFileSystem(nil), "d")
 	if err != nil {
 		t.Fatal(err)
 	}

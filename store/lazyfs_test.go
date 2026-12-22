@@ -47,8 +47,8 @@ func lazyFS(t *testing.T, rounds func(directory string, cut, restore func() erro
 		return nil
 	}
 	// The mount must lose a write without a sync and keep one with a sync, or the rounds show nothing.
-	probe := filepath.Join(directory, "probe")
-	opened, err := os.Create(probe)
+	mountCheckFile := filepath.Join(directory, "mount-check")
+	opened, err := os.Create(mountCheckFile)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,9 +61,9 @@ func lazyFS(t *testing.T, rounds func(directory string, cut, restore func() erro
 	if err := clearCache(); err != nil {
 		t.Fatal(err)
 	}
-	if kept, _ := os.ReadFile(probe); string(kept) != "synced" {
-		t.Fatalf("after LazyFS cleared its cache the probe file holds %q", kept)
+	if kept, _ := os.ReadFile(mountCheckFile); string(kept) != "synced" {
+		t.Fatalf("after LazyFS cleared its cache the mount check file holds %q", kept)
 	}
-	os.Remove(probe)
+	os.Remove(mountCheckFile)
 	rounds(directory, clearCache, func() error { return nil })
 }

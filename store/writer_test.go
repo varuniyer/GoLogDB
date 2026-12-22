@@ -182,7 +182,7 @@ type writerRun struct {
 	acknowledged, followerSequence atomic.Int64
 	started, opened, compacting    atomic.Bool
 	starts, compactions            chan struct{}
-	drained                        chan struct{}
+	finishedQueue                  chan struct{}
 	backups                        []printedBackup
 }
 
@@ -194,7 +194,7 @@ func backupsOf(directory string) string { return directory + "-backups" }
 
 // startWriter starts the writer on a directory, with a follower in followerDirectory when one is given.
 func startWriter(t *testing.T, directory string, followerDirectory ...string) *writerRun {
-	w := &writerRun{starts: make(chan struct{}, 1), compactions: make(chan struct{}, 1), drained: make(chan struct{})}
+	w := &writerRun{starts: make(chan struct{}, 1), compactions: make(chan struct{}, 1), finishedQueue: make(chan struct{})}
 	w.command = exec.Command(os.Args[0], "-test.run=^$")
 	w.command.Env = append(os.Environ(), "GOLOGDB_WRITER_DIRECTORY="+directory, "GOLOGDB_BACKUP_DIRECTORY="+backupsOf(directory))
 	for _, location := range followerDirectory {
@@ -209,7 +209,7 @@ func startWriter(t *testing.T, directory string, followerDirectory ...string) *w
 		t.Fatal(err)
 	}
 	go func() {
-		defer close(w.drained)
+		defer close(w.finishedQueue)
 		lines := bufio.NewScanner(output)
 		var began time.Time
 		for lines.Scan() {
@@ -257,7 +257,7 @@ func startWriter(t *testing.T, directory string, followerDirectory ...string) *w
 func (w *writerRun) stop() int {
 	w.command.Process.Signal(syscall.SIGSTOP)
 	w.command.Process.Kill()
-	<-w.drained
+	<-w.finishedQueue
 	w.command.Wait()
 	return int(w.acknowledged.Load())
 }
@@ -275,7 +275,7 @@ func (w *writerRun) waitAcknowledged(t *testing.T, round int) {
 
 func (w *writerRun) kill(t *testing.T, last int) {
 	w.command.Process.Kill()
-	<-w.drained
+	<-w.finishedQueue
 	w.command.Wait()
 	if int(w.acknowledged.Load()) != last {
 		t.Fatalf("the stopped writer printed more acknowledgements")

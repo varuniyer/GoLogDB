@@ -31,7 +31,7 @@ func randomIndex(random *rand.Rand, count int) (*index, []int64) {
 
 func readBack(t *testing.T, written []byte, segment uint32, accept func(indexHeader) bool) *loadedIndex {
 	t.Helper()
-	opened, err := newMemFS(map[string][]byte{"x": written}).OpenFile("x", os.O_RDONLY, 0)
+	opened, err := newMemoryFileSystem(map[string][]byte{"x": written}).OpenFile("x", os.O_RDONLY, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +55,7 @@ func TestIndexFileRoundTrip(t *testing.T) {
 			t.Fatalf("%d keys: writeIndex returned %d bytes and %v for %d written", count, size, err, written.Len())
 		}
 		loaded := readBack(t, written.Bytes(), 7, func(read indexHeader) bool {
-			return read.covered == c.covered && read.chain == c.chain && read.sequence == 5000 && read.firstSequence == 3 && read.minimum == 4 && len(read.deletions) == 0
+			return read.covered == c.covered && read.chainedChecksum == c.chainedChecksum && read.sequence == 5000 && read.firstSequence == 3 && read.minimum == 4 && len(read.deletions) == 0
 		})
 		if loaded == nil {
 			t.Fatalf("%d keys: readIndex refused the file", count)

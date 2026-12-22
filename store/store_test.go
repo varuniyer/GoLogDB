@@ -12,9 +12,9 @@ import (
 // commit's record starts.
 func twoRecords() (log []byte, second int) {
 	first, _ := encodeRecord(1, []change{{key: "a", value: []byte("one"), version: 1}, {key: "b", value: []byte("two"), version: 1}}, 0)
-	chain := binary.BigEndian.Uint32(first[8:])
-	log = append(first, encodeMarker(chain)...)
-	record, _ := encodeRecord(2, []change{{key: "a", isDelete: true}, {key: "c", value: []byte("three"), version: 2}}, chain)
+	chainedChecksum := binary.BigEndian.Uint32(first[8:])
+	log = append(first, encodeMarker(chainedChecksum)...)
+	record, _ := encodeRecord(2, []change{{key: "a", isDelete: true}, {key: "c", value: []byte("three"), version: 2}}, chainedChecksum)
 	return append(append(log, record...), encodeMarker(binary.BigEndian.Uint32(record[8:]))...), len(log)
 }
 
@@ -131,7 +131,7 @@ func TestOpenRefusesADamagedRecord(t *testing.T) {
 // TestOpenRefusesALogWithoutASegmentNumber names logs that the store did not write.
 func TestOpenRefusesALogWithoutASegmentNumber(t *testing.T) {
 	for _, name := range []string{"notes.log", "1.log", "0000000a.log", "-0000001.log", "000000001.log", ".log"} {
-		if _, err := openOn(newMemFS(map[string][]byte{name: nil}), "d"); err == nil {
+		if _, err := openOn(newMemoryFileSystem(map[string][]byte{name: nil}), "d"); err == nil {
 			t.Errorf("the store opened a directory that holds %s", name)
 		}
 	}
@@ -142,7 +142,7 @@ func TestOpenRefusesALogWithoutASegmentNumber(t *testing.T) {
 func TestOpenKeepsTheSegmentWithTheHighestNumber(t *testing.T) {
 	older, _ := encodeRecord(1, []change{{key: "k", value: []byte("old"), version: 1}}, 2)
 	newer, _ := encodeRecord(1, []change{{key: "k", value: []byte("new"), version: 1}}, 10)
-	memory := newMemFS(map[string][]byte{"00000002.log": older, "00000010.log": newer})
+	memory := newMemoryFileSystem(map[string][]byte{"00000002.log": older, "00000010.log": newer})
 	s, err := openOn(memory, "d")
 	if err != nil {
 		t.Fatal(err)

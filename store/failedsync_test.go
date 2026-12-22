@@ -9,7 +9,7 @@ import (
 // unsynced record back from the page cache and commits after it. After a power cut, the store must
 // refuse to open or hold every acknowledged commit.
 func TestRestartAfterFailedSync(t *testing.T) {
-	memory := newMemFS(nil)
+	memory := newMemoryFileSystem(nil)
 	s, err := openOn(memory, "d")
 	if err != nil {
 		t.Fatal(err)
@@ -22,7 +22,7 @@ func TestRestartAfterFailedSync(t *testing.T) {
 	}
 	memory.inject = func(c call) *fault {
 		if c.name == "sync" {
-			return &fault{err: errIO}
+			return &fault{err: errDiskFault}
 		}
 		return nil
 	}
@@ -42,7 +42,7 @@ func TestRestartAfterFailedSync(t *testing.T) {
 	}
 	opened, refused, lost := 0, 0, 0
 	memory.powerCutBaseAfter(len(memory.operations)).states(rand.New(rand.NewPCG(1, 1)), 4096, func(files map[string][]byte, description string) {
-		after, err := openGuarded(newMemFS(files), "d")
+		after, err := openGuarded(newMemoryFileSystem(files), "d")
 		if err != nil {
 			refused++
 			return

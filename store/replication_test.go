@@ -70,7 +70,7 @@ func TestFollowerEqualsPrimary(t *testing.T) {
 	replacements := 0
 	for seed := uint64(1); seed <= 3; seed++ {
 		for _, most := range []int{1, 100, 1 << 20} {
-			pm, fm := newMemFS(nil), newMemFS(nil)
+			pm, fm := newMemoryFileSystem(nil), newMemoryFileSystem(nil)
 			primary, err := openOn(pm, "d")
 			if err != nil {
 				t.Fatal(err)
@@ -113,7 +113,7 @@ func TestFollowerEqualsPrimary(t *testing.T) {
 // TestAppendLogRefusesWhatItCannotVerify gives a follower chunks that break each check and requires that
 // each leaves the follower as it was and that the follower then accepts the right chunk.
 func TestAppendLogRefusesWhatItCannotVerify(t *testing.T) {
-	pm, fm := newMemFS(nil), newMemFS(nil)
+	pm, fm := newMemoryFileSystem(nil), newMemoryFileSystem(nil)
 	primary, _ := openOn(pm, "d")
 	follower, _ := openOn(fm, "f")
 	for i := range 4 {
@@ -128,19 +128,19 @@ func TestAppendLogRefusesWhatItCannotVerify(t *testing.T) {
 	flipped[cutAt-1] ^= 1
 	flippedLength := bytes.Clone(records[:cutAt])
 	flippedLength[3] ^= 1
-	record := func(chain uint32, key, value string) []byte {
-		encoded, _ := encodeRecord(1, []change{{key: key, value: []byte(value)}}, chain)
+	record := func(chainedChecksum uint32, key, value string) []byte {
+		encoded, _ := encodeRecord(1, []change{{key: key, value: []byte(value)}}, chainedChecksum)
 		return encoded
 	}
 	for name, chunk := range map[string][]byte{
-		"a flipped byte":                    flipped,
-		"a flipped length":                  flippedLength,
-		"a record of another chain":         record(12345, "x", "y"),
-		"a record that continues segment 1": record(1, "k0", "value0"),
-		"a chunk that skips a record":       records[ends[0]:cutAt],
-		"a chunk that ends inside a record": records[:cutAt-1],
-		"a chunk that ends inside a header": records[:ends[0]+5],
-		"bytes after the records":           append(bytes.Clone(records[:cutAt]), 0),
+		"a flipped byte":                       flipped,
+		"a flipped length":                     flippedLength,
+		"a record of another chained checksum": record(12345, "x", "y"),
+		"a record that continues segment 1":    record(1, "k0", "value0"),
+		"a chunk that skips a record":          records[ends[0]:cutAt],
+		"a chunk that ends inside a record":    records[:cutAt-1],
+		"a chunk that ends inside a header":    records[:ends[0]+5],
+		"bytes after the records":              append(bytes.Clone(records[:cutAt]), 0),
 	} {
 		before, sequence := bytes.Clone(logOf(fm, follower)), follower.sequence
 		writes := fm.counts["write"]
@@ -167,7 +167,7 @@ func TestAppendLogRefusesWhatItCannotVerify(t *testing.T) {
 // TestAppendLogWritesOneRecordPerSync counts the syncs of a chunk of five commits. Each commit's record is
 // the last bytes of its write and the last marker has a write of its own, so six writes and six syncs follow.
 func TestAppendLogWritesOneRecordPerSync(t *testing.T) {
-	pm, fm := newMemFS(nil), newMemFS(nil)
+	pm, fm := newMemoryFileSystem(nil), newMemoryFileSystem(nil)
 	primary, _ := openOn(pm, "d")
 	follower, _ := openOn(fm, "f")
 	for i := range 5 {
@@ -185,7 +185,7 @@ func TestAppendLogWritesOneRecordPerSync(t *testing.T) {
 // TestReplacement checks the steps of a replacement: it is incomplete until the first marker, Finish
 // refuses it then, Abort removes its file, and a finished one leaves a single segment.
 func TestReplacement(t *testing.T) {
-	pm, fm := newMemFS(nil), newMemFS(nil)
+	pm, fm := newMemoryFileSystem(nil), newMemoryFileSystem(nil)
 	primary, _ := openOn(pm, "d")
 	follower, _ := openOn(fm, "f")
 	for i := range 20 {

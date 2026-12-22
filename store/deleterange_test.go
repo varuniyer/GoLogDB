@@ -15,7 +15,7 @@ import (
 // to a map. A range delete follows the commit's earlier puts and deletes, and every commit's result is
 // checked against the map, also after a reopen.
 func TestDeleteRangeMatchesAMap(t *testing.T) {
-	memory := newMemFS(nil)
+	memory := newMemoryFileSystem(nil)
 	s, err := openOn(memory, "d")
 	if err != nil {
 		t.Fatal(err)
@@ -77,7 +77,7 @@ func TestDeleteRangeMatchesAMap(t *testing.T) {
 // TestDeleteRangeSeesTheCommitsEarlierChanges puts keys into a range before the range delete in one
 // commit, and deletes one key of the range before it. The put keys go, and the deleted key leaves the count.
 func TestDeleteRangeSeesTheCommitsEarlierChanges(t *testing.T) {
-	s, err := openOn(newMemFS(nil), "d")
+	s, err := openOn(newMemoryFileSystem(nil), "d")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,7 +109,7 @@ func TestDeleteRangeSeesTheCommitsEarlierChanges(t *testing.T) {
 // TestDeleteRangeLimitAndResume deletes 25 keys in calls of at most 10 that each start after the
 // last deleted key, and requires the counts 10, 10, and 5 with more on the first two.
 func TestDeleteRangeLimitAndResume(t *testing.T) {
-	s, err := openOn(newMemFS(nil), "d")
+	s, err := openOn(newMemoryFileSystem(nil), "d")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -151,7 +151,7 @@ func TestDeleteRangeLimitAndResume(t *testing.T) {
 // TestDeleteRangeInABatchThatFails deletes a range inside a batch whose write returns an error, and
 // requires that the keys stay and that a range delete before the batch stays.
 func TestDeleteRangeInABatchThatFails(t *testing.T) {
-	s, err := openOn(newMemFS(nil), "d")
+	s, err := openOn(newMemoryFileSystem(nil), "d")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -185,7 +185,7 @@ func TestDeleteRangeInABatchThatFails(t *testing.T) {
 // TestDeleteRangeRemovesLeasesAndRaisesVersions deletes a held lease, which the next owner then takes,
 // and puts a deleted key again at a version above its earlier one.
 func TestDeleteRangeRemovesLeasesAndRaisesVersions(t *testing.T) {
-	s, err := openOn(newMemFS(nil), "d")
+	s, err := openOn(newMemoryFileSystem(nil), "d")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -222,7 +222,7 @@ func TestDeleteRangeRemovesLeasesAndRaisesVersions(t *testing.T) {
 // TestDeleteRangeHoldsToItsPrefix deletes the range of a prefix of 0xff bytes and the keys
 // outside it stay.
 func TestDeleteRangeHoldsToItsPrefix(t *testing.T) {
-	s, err := openOn(newMemFS(nil), "d")
+	s, err := openOn(newMemoryFileSystem(nil), "d")
 	if err != nil {
 		t.Fatal(err)
 	}

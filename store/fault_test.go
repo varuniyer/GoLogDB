@@ -20,25 +20,25 @@ type injectedFault struct {
 // injections holds three faults of a write, two of a rename, and one of every other call that
 // reaches the disk.
 var injections = []injectedFault{
-	{"write", "EIO on write", fault{err: errIO}},
+	{"write", "EIO on write", fault{err: errDiskFault}},
 	{"write", "short write", fault{err: io.ErrShortWrite, keepsHalf: true}},
 	{"write", "ENOSPC on write", fault{err: errNoSpace}},
-	{"sync", "EIO on fsync", fault{err: errIO}},
-	{"rename", "EIO on rename", fault{err: errIO}},
-	{"rename", "EIO on a rename that took effect", fault{err: errIO, applied: true}},
-	{"syncdir", "EIO on directory sync", fault{err: errIO}},
-	{"truncate", "EIO on truncate", fault{err: errIO}},
-	{"open", "EIO on open", fault{err: errIO}},
-	{"remove", "EIO on remove", fault{err: errIO}},
-	{"read", "EIO on read", fault{err: errIO}},
-	{"readat", "EIO on positioned read", fault{err: errIO}},
-	{"readdir", "EIO on directory read", fault{err: errIO}},
+	{"sync", "EIO on fsync", fault{err: errDiskFault}},
+	{"rename", "EIO on rename", fault{err: errDiskFault}},
+	{"rename", "EIO on a rename that took effect", fault{err: errDiskFault, applied: true}},
+	{"syncdir", "EIO on directory sync", fault{err: errDiskFault}},
+	{"truncate", "EIO on truncate", fault{err: errDiskFault}},
+	{"open", "EIO on open", fault{err: errDiskFault}},
+	{"remove", "EIO on remove", fault{err: errDiskFault}},
+	{"read", "EIO on read", fault{err: errDiskFault}},
+	{"readat", "EIO on positioned read", fault{err: errDiskFault}},
+	{"readdir", "EIO on directory read", fault{err: errDiskFault}},
 }
 
 // runFaulted runs a workload on a disk that injects faults and returns each broken requirement. The
 // store must refuse every commit after a failed write or sync of its log, sync no file again after
 // a failed sync of it, and keep each acknowledged commit through a restart and through a power cut.
-func runFaulted(memory *memFS, steps []step, seed uint64) []string {
+func runFaulted(memory *memoryFileSystem, steps []step, seed uint64) []string {
 	var violations []string
 	violate := func(format string, arguments ...any) {
 		violations = append(violations, fmt.Sprintf(format, arguments...))
@@ -68,7 +68,7 @@ func runFaulted(memory *memFS, steps []step, seed uint64) []string {
 			}
 			mustRefuse = false
 		}
-		fired, writes := len(memory.fired), memory.counts["write"]
+		triggered, writes := len(memory.triggered), memory.counts["write"]
 		switch st.name {
 		case "compact":
 			s.Compact()
@@ -110,7 +110,7 @@ func runFaulted(memory *memFS, steps []step, seed uint64) []string {
 				}
 			}
 		}
-		for _, c := range memory.fired[fired:] {
+		for _, c := range memory.triggered[triggered:] {
 			if c.isLog && (c.name == "write" || c.name == "sync") && st.name == "commit" {
 				mustRefuse = true
 			}
@@ -119,7 +119,7 @@ func runFaulted(memory *memFS, steps []step, seed uint64) []string {
 		if found, err := contents(s); err == nil && !slices.ContainsFunc(allowed, equalTo(found)) {
 			violate("step %d (%s): the running store holds %s", i, st.name, short(found))
 		}
-		paused := memory.inject
+		savedInjection := memory.inject
 		memory.inject = nil
 		if _, err := recovered(memory.volatile(), allowed); err != nil {
 			violate("step %d (%s), then a restart without a power cut: %v", i, st.name, err)
@@ -129,7 +129,7 @@ func runFaulted(memory *memFS, steps []step, seed uint64) []string {
 				violate("step %d (%s), then a power cut that leaves [%s]: %v", i, st.name, description, err)
 			}
 		})
-		memory.inject = paused
+		memory.inject = savedInjection
 	}
 verify:
 	memory.inject = nil
@@ -151,7 +151,7 @@ verify:
 // and once as a failure of that call and every later call of the name.
 func TestFaultInjection(t *testing.T) {
 	steps := workload(1)
-	counting := newMemFS(nil)
+	counting := newMemoryFileSystem(nil)
 	if violations := runFaulted(counting, steps, 0); len(violations) > 0 {
 		t.Fatalf("the run without faults fails: %v", violations)
 	}
@@ -164,7 +164,7 @@ func TestFaultInjection(t *testing.T) {
 			}
 			injectionPoints := 0
 			for index := range counting.counts[injection.name] {
-				memory := newMemFS(nil)
+				memory := newMemoryFileSystem(nil)
 				injected := injection.fault
 				memory.inject = func(c call) *fault {
 					if c.name == injection.name && (c.index == index || (repeating && c.index > index)) {

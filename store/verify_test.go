@@ -25,7 +25,7 @@ func referenceStrict(log []byte) (whole bool, sequence uint64) {
 
 // compactedLog returns the number and the bytes of the one segment that a workload with compactions leaves.
 func compactedLog(t *testing.T) (uint32, []byte) {
-	memory := newMemFS(nil)
+	memory := newMemoryFileSystem(nil)
 	runClean(t, memory, memory, workload(1))
 	for name, data := range memory.volatile() {
 		var segment uint32
@@ -38,7 +38,7 @@ func compactedLog(t *testing.T) (uint32, []byte) {
 }
 
 func verifyBytes(segment uint32, log []byte) (Summary, error) {
-	return verifyOn(newMemFS(map[string][]byte{fmt.Sprintf("%08d.log", segment): log}), "d")
+	return verifyOn(newMemoryFileSystem(map[string][]byte{fmt.Sprintf("%08d.log", segment): log}), "d")
 }
 
 // TestVerifyAcceptsEachWholeLog requires a summary with the segment's number, the last commit's sequence
@@ -75,7 +75,7 @@ func TestVerifyAcceptsEachWholeLog(t *testing.T) {
 				t.Errorf("the summary is %v", summary)
 			}
 			if name == "a compaction's segment" {
-				s, err := openOn(newMemFS(map[string][]byte{fmt.Sprintf("%08d.log", test.segment): test.log}), "d")
+				s, err := openOn(newMemoryFileSystem(map[string][]byte{fmt.Sprintf("%08d.log", test.segment): test.log}), "d")
 				if err != nil || s.sequence != summary.Sequence {
 					t.Errorf("an open gives the sequence %d, %v and the summary has %d", s.sequence, err, summary.Sequence)
 				}
@@ -141,8 +141,8 @@ func TestVerifyRefusesEveryFlippedBit(t *testing.T) {
 func TestVerifyRefusesADamagedValue(t *testing.T) {
 	encoded, _ := encodeRecord(1, []change{{key: "k", value: []byte("value"), version: 1}}, 0)
 	encoded[bytes.Index(encoded, []byte("value"))] ^= 1
-	chain := binary.BigEndian.Uint32(writeHeader(encoded, 0)[8:])
-	log := append(encoded, encodeMarker(chain)...)
+	chainedChecksum := binary.BigEndian.Uint32(writeHeader(encoded, 0)[8:])
+	log := append(encoded, encodeMarker(chainedChecksum)...)
 	if summary, err := verifyBytes(0, log); err == nil || !strings.Contains(err.Error(), "damaged") {
 		t.Fatalf("verify returned %v, %v for a put whose value checksum fails", summary, err)
 	}
@@ -156,11 +156,11 @@ func TestVerifyTakesOneSegment(t *testing.T) {
 		"none":         {"readme": valid},
 		"a bad name":   {"1.log": valid},
 	} {
-		if summary, err := verifyOn(newMemFS(files), "d"); err == nil {
+		if summary, err := verifyOn(newMemoryFileSystem(files), "d"); err == nil {
 			t.Errorf("%s: verify returned the summary %v", name, summary)
 		}
 	}
-	if _, err := verifyOn(newMemFS(map[string][]byte{"00000000.log": valid, "00000000.log.tmp": {1}, "notes": {2}}), "d"); err != nil {
+	if _, err := verifyOn(newMemoryFileSystem(map[string][]byte{"00000000.log": valid, "00000000.log.tmp": {1}, "notes": {2}}), "d"); err != nil {
 		t.Errorf("verify refused a directory with a temporary file and another file beside the segment: %v", err)
 	}
 }

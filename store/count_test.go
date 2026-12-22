@@ -10,7 +10,7 @@ import (
 
 // TestCountMatchesAMap counts random prefixes after random commits.
 func TestCountMatchesAMap(t *testing.T) {
-	s, err := openOn(newMemFS(nil), "d")
+	s, err := openOn(newMemoryFileSystem(nil), "d")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -31,7 +31,7 @@ func TestCountMatchesAMap(t *testing.T) {
 // TestGroupedCountsMatchAMap groups random prefixes' keys by a delimiter and by a length after
 // random commits of keys with one to three parts.
 func TestGroupedCountsMatchAMap(t *testing.T) {
-	s, err := openOn(newMemFS(nil), "d")
+	s, err := openOn(newMemoryFileSystem(nil), "d")
 	if err != nil {
 		t.Fatal(err)
 	}

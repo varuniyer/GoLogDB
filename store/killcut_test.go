@@ -10,11 +10,11 @@ import (
 // every prefix of the restart's own operations.
 func TestKillThenPowerCut(t *testing.T) {
 	steps := workload(1)
-	whole := newMemFS(nil)
+	whole := newMemoryFileSystem(nil)
 	commits := runClean(t, whole, whole, steps)
 	states, violations := 0, 0
 	for n := 1; n <= len(whole.operations); n++ {
-		memory := newMemFS(nil)
+		memory := newMemoryFileSystem(nil)
 		memory.cutting, memory.cutAt = true, n
 		if s, err := openOn(memory, "d"); err == nil {
 			for _, st := range steps {

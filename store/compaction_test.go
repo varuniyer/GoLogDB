@@ -117,7 +117,7 @@ func TestCompactIfDueCompactsOnceTheLogOutgrowsItsLiveRecords(t *testing.T) {
 
 // TestCompactIfDueReturnsTheErrorOfAFailedCompaction fails the open of the new segment.
 func TestCompactIfDueReturnsTheErrorOfAFailedCompaction(t *testing.T) {
-	memory := newMemFS(nil)
+	memory := newMemoryFileSystem(nil)
 	s, err := openOn(memory, "d")
 	if err != nil {
 		t.Fatal(err)

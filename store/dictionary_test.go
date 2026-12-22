@@ -63,12 +63,12 @@ func TestADictionaryShrinksTheValuesThatFollowIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(s, "after a compaction")
-	reopened, err := openOn(newMemFS(memory.volatile()), "d")
+	reopened, err := openOn(newMemoryFileSystem(memory.volatile()), "d")
 	if err != nil {
 		t.Fatal(err)
 	}
 	check(reopened, "after a reopen")
-	follower, err := openOn(newMemFS(nil), "f")
+	follower, err := openOn(newMemoryFileSystem(nil), "f")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -150,7 +150,7 @@ func TestDictionaryValuesStayRaw(t *testing.T) {
 func TestOpenRefusesAValueWhoseDictionaryIsAbsent(t *testing.T) {
 	stored := storedFrom(compressible(500))
 	stored[3] = 7
-	_, err := openOn(newMemFS(map[string][]byte{"00000000.log": logWithStoredValue(stored)}), "d")
+	_, err := openOn(newMemoryFileSystem(map[string][]byte{"00000000.log": logWithStoredValue(stored)}), "d")
 	if err == nil || !strings.Contains(err.Error(), "damaged") || !strings.Contains(err.Error(), "dictionary 7") {
 		t.Errorf("open returned %v", err)
 	}
@@ -167,7 +167,7 @@ func TestDamagedDictionaryFailsEveryValueThatNamesIt(t *testing.T) {
 	at := s.keys.mustFind(dictionaryKey(1))
 	for offset := at.offset; offset < at.offset+int64(at.length); offset++ {
 		for bit := range 8 {
-			damagedMemory := newMemFS(memory.volatile())
+			damagedMemory := newMemoryFileSystem(memory.volatile())
 			cold, err := openOn(damagedMemory, "d")
 			if err != nil {
 				t.Fatal(err)

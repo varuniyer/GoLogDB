@@ -26,7 +26,7 @@ func requireRange(t *testing.T, s *Store, start, end string, since uint64, expec
 }
 
 func TestRangeConditionSeesPutsDeletesAndInserts(t *testing.T) {
-	s, err := openOn(newMemFS(nil), "d")
+	s, err := openOn(newMemoryFileSystem(nil), "d")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,7 +53,7 @@ func TestRangeConditionSeesPutsDeletesAndInserts(t *testing.T) {
 }
 
 func TestRangeConditionSeesTheCommitsOwnChanges(t *testing.T) {
-	s, err := openOn(newMemFS(nil), "d")
+	s, err := openOn(newMemoryFileSystem(nil), "d")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +85,7 @@ func TestRangeConditionSeesTheCommitsOwnChanges(t *testing.T) {
 
 func TestRangeConditionRefusesBelowTheMinimumAcceptedSequence(t *testing.T) {
 	withDeletedKeysCap(t, 2)
-	memory := newMemFS(nil)
+	memory := newMemoryFileSystem(nil)
 	s, err := openOn(memory, "d")
 	if err != nil {
 		t.Fatal(err)
@@ -103,7 +103,7 @@ func TestRangeConditionRefusesBelowTheMinimumAcceptedSequence(t *testing.T) {
 		t.Fatal(err)
 	}
 	requireRange(t, s, "x", "", 3, true, "after a compaction, which keeps the table")
-	reopened, err := openOn(newMemFS(memory.volatile()), "d")
+	reopened, err := openOn(newMemoryFileSystem(memory.volatile()), "d")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +113,7 @@ func TestRangeConditionRefusesBelowTheMinimumAcceptedSequence(t *testing.T) {
 }
 
 func TestRangeConditionWithoutACapRefusesNothingAfterACompaction(t *testing.T) {
-	s, err := openOn(newMemFS(nil), "d")
+	s, err := openOn(newMemoryFileSystem(nil), "d")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,7 +128,7 @@ func TestRangeConditionWithoutACapRefusesNothingAfterACompaction(t *testing.T) {
 
 func TestRangeConditionErrors(t *testing.T) {
 	defer func(earlier int) { maxScannedKeys = earlier }(maxScannedKeys)
-	s, err := openOn(newMemFS(nil), "d")
+	s, err := openOn(newMemoryFileSystem(nil), "d")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,7 +158,7 @@ func TestRangeConditionMatchesAnOracle(t *testing.T) {
 	withDeletedKeysCap(t, 30)
 	for seed := uint64(1); seed <= 40; seed++ {
 		random := rand.New(rand.NewPCG(seed, 7))
-		memory := newMemFS(nil)
+		memory := newMemoryFileSystem(nil)
 		s, err := openOn(memory, "d")
 		if err != nil {
 			t.Fatal(err)
@@ -173,7 +173,7 @@ func TestRangeConditionMatchesAnOracle(t *testing.T) {
 		for step := range 300 {
 			switch random.IntN(12) {
 			case 0:
-				memory = newMemFS(memory.volatile())
+				memory = newMemoryFileSystem(memory.volatile())
 				if s, err = openOn(memory, "d"); err != nil {
 					t.Fatal(err)
 				}

@@ -104,7 +104,7 @@ func putKeys(t *testing.T, s *Store, keys ...string) {
 }
 
 func TestDeletedKeysTakeTheCommitsLastSequence(t *testing.T) {
-	s, err := openOn(newMemFS(nil), "d")
+	s, err := openOn(newMemoryFileSystem(nil), "d")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,7 +129,7 @@ func TestDeletedKeysTakeTheCommitsLastSequence(t *testing.T) {
 
 func TestDeletedKeysDropTheOldestPastTheCap(t *testing.T) {
 	withDeletedKeysCap(t, 3)
-	s, err := openOn(newMemFS(nil), "d")
+	s, err := openOn(newMemoryFileSystem(nil), "d")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -152,7 +152,7 @@ func TestDeletedKeysDropTheOldestPastTheCap(t *testing.T) {
 }
 
 func TestCompactionKeepsTheTableAndOpeningTheCompactedSegmentSetsTheMinimum(t *testing.T) {
-	memory := newMemFS(nil)
+	memory := newMemoryFileSystem(nil)
 	s, err := openOn(memory, "d")
 	if err != nil {
 		t.Fatal(err)
@@ -170,7 +170,7 @@ func TestCompactionKeepsTheTableAndOpeningTheCompactedSegmentSetsTheMinimum(t *t
 	}
 	deleteKeys(t, s, "c")
 	live, _ := heldDeletions(s.deleted)
-	reopened, err := openOn(newMemFS(memory.volatile()), "d")
+	reopened, err := openOn(newMemoryFileSystem(memory.volatile()), "d")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -186,7 +186,7 @@ func TestCompactionKeepsTheTableAndOpeningTheCompactedSegmentSetsTheMinimum(t *t
 func TestOpeningAnUncompactedLogRebuildsTheTable(t *testing.T) {
 	withDeletedKeysCap(t, 40)
 	random := rand.New(rand.NewPCG(3, 4))
-	memory := newMemFS(nil)
+	memory := newMemoryFileSystem(nil)
 	s, err := openOn(memory, "d")
 	if err != nil {
 		t.Fatal(err)
@@ -210,7 +210,7 @@ func TestOpeningAnUncompactedLogRebuildsTheTable(t *testing.T) {
 	if len(live) > 40 || liveMinimum == 0 {
 		t.Fatalf("the workload left %d entries and the minimum %d, so it never reached the cap", len(live), liveMinimum)
 	}
-	reopened, err := openOn(newMemFS(memory.volatile()), "d")
+	reopened, err := openOn(newMemoryFileSystem(memory.volatile()), "d")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -226,11 +226,11 @@ func TestOpeningAnUncompactedLogRebuildsTheTable(t *testing.T) {
 // after a compaction, and requires the follower's table to equal the one that its log gives.
 func TestFollowerTablesEqualTheirOwnLogs(t *testing.T) {
 	withDeletedKeysCap(t, 5)
-	primary, err := openOn(newMemFS(nil), "p")
+	primary, err := openOn(newMemoryFileSystem(nil), "p")
 	if err != nil {
 		t.Fatal(err)
 	}
-	follower, err := openOn(newMemFS(nil), "f")
+	follower, err := openOn(newMemoryFileSystem(nil), "f")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -260,7 +260,7 @@ func TestFollowerTablesEqualTheirOwnLogs(t *testing.T) {
 // eviction of the first delete to leave the table equal to the one its log gives, before and after an open.
 func TestTwoDeletesOfAKeyInOneCommitCountOnce(t *testing.T) {
 	withDeletedKeysCap(t, 2)
-	memory := newMemFS(nil)
+	memory := newMemoryFileSystem(nil)
 	s, err := openOn(memory, "d")
 	if err != nil {
 		t.Fatal(err)
@@ -282,7 +282,7 @@ func TestTwoDeletesOfAKeyInOneCommitCountOnce(t *testing.T) {
 	}
 	requireRange(t, s, "a", "b", 1, false, "the delete of a")
 	requireRange(t, s, "a", "b", 2, true, "the sequence of the delete of a")
-	reopened, err := openOn(newMemFS(memory.volatile()), "d")
+	reopened, err := openOn(newMemoryFileSystem(memory.volatile()), "d")
 	if err != nil {
 		t.Fatal(err)
 	}

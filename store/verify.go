@@ -98,7 +98,7 @@ func VerifyIndex(directory string) (Summary, IndexSummary, error) {
 	}
 	defer opened.Close()
 	scratch := func() *Store {
-		return &Store{directory: directory, files: disk{}, segment: summary.Segment, log: opened, keys: newIndex(), deleted: newDeletedKeys(), chain: summary.Segment}
+		return &Store{directory: directory, files: disk{}, segment: summary.Segment, log: opened, keys: newIndex(), deleted: newDeletedKeys(), chainedChecksum: summary.Segment}
 	}
 	replayed, indexed := scratch(), scratch()
 	if _, _, err = replayed.replay(0, summary.Size); err != nil {

@@ -41,10 +41,10 @@ func TestHeaderHoldsTheLengthItsComplementAndTheChainedChecksum(t *testing.T) {
 	}
 	elsewhere, _ := encodeRecord(1, recordChanges, 6)
 	if bytes.Equal(encoded[8:headerBytes], elsewhere[8:headerBytes]) {
-		t.Error("the same payload has the same checksum after two different chains")
+		t.Error("the same payload has the same checksum after two different chained checksums")
 	}
 	if marker := encodeMarker(5); !bytes.Equal(marker, []byte{0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 0, 0, 0, 5}) {
-		t.Errorf("the marker after the chain 5 is %x", marker)
+		t.Errorf("the marker after the chained checksum 5 is %x", marker)
 	}
 }
 

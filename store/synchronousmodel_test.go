@@ -79,9 +79,9 @@ const (
 	acknowledgeAtCommit
 )
 
-// A followerSim is a follower store on a disk of its own, with the replacement that it receives.
-type followerSim struct {
-	memory      *memFS
+// A simulatedFollower is a follower store on a disk of its own, with the replacement that it receives.
+type simulatedFollower struct {
+	memory      *memoryFileSystem
 	store       *Store
 	identity    FollowerIdentity
 	replacement *Replacement
@@ -96,8 +96,8 @@ type followedCommit struct {
 	acknowledgedFollowers []int
 }
 
-// A moment is the state of a run between two events: each follower's files and how many commits were acknowledged.
-type moment struct {
+// An eventState is the state of a run between two events: each follower's files and how many commits were acknowledged.
+type eventState struct {
 	followers           []map[string][]byte
 	acknowledgedThrough int
 }
@@ -108,12 +108,12 @@ type run struct {
 	required    int
 	rule        rule
 	schedule    schedule
-	primaryMem  *memFS
+	primaryMem  *memoryFileSystem
 	primary     *Store
-	followers   []*followerSim
+	followers   []*simulatedFollower
 	acks        *Acknowledgments
 	commits     []followedCommit
-	moments     []moment
+	eventStates []eventState
 	delayed     []func()
 	events      int
 	chunks      int
@@ -122,8 +122,8 @@ type run struct {
 	connections uint64
 }
 
-func newRun(t *testing.T, followers, required int, r rule, s schedule, wrap func(*memFS) fileSystem) *run {
-	primaryMem := newMemFS(nil)
+func newRun(t *testing.T, followers, required int, r rule, s schedule, wrap func(*memoryFileSystem) fileSystem) *run {
+	primaryMem := newMemoryFileSystem(nil)
 	primary, err := openOn(primaryMem, "d")
 	if err != nil {
 		t.Fatal(err)
@@ -131,24 +131,24 @@ func newRun(t *testing.T, followers, required int, r rule, s schedule, wrap func
 	x := &run{t: t, required: required, rule: r, schedule: s, primaryMem: primaryMem, primary: primary, model: map[string]string{}, connections: 1}
 	x.acks = NewAcknowledgments(required, time.Hour, newClock().now)
 	for i := range followers {
-		memory := newMemFS(nil)
+		memory := newMemoryFileSystem(nil)
 		files := wrap(memory)
 		opened, err := openOn(files, "d")
 		if err != nil {
 			t.Fatal(err)
 		}
-		x.followers = append(x.followers, &followerSim{memory: memory, store: opened, identity: FollowerIdentity{byte(i + 1)}})
+		x.followers = append(x.followers, &simulatedFollower{memory: memory, store: opened, identity: FollowerIdentity{byte(i + 1)}})
 	}
 	x.record()
 	return x
 }
 
 func (x *run) record() {
-	m := moment{acknowledgedThrough: x.acknowledgedThrough()}
+	m := eventState{acknowledgedThrough: x.acknowledgedThrough()}
 	for _, f := range x.followers {
 		m.followers = append(m.followers, f.memory.volatile())
 	}
-	x.moments = append(x.moments, m)
+	x.eventStates = append(x.eventStates, m)
 }
 
 func (x *run) acknowledgedThrough() (count int) {
@@ -177,7 +177,7 @@ func (x *run) markAcknowledged(c *followedCommit) {
 	}
 }
 
-func (x *run) deliverReport(f *followerSim, sequence uint64) {
+func (x *run) deliverReport(f *simulatedFollower, sequence uint64) {
 	committed, _ := x.primaryCommitted()
 	x.acks.Report(f.identity, x.connections, sequence, committed)
 	x.acknowledge()
@@ -188,7 +188,7 @@ func (x *run) primaryCommitted() (uint64, bool) {
 	return position.Sequence, err == nil
 }
 
-func (x *run) sendReport(f *followerSim, sequence uint64) {
+func (x *run) sendReport(f *simulatedFollower, sequence uint64) {
 	n := x.reports
 	x.reports++
 	switch x.schedule.report(n) {
@@ -203,7 +203,7 @@ func (x *run) sendReport(f *followerSim, sequence uint64) {
 	}
 }
 
-func (x *run) tick() {
+func (x *run) advanceClock() {
 	x.events++
 	if len(x.delayed) > 0 && x.events%2 == 0 {
 		deliver := x.delayed[0]
@@ -214,7 +214,7 @@ func (x *run) tick() {
 }
 
 // stepFollower lets a follower take one chunk of the primary's log, or one chunk of a replacement.
-func (x *run) stepFollower(f *followerSim) {
+func (x *run) stepFollower(f *simulatedFollower) {
 	n := x.chunks
 	x.chunks++
 	if x.schedule.chunk(n) == isLost {
@@ -279,7 +279,7 @@ func (x *run) stepFollower(f *followerSim) {
 }
 
 // reportStored reports the sequence number of the follower's stored log, which a rule that reports elsewhere skips.
-func (x *run) reportStored(f *followerSim) {
+func (x *run) reportStored(f *simulatedFollower) {
 	if x.rule != reportAfterAppend {
 		return
 	}
@@ -318,11 +318,11 @@ func (x *run) advance(steps []step) {
 				}
 			}
 		}
-		x.tick()
+		x.advanceClock()
 		for _, f := range x.followers {
 			for range 3 {
 				x.stepFollower(f)
-				x.tick()
+				x.advanceClock()
 			}
 		}
 	}
@@ -333,7 +333,7 @@ func (x *run) drain() {
 		for _, f := range x.followers {
 			x.stepFollower(f)
 		}
-		x.tick()
+		x.advanceClock()
 	}
 }
 
@@ -349,17 +349,17 @@ func (x *run) allowedWhenAcknowledged(k int) []map[string]string {
 	return allowed
 }
 
-// checkMoments requires that after each moment the follower with the most of the log, which a failover promotes,
+// checkEventStates requires that after each event state the follower with the most of the log, which a failover promotes,
 // holds every acknowledged commit. It returns the number of violations.
-func (x *run) checkMoments(report func(string, ...any)) (violations int) {
-	for i, m := range x.moments {
+func (x *run) checkEventStates(report func(string, ...any)) (violations int) {
+	for i, m := range x.eventStates {
 		for j, files := range m.followers {
 			if x.required != len(x.followers) && j > 0 {
 				continue
 			}
 			if _, err := recovered(files, x.allowedWhenAcknowledged(m.acknowledgedThrough)); err != nil {
 				if violations++; violations <= 4 {
-					report("moment %d of %d, follower %d, %d commits acknowledged: %v", i, len(x.moments), j, m.acknowledgedThrough, err)
+					report("event state %d of %d, follower %d, %d commits acknowledged: %v", i, len(x.eventStates), j, m.acknowledgedThrough, err)
 				}
 			}
 		}
@@ -396,26 +396,26 @@ func (x *run) checkFollowerCuts(report func(string, ...any), limit int) (violati
 }
 
 func TestSynchronousPowerCutPoints(t *testing.T) {
-	var moments, followerStates int
+	var eventStates, followerStates int
 	for seed := uint64(1); seed <= 2; seed++ {
 		for _, s := range schedules(seed) {
-			x := newRun(t, 1, 1, reportAfterAppend, s, func(m *memFS) fileSystem { return m })
+			x := newRun(t, 1, 1, reportAfterAppend, s, func(m *memoryFileSystem) fileSystem { return m })
 			x.work(workload(seed))
-			if violations := x.checkMoments(t.Errorf); violations > 0 {
-				t.Errorf("workload %d, schedule %s: %d moments left an acknowledged commit missing", seed, s.name, violations)
+			if violations := x.checkEventStates(t.Errorf); violations > 0 {
+				t.Errorf("workload %d, schedule %s: %d event states left an acknowledged commit missing", seed, s.name, violations)
 			}
 			violations, states := x.checkFollowerCuts(t.Errorf, 24)
 			if violations > 0 {
 				t.Errorf("workload %d, schedule %s: %d follower cuts lost an acknowledged commit", seed, s.name, violations)
 			}
-			moments += len(x.moments)
+			eventStates += len(x.eventStates)
 			followerStates += states
 			if s.name == "prompt" && x.acknowledgedThrough() != len(x.commits) {
 				t.Errorf("the prompt schedule acknowledged %d of %d commits", x.acknowledgedThrough(), len(x.commits))
 			}
 		}
 	}
-	t.Logf("The test checked %d moments and %d follower disk states.", moments, followerStates)
+	t.Logf("The test checked %d event states and %d follower disk states.", eventStates, followerStates)
 }
 
 // TestSynchronousPowerCutPointsFindLoss requires that each rule that acknowledges too early fails the enumeration.
@@ -428,9 +428,9 @@ func TestSynchronousPowerCutPointsFindLoss(t *testing.T) {
 	} {
 		violations := 0
 		for seed := uint64(1); seed <= 3 && violations == 0; seed++ {
-			x := newRun(t, 1, 1, wrong, prompt, func(m *memFS) fileSystem { return m })
+			x := newRun(t, 1, 1, wrong, prompt, func(m *memoryFileSystem) fileSystem { return m })
 			x.work(workload(seed))
-			violations += x.checkMoments(t.Logf)
+			violations += x.checkEventStates(t.Logf)
 			found, _ := x.checkFollowerCuts(t.Logf, 24)
 			violations += found
 		}
@@ -441,7 +441,7 @@ func TestSynchronousPowerCutPointsFindLoss(t *testing.T) {
 	// A follower whose sync does nothing loses the commits that it reported.
 	violations := 0
 	for seed := uint64(1); seed <= 3 && violations == 0; seed++ {
-		x := newRun(t, 1, 1, reportAfterAppend, prompt, func(m *memFS) fileSystem { return unsynced{m} })
+		x := newRun(t, 1, 1, reportAfterAppend, prompt, func(m *memoryFileSystem) fileSystem { return unsynced{m} })
 		x.work(workload(seed))
 		violations, _ = x.checkFollowerCuts(t.Logf, 24)
 	}
@@ -452,10 +452,10 @@ func TestSynchronousPowerCutPointsFindLoss(t *testing.T) {
 
 func TestSynchronousWithTwoRequiredFollowers(t *testing.T) {
 	for _, s := range schedules(3) {
-		x := newRun(t, 2, 2, reportAfterAppend, s, func(m *memFS) fileSystem { return m })
+		x := newRun(t, 2, 2, reportAfterAppend, s, func(m *memoryFileSystem) fileSystem { return m })
 		x.work(workload(3))
-		if violations := x.checkMoments(t.Errorf); violations > 0 {
-			t.Errorf("schedule %s: %d moments left an acknowledged commit missing from a follower", s.name, violations)
+		if violations := x.checkEventStates(t.Errorf); violations > 0 {
+			t.Errorf("schedule %s: %d event states left an acknowledged commit missing from a follower", s.name, violations)
 		}
 		if violations, _ := x.checkFollowerCuts(t.Errorf, 16); violations > 0 {
 			t.Errorf("schedule %s: %d follower cuts lost an acknowledged commit", s.name, violations)
@@ -464,10 +464,10 @@ func TestSynchronousWithTwoRequiredFollowers(t *testing.T) {
 }
 
 // promotedHolds requires that the follower with the highest sequence number in a subset holds each acknowledged commit.
-func promotedHolds(x *run, m moment, subset []int) error {
+func promotedHolds(x *run, m eventState, subset []int) error {
 	best, bestSequence := -1, uint64(0)
 	for _, j := range subset {
-		opened, err := openGuarded(newMemFS(m.followers[j]), "d")
+		opened, err := openGuarded(newMemoryFileSystem(m.followers[j]), "d")
 		if err != nil {
 			return err
 		}
@@ -479,16 +479,16 @@ func promotedHolds(x *run, m moment, subset []int) error {
 	return err
 }
 
-// TestTheSelectionRulePromotesAFollowerThatHoldsEveryAcknowledgedWrite checks, at every moment, the follower with
+// TestTheSelectionRulePromotesAFollowerThatHoldsEveryAcknowledgedWrite checks, at every event state, the follower with
 // the highest sequence among each set of F - N + 1 followers. Promoting one fixed follower of two with N equal to 1
 // loses an acknowledged commit under some schedule.
 func TestTheSelectionRulePromotesAFollowerThatHoldsEveryAcknowledgedWrite(t *testing.T) {
 	for _, shape := range [][2]int{{2, 1}, {3, 2}, {3, 1}} {
 		followers, required := shape[0], shape[1]
 		for _, s := range schedules(5) {
-			x := newRun(t, followers, required, reportAfterAppend, s, func(m *memFS) fileSystem { return m })
+			x := newRun(t, followers, required, reportAfterAppend, s, func(m *memoryFileSystem) fileSystem { return m })
 			x.work(workload(5))
-			for i, m := range x.moments {
+			for i, m := range x.eventStates {
 				for mask := 1; mask < 1<<followers; mask++ {
 					if bits.OnesCount(uint(mask)) != followers-required+1 {
 						continue
@@ -500,7 +500,7 @@ func TestTheSelectionRulePromotesAFollowerThatHoldsEveryAcknowledgedWrite(t *tes
 						}
 					}
 					if err := promotedHolds(x, m, subset); err != nil {
-						t.Fatalf("F=%d N=%d schedule %s, moment %d, followers %v: %v", followers, required, s.name, i, subset, err)
+						t.Fatalf("F=%d N=%d schedule %s, event state %d, followers %v: %v", followers, required, s.name, i, subset, err)
 					}
 				}
 			}
@@ -511,9 +511,9 @@ func TestTheSelectionRulePromotesAFollowerThatHoldsEveryAcknowledgedWrite(t *tes
 func TestPromotingOneFixedFollowerOfTwoLosesAcknowledgedWrites(t *testing.T) {
 	lost := 0
 	for _, s := range schedules(5) {
-		x := newRun(t, 2, 1, reportAfterAppend, s, func(m *memFS) fileSystem { return m })
+		x := newRun(t, 2, 1, reportAfterAppend, s, func(m *memoryFileSystem) fileSystem { return m })
 		x.work(workload(5))
-		for _, m := range x.moments {
+		for _, m := range x.eventStates {
 			for _, only := range [][]int{{0}, {1}} {
 				if promotedHolds(x, m, only) != nil {
 					lost++
@@ -524,13 +524,13 @@ func TestPromotingOneFixedFollowerOfTwoLosesAcknowledgedWrites(t *testing.T) {
 	if lost == 0 {
 		t.Fatal("promoting a single follower of two with N equal to 1 kept every acknowledged write, so the schedules cannot show why the selection rule takes F - N + 1 followers")
 	}
-	t.Logf("%d moments lost an acknowledged write when one follower of two was promoted alone.", lost)
+	t.Logf("%d event states lost an acknowledged write when one follower of two was promoted alone.", lost)
 }
 
 // TestAReplacementAcknowledgesNothingBeforeItFinishes requires that, while a follower receives a replacement, its
 // reports stay at the sequence number of its stored log.
 func TestAReplacementAcknowledgesNothingBeforeItFinishes(t *testing.T) {
-	x := newRun(t, 1, 1, reportAfterAppend, schedules(1)[0], func(m *memFS) fileSystem { return m })
+	x := newRun(t, 1, 1, reportAfterAppend, schedules(1)[0], func(m *memoryFileSystem) fileSystem { return m })
 	f := x.followers[0]
 	for i := range 30 {
 		x.advance([]step{{name: "commit", changes: []change{{key: fmt.Sprint("k", i%5), value: make([]byte, 100)}}}})
@@ -543,7 +543,7 @@ func TestAReplacementAcknowledgesNothingBeforeItFinishes(t *testing.T) {
 	}
 	for round := 0; round < 200 && f.store.segment == 0; round++ {
 		x.stepFollower(f)
-		x.tick()
+		x.advanceClock()
 		if last := x.commits[len(x.commits)-1]; last.acknowledged && f.store.segment == 0 {
 			t.Fatalf("the last commit was acknowledged at round %d while the follower held the old segment", round)
 		}

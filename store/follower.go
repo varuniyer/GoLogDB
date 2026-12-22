@@ -7,15 +7,15 @@ import (
 	"os"
 )
 
-// checkRecords reads a chunk of whole records whose first record's checksum continues chain. It returns the
-// records and the chain and sequence number after them, where sequence is the number before them.
-func checkRecords(chunk []byte, segment, chain uint32, sequence uint64) (records []logRecord, after uint32, last uint64, err error) {
-	after, last = chain, sequence
-	good, err := readRecords(bytes.NewReader(chunk), segment, chain, int64(len(chunk)), func(r logRecord) error {
+// checkRecords reads a chunk of whole records whose first record's checksum continues chainedChecksum. It returns the
+// records and the chained checksum and sequence number after them, where sequence is the number before them.
+func checkRecords(chunk []byte, segment, chainedChecksum uint32, sequence uint64) (records []logRecord, after uint32, last uint64, err error) {
+	after, last = chainedChecksum, sequence
+	good, err := readRecords(bytes.NewReader(chunk), segment, chainedChecksum, int64(len(chunk)), func(r logRecord) error {
 		if !r.isMarker {
 			last = r.sequence
 		}
-		records, after = append(records, r), r.chain
+		records, after = append(records, r), r.chainedChecksum
 		return nil
 	})
 	if err == nil && good != int64(len(chunk)) {
@@ -25,7 +25,7 @@ func checkRecords(chunk []byte, segment, chain uint32, sequence uint64) (records
 }
 
 // AppendLog appends a chunk of the primary's records to the log, which they must continue. It checks every
-// record's checksum against the log's chain, and it leaves the log as it was for a chunk that fails a check. One
+// record's checksum against the log's chained checksum, and it leaves the log as it was for a chunk that fails a check. One
 // write holds the records up to each commit's record, so a power cut leaves a partly written record last.
 func (s *Store) AppendLog(chunk []byte) error {
 	s.writing.Lock()
@@ -33,7 +33,7 @@ func (s *Store) AppendLog(chunk []byte) error {
 	if s.failed != nil {
 		return s.failed
 	}
-	records, chain, sequence, err := checkRecords(chunk, s.segment, s.chain, s.sequence)
+	records, chainedChecksum, sequence, err := checkRecords(chunk, s.segment, s.chainedChecksum, s.sequence)
 	if err != nil || len(records) == 0 {
 		return err
 	}
@@ -55,7 +55,7 @@ func (s *Store) AppendLog(chunk []byte) error {
 	for _, r := range records {
 		applyChanges(&s.keys, r.changes, r.offsets, s.size+r.start)
 	}
-	s.size, s.chain, s.sequence = s.size+int64(len(chunk)), chain, sequence
+	s.size, s.chainedChecksum, s.sequence = s.size+int64(len(chunk)), chainedChecksum, sequence
 	s.notify()
 	s.reading.Unlock()
 	for _, r := range records {
@@ -75,7 +75,7 @@ type Replacement struct {
 	keys                index
 	deleted             *deletedKeys
 	size                int64
-	chain               uint32
+	chainedChecksum     uint32
 	sequence            uint64
 	tail                []byte
 	sawMarker, atMarker bool
@@ -90,7 +90,7 @@ func (s *Store) BeginReplacement(segment uint32) (*Replacement, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Replacement{store: s, segment: segment, temporary: temporary, file: opened, keys: newIndex(), deleted: newDeletedKeys(), chain: segment}, nil
+	return &Replacement{store: s, segment: segment, temporary: temporary, file: opened, keys: newIndex(), deleted: newDeletedKeys(), chainedChecksum: segment}, nil
 }
 
 // Position returns the number of the segment, the bytes received, and the last 12 of them, which are what
@@ -100,7 +100,7 @@ func (r *Replacement) Position() (segment uint32, size int64, tail []byte) {
 }
 
 func (r *Replacement) Append(chunk []byte) error {
-	records, chain, sequence, err := checkRecords(chunk, r.segment, r.chain, r.sequence)
+	records, chainedChecksum, sequence, err := checkRecords(chunk, r.segment, r.chainedChecksum, r.sequence)
 	if err != nil || len(records) == 0 {
 		return err
 	}
@@ -118,7 +118,7 @@ func (r *Replacement) Append(chunk []byte) error {
 		}
 		r.sawMarker, r.atMarker = r.sawMarker || record.isMarker, record.isMarker
 	}
-	r.size, r.chain, r.sequence, r.tail = r.size+int64(len(chunk)), chain, sequence, bytes.Clone(chunk[len(chunk)-headerBytes:])
+	r.size, r.chainedChecksum, r.sequence, r.tail = r.size+int64(len(chunk)), chainedChecksum, sequence, bytes.Clone(chunk[len(chunk)-headerBytes:])
 	return nil
 }
 
@@ -147,7 +147,7 @@ func (r *Replacement) Finish() error {
 	var indexSize int64
 	indexed := err == nil && s.useIndexFiles
 	if indexed {
-		indexSize, err = writeIndexFile(s.files, s.directory, r.segment, indexHeaderOf(&r.keys, r.deleted, r.firstSequence, r.size, r.chain, r.sequence), &r.keys, nil)
+		indexSize, err = writeIndexFile(s.files, s.directory, r.segment, indexHeaderOf(&r.keys, r.deleted, r.firstSequence, r.size, r.chainedChecksum, r.sequence), &r.keys, nil)
 		indexed, err = err == nil, nil
 	}
 	if err == nil {
@@ -163,7 +163,7 @@ func (r *Replacement) Finish() error {
 	}
 	s.reading.Lock()
 	old, obsolete, obsoleteIndex := s.log, s.path(s.segment), indexPath(s.directory, s.segment)
-	s.log, s.keys, s.deleted, s.segment, s.size, s.chain, s.sequence = r.file, r.keys, r.deleted, r.segment, r.size, r.chain, r.sequence
+	s.log, s.keys, s.deleted, s.segment, s.size, s.chainedChecksum, s.sequence = r.file, r.keys, r.deleted, r.segment, r.size, r.chainedChecksum, r.sequence
 	s.firstSequence, s.hasIndexFile, s.covered, s.indexSize, s.indexFailed = r.firstSequence, false, 0, 0, false
 	if indexed {
 		s.hasIndexFile, s.covered, s.indexSize = true, r.size, indexSize

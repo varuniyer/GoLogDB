@@ -36,8 +36,8 @@ func FuzzVerify(f *testing.F) {
 // log's records.
 func FuzzBackupMutatedLog(f *testing.F) {
 	// This truncation removes the last marker, so the log ends in a commit that awaits its marker.
-	unmarked := len(validLog()) - headerBytes
-	f.Add([]byte{1, byte(unmarked >> 8), byte(unmarked), 0})
+	bytesWithoutMarker := len(validLog()) - headerBytes
+	f.Add([]byte{1, byte(bytesWithoutMarker >> 8), byte(bytesWithoutMarker), 0})
 	f.Add([]byte{0, 0, 40, 3})
 	f.Add([]byte{1, 0, 99, 0})
 	f.Add([]byte{2, 0, 3, 3, 3, 0, 1, 5, 4, 0, 2, 0})
@@ -54,10 +54,10 @@ func FuzzBackupMutatedLog(f *testing.F) {
 			}
 			return
 		}
-		if verified, err := verifyOn(newMemFS(files), "b"); err != nil || verified != summary {
+		if verified, err := verifyOn(newMemoryFileSystem(files), "b"); err != nil || verified != summary {
 			t.Fatalf("after [%s] the backup is %v and its file verifies as %v, %v", description, summary, verified, err)
 		}
-		restored, err := openGuarded(newMemFS(files), "b")
+		restored, err := openGuarded(newMemoryFileSystem(files), "b")
 		if err != nil {
 			t.Fatalf("after [%s] the backup does not open: %v", description, err)
 		}

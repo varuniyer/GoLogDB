@@ -12,8 +12,8 @@ import (
 // backedUp runs a backup on a memory disk that holds a segment, into an empty memory disk, and
 // returns the destination's files.
 func backedUp(segment uint32, log []byte) (Summary, map[string][]byte, error) {
-	destination := newMemFS(nil)
-	summary, err := backupOn(newMemFS(map[string][]byte{fmt.Sprintf("%08d.log", segment): log}), destination, "d", "b")
+	destination := newMemoryFileSystem(nil)
+	summary, err := backupOn(newMemoryFileSystem(map[string][]byte{fmt.Sprintf("%08d.log", segment): log}), destination, "d", "b")
 	return summary, destination.volatile(), err
 }
 
@@ -41,7 +41,7 @@ func TestBackupOfAWholeLog(t *testing.T) {
 			if verified, err := verifyBytes(test.segment, test.log); err != nil || verified != summary {
 				t.Fatalf("the backup returned %v and verify returned %v, %v", summary, verified, err)
 			}
-			source, err := openOn(newMemFS(map[string][]byte{copied: test.log}), "d")
+			source, err := openOn(newMemoryFileSystem(map[string][]byte{copied: test.log}), "d")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -49,7 +49,7 @@ func TestBackupOfAWholeLog(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			s, err := openGuarded(newMemFS(files), "b")
+			s, err := openGuarded(newMemoryFileSystem(files), "b")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -101,7 +101,7 @@ func TestBackupRefusesDamage(t *testing.T) {
 			t.Fatalf("flipping a bit of record %d gave the summary %v, the files %d, and the error %v", entry, summary, len(files), err)
 		}
 	}
-	if _, err := backupOn(newMemFS(nil), newMemFS(nil), "d", "b"); err == nil {
+	if _, err := backupOn(newMemoryFileSystem(nil), newMemoryFileSystem(nil), "d", "b"); err == nil {
 		t.Fatal("a directory with no segment gave no error")
 	}
 }
@@ -110,13 +110,13 @@ func TestBackupRefusesDamage(t *testing.T) {
 // two segments, of which the newest must be the one it copies.
 func TestBackupNeedsAnEmptyDestination(t *testing.T) {
 	valid := validLog()
-	occupied := newMemFS(map[string][]byte{"other": {1}})
-	if _, err := backupOn(newMemFS(map[string][]byte{"00000000.log": valid}), occupied, "d", "b"); err == nil || len(occupied.volatile()) != 1 {
-		t.Fatalf("a backup into a directory that holds a file returned %v and left %d files", err, len(occupied.volatile()))
+	nonEmptyDestination := newMemoryFileSystem(map[string][]byte{"other": {1}})
+	if _, err := backupOn(newMemoryFileSystem(map[string][]byte{"00000000.log": valid}), nonEmptyDestination, "d", "b"); err == nil || len(nonEmptyDestination.volatile()) != 1 {
+		t.Fatalf("a backup into a directory that holds a file returned %v and left %d files", err, len(nonEmptyDestination.volatile()))
 	}
 	compactedSegment, compacted := compactedLog(t)
-	two := newMemFS(map[string][]byte{"00000000.log": valid, fmt.Sprintf("%08d.log", compactedSegment): compacted})
-	destination := newMemFS(nil)
+	two := newMemoryFileSystem(map[string][]byte{"00000000.log": valid, fmt.Sprintf("%08d.log", compactedSegment): compacted})
+	destination := newMemoryFileSystem(nil)
 	if summary, err := backupOn(two, destination, "d", "b"); err != nil || summary.Segment != compactedSegment || len(destination.volatile()) != 1 {
 		t.Fatalf("a backup from two segments returned %v, %v, and left %d files", summary, err, len(destination.volatile()))
 	}

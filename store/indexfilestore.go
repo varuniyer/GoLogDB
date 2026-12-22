@@ -59,18 +59,18 @@ func (s *Store) loadIndex(size int64) bool {
 		return false
 	}
 	defer opened.Close()
-	loaded := readIndex(opened, s.segment, func(header indexHeader) bool { return s.logEndsAt(header.covered, header.chain, size) })
+	loaded := readIndex(opened, s.segment, func(header indexHeader) bool { return s.logEndsAt(header.covered, header.chainedChecksum, size) })
 	if loaded == nil {
 		return false
 	}
 	s.keys, s.deleted = loaded.keys, loaded.deleted
-	s.sequence, s.chain, s.firstSequence = loaded.header.sequence, loaded.header.chain, loaded.header.firstSequence
+	s.sequence, s.chainedChecksum, s.firstSequence = loaded.header.sequence, loaded.header.chainedChecksum, loaded.header.firstSequence
 	s.hasIndexFile, s.covered, s.indexSize = true, loaded.header.covered, loaded.size
 	return true
 }
 
-// logEndsAt reports whether the data log, which holds size bytes, has a marker that ends at the covered position with chain as its checksum.
-func (s *Store) logEndsAt(covered int64, chain uint32, size int64) bool {
+// logEndsAt reports whether the data log, which holds size bytes, has a marker that ends at the covered position with chainedChecksum as its checksum.
+func (s *Store) logEndsAt(covered int64, chainedChecksum uint32, size int64) bool {
 	var marker [headerBytes]byte
 	if covered < headerBytes || covered > size {
 		return false
@@ -78,7 +78,7 @@ func (s *Store) logEndsAt(covered int64, chain uint32, size int64) bool {
 	if _, err := s.log.ReadAt(marker[:], covered-headerBytes); err != nil && err != io.EOF {
 		return false
 	}
-	return binary.BigEndian.Uint32(marker[:]) == 0 && binary.BigEndian.Uint32(marker[4:]) == math.MaxUint32 && binary.BigEndian.Uint32(marker[8:]) == chain
+	return binary.BigEndian.Uint32(marker[:]) == 0 && binary.BigEndian.Uint32(marker[4:]) == math.MaxUint32 && binary.BigEndian.Uint32(marker[8:]) == chainedChecksum
 }
 
 // indexTemporary returns the name that a segment's index file has until publishIndexFile renames it.
@@ -119,10 +119,10 @@ func writeIndexFile(files fileSystem, directory string, segment uint32, header i
 // replaceIndexFile replaces the store's index file with one of its present state. The caller holds
 // writing. A log that ends between a record and its marker, as a follower's can, keeps its previous index file.
 func (s *Store) replaceIndexFile() error {
-	if !s.logEndsAt(s.size, s.chain, s.size) {
+	if !s.logEndsAt(s.size, s.chainedChecksum, s.size) {
 		return nil
 	}
-	written, err := writeIndexFile(s.files, s.directory, s.segment, indexHeaderOf(&s.keys, s.deleted, s.firstSequence, s.size, s.chain, s.sequence), &s.keys, nil)
+	written, err := writeIndexFile(s.files, s.directory, s.segment, indexHeaderOf(&s.keys, s.deleted, s.firstSequence, s.size, s.chainedChecksum, s.sequence), &s.keys, nil)
 	if err == nil {
 		err = publishIndexFile(s.files, s.directory, s.segment)
 	}
@@ -171,11 +171,11 @@ func RebuildIndex(directory string) error {
 }
 
 // compareStores returns what two stores of one segment hold differently, or the empty string when their
-// keys, places, versions, sizes, chains, sequence numbers, and deleted-key tables are equal.
+// keys, places, versions, sizes, chained checksums, sequence numbers, and deleted-key tables are equal.
 func compareStores(a, b *Store) string {
 	switch {
-	case a.size != b.size || a.chain != b.chain || a.sequence != b.sequence || a.firstSequence != b.firstSequence:
-		return "the size, chain, or sequence number"
+	case a.size != b.size || a.chainedChecksum != b.chainedChecksum || a.sequence != b.sequence || a.firstSequence != b.firstSequence:
+		return "the size, chained checksum, or sequence number"
 	case a.keys.count != b.keys.count || a.keys.liveBytes != b.keys.liveBytes:
 		return "the number or size of the keys"
 	case a.deleted.minimum != b.deleted.minimum || !slices.Equal(a.deleted.queue[a.deleted.head:], b.deleted.queue[b.deleted.head:]):

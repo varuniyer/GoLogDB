@@ -28,18 +28,18 @@ func (c *clock) advance(d time.Duration) {
 func newClock() *clock { return &clock{at: time.Unix(1_000_000, 0)} }
 
 var (
-	alpha = FollowerIdentity{1}
-	beta  = FollowerIdentity{2}
+	firstFollower  = FollowerIdentity{1}
+	secondFollower = FollowerIdentity{2}
 )
 
 func TestAReportReplacesTheFollowersSequence(t *testing.T) {
 	table := NewAcknowledgments(1, 10*time.Second, newClock().now)
-	table.Report(alpha, 1, 9, 9)
+	table.Report(firstFollower, 1, 9, 9)
 	if !table.Confirmed(9) {
 		t.Fatal("a follower at 9 leaves 9 unconfirmed")
 	}
 	// A follower whose disk was replaced reports a lower sequence, and the table forgets the higher one.
-	table.Report(alpha, 1, 3, 9)
+	table.Report(firstFollower, 1, 3, 9)
 	if table.Confirmed(4) || !table.Confirmed(3) {
 		t.Fatalf("after a report of 3 the table confirms 4: %v and 3: %v", table.Confirmed(4), table.Confirmed(3))
 	}
@@ -47,20 +47,20 @@ func TestAReportReplacesTheFollowersSequence(t *testing.T) {
 
 func TestAWriteWaitsForRequiredDistinctFollowers(t *testing.T) {
 	table := NewAcknowledgments(2, 10*time.Second, newClock().now)
-	table.Report(alpha, 1, 5, 5)
+	table.Report(firstFollower, 1, 5, 5)
 	if table.Confirmed(5) {
 		t.Fatal("one follower confirms a write that waits for two")
 	}
 	// The same follower on a second connection is still one follower.
-	table.Report(alpha, 2, 5, 5)
+	table.Report(firstFollower, 2, 5, 5)
 	if table.Confirmed(5) || len(table.Sequences()) != 1 {
 		t.Fatalf("one follower on two connections confirms for two: %v, %v", table.Confirmed(5), table.Sequences())
 	}
-	table.Report(beta, 3, 4, 5)
+	table.Report(secondFollower, 3, 4, 5)
 	if table.Confirmed(5) || !table.Confirmed(4) {
 		t.Fatalf("followers at 5 and 4 confirm 5: %v and 4: %v", table.Confirmed(5), table.Confirmed(4))
 	}
-	table.Report(beta, 3, 5, 5)
+	table.Report(secondFollower, 3, 5, 5)
 	if !table.Confirmed(5) || table.Confirmed(6) {
 		t.Fatalf("followers at 5 and 5 confirm 5: %v and 6: %v", table.Confirmed(5), table.Confirmed(6))
 	}
@@ -75,15 +75,15 @@ func TestAFollowerCountsOnceItReachesThePrimaryAndWhileItIsHeard(t *testing.T) {
 	if table.Ready() {
 		t.Fatal("a table without followers is ready")
 	}
-	if state := table.Report(alpha, 1, 3, 10); state != CatchingUp || table.Ready() {
+	if state := table.Report(firstFollower, 1, 3, 10); state != CatchingUp || table.Ready() {
 		t.Fatalf("a follower at 3 of 10 is in state %d, ready %v", state, table.Ready())
 	}
-	if state := table.Report(alpha, 1, 10, 10); state != InSync || !table.Ready() {
+	if state := table.Report(firstFollower, 1, 10, 10); state != InSync || !table.Ready() {
 		t.Fatalf("a follower at 10 of 10 is in state %d, ready %v", state, table.Ready())
 	}
 	// A follower stays in sync while the primary moves ahead, because it keeps asking.
 	clock.advance(9 * time.Second)
-	if state := table.Report(alpha, 1, 10, 40); state != InSync || !table.Ready() {
+	if state := table.Report(firstFollower, 1, 10, 40); state != InSync || !table.Ready() {
 		t.Fatalf("a follower behind a moving primary is in state %d", state)
 	}
 	clock.advance(10 * time.Second)
@@ -94,7 +94,7 @@ func TestAFollowerCountsOnceItReachesThePrimaryAndWhileItIsHeard(t *testing.T) {
 	if table.Ready() || table.CountInSync() != 0 {
 		t.Fatal("a follower silent for more than 10 seconds stays in the count")
 	}
-	table.Heard(alpha, 1)
+	table.Heard(firstFollower, 1)
 	if !table.Ready() {
 		t.Fatal("an answer to the follower's waiting request does not renew it")
 	}
@@ -102,24 +102,24 @@ func TestAFollowerCountsOnceItReachesThePrimaryAndWhileItIsHeard(t *testing.T) {
 
 func TestAReconnectedFollowerMustCatchUpAgain(t *testing.T) {
 	table := NewAcknowledgments(1, 10*time.Second, newClock().now)
-	table.Report(alpha, 1, 10, 10)
-	if state := table.Report(alpha, 2, 6, 12); state != CatchingUp || table.Ready() {
+	table.Report(firstFollower, 1, 10, 10)
+	if state := table.Report(firstFollower, 2, 6, 12); state != CatchingUp || table.Ready() {
 		t.Fatalf("a follower on a new connection at 6 of 12 is in state %d", state)
 	}
-	if state := table.Report(alpha, 2, 12, 12); state != InSync {
+	if state := table.Report(firstFollower, 2, 12, 12); state != InSync {
 		t.Fatalf("the follower at 12 of 12 is in state %d", state)
 	}
 }
 
 func TestLeaveRemovesTheFollowerOfThatConnectionAlone(t *testing.T) {
 	table := NewAcknowledgments(1, 10*time.Second, newClock().now)
-	table.Report(alpha, 1, 10, 10)
-	table.Report(alpha, 2, 10, 10)
-	table.Leave(alpha, 1)
+	table.Report(firstFollower, 1, 10, 10)
+	table.Report(firstFollower, 2, 10, 10)
+	table.Leave(firstFollower, 1)
 	if !table.Ready() {
 		t.Fatal("the end of the first connection removed the follower of the second")
 	}
-	table.Leave(alpha, 2)
+	table.Leave(firstFollower, 2)
 	if table.Ready() || table.Confirmed(1) {
 		t.Fatal("a follower stays after its last connection ended")
 	}
@@ -131,19 +131,19 @@ func TestWaitReturnsOnAReportAndAtTheTimeout(t *testing.T) {
 	if table.Wait(7, 50*time.Millisecond) || time.Since(started) < 50*time.Millisecond {
 		t.Fatal("a wait without a follower returned early or true")
 	}
-	var waiters sync.WaitGroup
+	var waitingGoroutines sync.WaitGroup
 	for range 8 {
-		waiters.Add(1)
+		waitingGoroutines.Add(1)
 		go func() {
-			defer waiters.Done()
+			defer waitingGoroutines.Done()
 			if !table.Wait(7, 10*time.Second) {
 				t.Error("a wait timed out although a follower reported 7")
 			}
 		}()
 	}
 	time.Sleep(20 * time.Millisecond)
-	table.Report(alpha, 1, 6, 7)
+	table.Report(firstFollower, 1, 6, 7)
 	time.Sleep(20 * time.Millisecond)
-	table.Report(alpha, 1, 7, 7)
-	waiters.Wait()
+	table.Report(firstFollower, 1, 7, 7)
+	waitingGoroutines.Wait()
 }

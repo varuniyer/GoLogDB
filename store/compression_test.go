@@ -16,9 +16,9 @@ func compressible(n int) []byte {
 }
 
 // compressedStore returns an empty store on memory whose commits compress values of at least minimum bytes.
-func compressedStore(t testing.TB, minimum, level int) (*Store, *memFS) {
+func compressedStore(t testing.TB, minimum, level int) (*Store, *memoryFileSystem) {
 	t.Helper()
-	memory := newMemFS(nil)
+	memory := newMemoryFileSystem(nil)
 	s, err := openOn(memory, "d")
 	if err != nil {
 		t.Fatal(err)
@@ -91,7 +91,7 @@ func TestCompressedRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(s, "after a compaction")
-	reopened, err := openOn(newMemFS(memory.volatile()), "d")
+	reopened, err := openOn(newMemoryFileSystem(memory.volatile()), "d")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,7 +137,7 @@ func TestEveryLevelRoundTrips(t *testing.T) {
 func TestUncompressingStoreReadsCompressedValues(t *testing.T) {
 	s, memory := compressedStore(t, 1, 5)
 	put(t, s, "a", compressible(3000))
-	plain, err := openOn(newMemFS(memory.volatile()), "d")
+	plain, err := openOn(newMemoryFileSystem(memory.volatile()), "d")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -237,7 +237,7 @@ func storedFrom(value []byte) []byte {
 // A get must refuse it without holding the whole output.
 func TestInflationBeyondTheLargestValueIsDamage(t *testing.T) {
 	for size, refused := range map[int]bool{maxValueBytes: false, maxValueBytes + 1: true} {
-		s, err := openOn(newMemFS(map[string][]byte{"00000000.log": logWithStoredValue(storedFrom(make([]byte, size)))}), "d")
+		s, err := openOn(newMemoryFileSystem(map[string][]byte{"00000000.log": logWithStoredValue(storedFrom(make([]byte, size)))}), "d")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -254,7 +254,7 @@ func TestDeflateStreamErrorsAreDamage(t *testing.T) {
 		"not a stream": {0, 0, 0, 0, 0xff, 0xff, 0xff},
 		"empty":        {0, 0, 0, 0},
 	} {
-		s, err := openOn(newMemFS(map[string][]byte{"00000000.log": logWithStoredValue(stored)}), "d")
+		s, err := openOn(newMemoryFileSystem(map[string][]byte{"00000000.log": logWithStoredValue(stored)}), "d")
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
@@ -265,7 +265,7 @@ func TestDeflateStreamErrorsAreDamage(t *testing.T) {
 }
 
 func TestOpenRefusesACompressedPutWithoutAHeader(t *testing.T) {
-	if _, err := openOn(newMemFS(map[string][]byte{"00000000.log": logWithStoredValue([]byte{0, 0})}), "d"); err == nil {
+	if _, err := openOn(newMemoryFileSystem(map[string][]byte{"00000000.log": logWithStoredValue([]byte{0, 0})}), "d"); err == nil {
 		t.Error("open accepted a compressed put whose stored bytes are shorter than the header")
 	}
 }
@@ -273,7 +273,7 @@ func TestOpenRefusesACompressedPutWithoutAHeader(t *testing.T) {
 func TestOpenRefusesACompressedPutWithADictionaryNumber(t *testing.T) {
 	stored := storedFrom(compressible(500))
 	stored[3] = 1
-	if _, err := openOn(newMemFS(map[string][]byte{"00000000.log": logWithStoredValue(stored)}), "d"); err == nil {
+	if _, err := openOn(newMemoryFileSystem(map[string][]byte{"00000000.log": logWithStoredValue(stored)}), "d"); err == nil {
 		t.Error("open accepted a compressed put whose header names a dictionary")
 	}
 }

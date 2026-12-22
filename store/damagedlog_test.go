@@ -83,7 +83,7 @@ func TestDamagedMiddle(t *testing.T) {
 			damaged := bytes.Clone(valid)
 			damaged[ends[entry]+bit/8] ^= 1 << (bit % 8)
 			logs++
-			s, err := openGuarded(newMemFS(map[string][]byte{"00000000.log": damaged}), "d")
+			s, err := openGuarded(newMemoryFileSystem(map[string][]byte{"00000000.log": damaged}), "d")
 			if err != nil {
 				refused++
 				continue
@@ -109,7 +109,7 @@ func TestATornRecordBeforeZeroBytesIsAnInterruptedCommit(t *testing.T) {
 		for kept := 0; kept < ends[entry+1]-ends[entry]; kept++ {
 			torn := make([]byte, len(valid))
 			copy(torn, valid[:ends[entry]+kept])
-			s, err := openGuarded(newMemFS(map[string][]byte{"00000000.log": torn}), "d")
+			s, err := openGuarded(newMemoryFileSystem(map[string][]byte{"00000000.log": torn}), "d")
 			if err != nil {
 				t.Fatalf("with %d bytes of entry %d kept and zeros after them the store refuses to open: %v", kept, entry, err)
 			}

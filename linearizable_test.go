@@ -16,9 +16,9 @@ import (
 	"github.com/anishathalye/porcupine"
 )
 
-// A kvInput is one request of the history: a get, a put, a delete, a put or a delete that returns the previous value, or
+// A keyValueInput is one request of the history: a get, a put, a delete, a put or a delete that returns the previous value, or
 // a put under the condition that the key is at a version, or with onValue that it holds the value expectedValue.
-type kvInput struct {
+type keyValueInput struct {
 	operation     byte
 	key           string
 	value         string
@@ -27,28 +27,28 @@ type kvInput struct {
 	expectedValue string
 }
 
-// A kvOutput is what the server answered. applied is false for a refused condition, and previous is the entry
+// A keyValueOutput is what the server answered. applied is false for a refused condition, and previous is the entry
 // that a put or a delete that returns the previous value reports.
-type kvOutput struct {
+type keyValueOutput struct {
 	found, applied bool
 	value          string
 	version        uint64
-	previous       kvState
+	previous       keyValueState
 }
 
-// A kvState is the model's state of one key. latest is the version of the key's last change,
+// A keyValueState is the model's state of one key. latest is the version of the key's last change,
 // which every later change exceeds.
-type kvState struct {
+type keyValueState struct {
 	found  bool
 	value  string
 	latest uint64
 }
 
-var kvModel = porcupine.Model{
+var keyValueModel = porcupine.Model{
 	Partition: func(history []porcupine.Operation) [][]porcupine.Operation {
 		byKey := map[string][]porcupine.Operation{}
 		for _, entry := range history {
-			key := entry.Input.(kvInput).key
+			key := entry.Input.(keyValueInput).key
 			byKey[key] = append(byKey[key], entry)
 		}
 		var partitions [][]porcupine.Operation
@@ -57,29 +57,29 @@ var kvModel = porcupine.Model{
 		}
 		return partitions
 	},
-	Init: func() any { return kvState{} },
+	Init: func() any { return keyValueState{} },
 	Step: func(state, called, answered any) (bool, any) {
-		held, c, o := state.(kvState), called.(kvInput), answered.(kvOutput)
+		held, c, o := state.(keyValueState), called.(keyValueInput), answered.(keyValueOutput)
 		switch c.operation {
 		case operationGet:
 			return o.found == held.found && (!o.found || o.value == held.value && o.version == held.latest), held
 		case operationPut:
-			return o.version > held.latest, kvState{true, c.value, o.version}
+			return o.version > held.latest, keyValueState{true, c.value, o.version}
 		case operationDelete:
-			return o.version > held.latest, kvState{false, "", o.version}
+			return o.version > held.latest, keyValueState{false, "", o.version}
 		case operationPutReturningPrevious, operationDeleteReturningPrevious:
 			if o.previous.found != held.found || o.previous.found && (o.previous.value != held.value || o.previous.latest != held.latest) {
 				return false, held
 			}
 			if c.operation == operationDeleteReturningPrevious {
-				return o.version > held.latest, kvState{false, "", o.version}
+				return o.version > held.latest, keyValueState{false, "", o.version}
 			}
-			return o.version > held.latest, kvState{true, c.value, o.version}
+			return o.version > held.latest, keyValueState{true, c.value, o.version}
 		}
 		if !held.found || c.onValue && held.value != c.expectedValue || !c.onValue && held.latest != c.expected {
 			return !o.applied, held
 		}
-		return o.applied && o.version > held.latest, kvState{true, c.value, o.version}
+		return o.applied && o.version > held.latest, keyValueState{true, c.value, o.version}
 	},
 }
 
@@ -100,7 +100,7 @@ func TestConcurrentClientsSeeALinearizableHistory(t *testing.T) {
 				running.Go(func() {
 					seen, seenValue := map[string]uint64{}, map[string]string{}
 					for i := range requestsOfEach {
-						called := kvInput{operation: []byte{operationGet, operationPut, operationDelete, operationTransaction, operationTransaction, operationTransaction, operationTransaction, operationPut, operationPutReturningPrevious, operationDeleteReturningPrevious}[random.IntN(10)], key: fmt.Sprint("k", random.IntN(4))}
+						called := keyValueInput{operation: []byte{operationGet, operationPut, operationDelete, operationTransaction, operationTransaction, operationTransaction, operationTransaction, operationPut, operationPutReturningPrevious, operationDeleteReturningPrevious}[random.IntN(10)], key: fmt.Sprint("k", random.IntN(4))}
 						var body []byte
 						switch called.operation {
 						case operationGet:
@@ -133,7 +133,7 @@ func TestConcurrentClientsSeeALinearizableHistory(t *testing.T) {
 							return
 						}
 						f := fields{rest: reply[1:], whole: true}
-						answered := kvOutput{applied: reply[0] == statusOK}
+						answered := keyValueOutput{applied: reply[0] == statusOK}
 						switch {
 						case called.operation != operationGet && answered.applied:
 							answered.version = f.uint64()
@@ -167,7 +167,7 @@ func TestConcurrentClientsSeeALinearizableHistory(t *testing.T) {
 			// make the counts below certain, whatever order the concurrent clients ran in.
 			alone, held, previous := login(t, address, tlsConfigurations[1], "one", "one password"), uint64(0), ""
 			for i := range 30 {
-				step := kvInput{operation: operationTransaction, key: "k0", value: fmt.Sprint(clients, "-", i), expected: held, onValue: i%3 == 2, expectedValue: previous}
+				step := keyValueInput{operation: operationTransaction, key: "k0", value: fmt.Sprint(clients, "-", i), expected: held, onValue: i%3 == 2, expectedValue: previous}
 				required := condition{key: []byte(step.key), version: held}
 				if step.onValue {
 					required = condition{key: []byte(step.key), onValue: true, value: []byte(previous)}
@@ -183,13 +183,13 @@ func TestConcurrentClientsSeeALinearizableHistory(t *testing.T) {
 					t.Fatalf("the request %q answers %q, %v", body, reply, err)
 				}
 				held, previous = binary.BigEndian.Uint64(reply[1:]), step.value
-				history = append(history, porcupine.Operation{ClientId: clients, Input: step, Call: sent, Output: kvOutput{applied: true, version: held}, Return: returned})
+				history = append(history, porcupine.Operation{ClientId: clients, Input: step, Call: sent, Output: keyValueOutput{applied: true, version: held}, Return: returned})
 			}
 			applied, appliedOnValue := 0, 0
 			for _, entry := range history {
-				if entry.Input.(kvInput).operation == operationTransaction && entry.Output.(kvOutput).applied {
+				if entry.Input.(keyValueInput).operation == operationTransaction && entry.Output.(keyValueOutput).applied {
 					applied++
-					if entry.Input.(kvInput).onValue {
+					if entry.Input.(keyValueInput).onValue {
 						appliedOnValue++
 					}
 				}
@@ -197,23 +197,23 @@ func TestConcurrentClientsSeeALinearizableHistory(t *testing.T) {
 			if len(history) != clients*requestsOfEach+30 || applied < 20 || appliedOnValue < 10 {
 				t.Fatalf("the history holds %d operations, %d applied conditional puts, and %d of them on a value", len(history), applied, appliedOnValue)
 			}
-			if !porcupine.CheckOperations(kvModel, history) {
+			if !porcupine.CheckOperations(keyValueModel, history) {
 				t.Fatal("the model refuses the history of the clients")
 			}
 			// A history with one answer changed must fail, which shows that the model can refuse.
 			for i, entry := range history {
-				if answered := entry.Output.(kvOutput); entry.Input.(kvInput).operation == operationGet && answered.found {
+				if answered := entry.Output.(keyValueOutput); entry.Input.(keyValueInput).operation == operationGet && answered.found {
 					answered.version++
 					history[i].Output = answered
 					break
 				}
 			}
-			if porcupine.CheckOperations(kvModel, history) {
+			if porcupine.CheckOperations(keyValueModel, history) {
 				t.Fatal("the model accepts a history in which a get returns the version after the one that its key holds")
 			}
 			// Restore the get, and change the previous value of one write that returns it.
 			for i, entry := range history {
-				if answered := entry.Output.(kvOutput); entry.Input.(kvInput).operation == operationGet && answered.found {
+				if answered := entry.Output.(keyValueOutput); entry.Input.(keyValueInput).operation == operationGet && answered.found {
 					answered.version--
 					history[i].Output = answered
 					break
@@ -221,15 +221,15 @@ func TestConcurrentClientsSeeALinearizableHistory(t *testing.T) {
 			}
 			returning, changed := 0, false
 			for i, entry := range history {
-				answered := entry.Output.(kvOutput)
-				if operation := entry.Input.(kvInput).operation; operation == operationPutReturningPrevious || operation == operationDeleteReturningPrevious {
+				answered := entry.Output.(keyValueOutput)
+				if operation := entry.Input.(keyValueInput).operation; operation == operationPutReturningPrevious || operation == operationDeleteReturningPrevious {
 					if returning++; answered.previous.found && !changed {
 						answered.previous.value += "x"
 						history[i].Output, changed = answered, true
 					}
 				}
 			}
-			if returning < 20 || porcupine.CheckOperations(kvModel, history) {
+			if returning < 20 || porcupine.CheckOperations(keyValueModel, history) {
 				t.Fatalf("the model accepts a history in which a write returns another previous value, and the history holds %d such writes", returning)
 			}
 		})
@@ -274,7 +274,7 @@ type rangeOutput struct {
 }
 
 // A rangeState holds each key of the universe. A key's latest is the sequence number of its last change.
-type rangeState [8]kvState
+type rangeState [8]keyValueState
 
 // rangeKeys are the universe's keys in order, and keyNumber returns a key's place in it.
 var rangeKeys = [8]string{"k0", "k1", "k2", "k3", "k4", "k5", "k6", "k7"}
@@ -312,12 +312,12 @@ var rangeModel = porcupine.Model{
 		case operationPut:
 			number := keyNumber(c.key)
 			ok := o.sequence > held[number].latest
-			held[number] = kvState{true, c.value, o.sequence}
+			held[number] = keyValueState{true, c.value, o.sequence}
 			return ok, held
 		case operationDelete:
 			number := keyNumber(c.key)
 			ok := o.sequence > held[number].latest
-			held[number] = kvState{false, "", o.sequence}
+			held[number] = keyValueState{false, "", o.sequence}
 			return ok, held
 		case operationSequence:
 			return o.sequence >= newest, held
@@ -334,7 +334,7 @@ var rangeModel = porcupine.Model{
 			}
 			number := keyNumber(c.value[:2])
 			ok := o.sequence > held[number].latest
-			held[number] = kvState{true, c.value[2:], o.sequence}
+			held[number] = keyValueState{true, c.value[2:], o.sequence}
 			return ok, held
 		case operationRangeScan:
 			numbers := held.inRange(c, c.cursor)
@@ -353,7 +353,7 @@ var rangeModel = porcupine.Model{
 			return false, held
 		}
 		for _, number := range deleted {
-			held[number] = kvState{false, "", o.sequence}
+			held[number] = keyValueState{false, "", o.sequence}
 		}
 		return len(deleted) == 0 || o.sequence > newest, held
 	},

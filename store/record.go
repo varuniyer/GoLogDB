@@ -40,19 +40,19 @@ func valueChecksum(key string, version uint64, value []byte) uint32 {
 	return crc32.Update(crc32.Checksum(covered, castagnoli), castagnoli, value)
 }
 
-// writeHeader fills the header of a record whose payload follows it. The checksum continues chain,
+// writeHeader fills the header of a record whose payload follows it. The checksum continues chainedChecksum,
 // the checksum of the record before it or the segment's number, so a record verifies only in its own
 // place in its own segment.
-func writeHeader(encoded []byte, chain uint32) []byte {
+func writeHeader(encoded []byte, chainedChecksum uint32) []byte {
 	binary.BigEndian.PutUint32(encoded, uint32(len(encoded)-headerBytes))
 	binary.BigEndian.PutUint32(encoded[4:], ^uint32(len(encoded)-headerBytes))
-	binary.BigEndian.PutUint32(encoded[8:], crc32.Update(chain, castagnoli, encoded[headerBytes:]))
+	binary.BigEndian.PutUint32(encoded[8:], crc32.Update(chainedChecksum, castagnoli, encoded[headerBytes:]))
 	return encoded
 }
 
 // encodeRecord returns the record of the changes that end at a commit's sequence number and, for each
 // change, its value's offset within the record.
-func encodeRecord(sequence uint64, changes []change, chain uint32) ([]byte, []int64) {
+func encodeRecord(sequence uint64, changes []change, chainedChecksum uint32) ([]byte, []int64) {
 	encoded := binary.BigEndian.AppendUint64(make([]byte, headerBytes, 64), sequence)
 	offsets := make([]int64, len(changes))
 	for i, c := range changes {
@@ -74,14 +74,14 @@ func encodeRecord(sequence uint64, changes []change, chain uint32) ([]byte, []in
 			encoded = binary.BigEndian.AppendUint32(encoded, valueChecksum(c.key, c.version, c.logged()))
 		}
 	}
-	return writeHeader(encoded, chain), offsets
+	return writeHeader(encoded, chainedChecksum), offsets
 }
 
 // encodeMarker returns a record without a payload. A commit is acknowledged only once a marker is
 // synced after its record, so a bad record before a marker is damage, and a bad record at the file's
 // end is a commit that a crash cut short.
-func encodeMarker(chain uint32) []byte {
-	return writeHeader(make([]byte, headerBytes), chain)
+func encodeMarker(chainedChecksum uint32) []byte {
+	return writeHeader(make([]byte, headerBytes), chainedChecksum)
 }
 
 // lengthPrefixed returns the bounds of the bytes after the 4-byte length at a place in a payload.
@@ -132,16 +132,16 @@ func decodeRecord(payload []byte) (sequence uint64, changes []change, offsets []
 }
 
 // A logRecord is one whole record that readRecords verified, with the offsets where it starts and ends. A
-// marker has no changes. A commit's chain is its checksum, which the record after it continues.
+// marker has no changes. A commit's chained checksum is its checksum, which the record after it continues.
 type logRecord struct {
-	header     [headerBytes]byte
-	payload    []byte
-	start, end int64
-	isMarker   bool
-	chain      uint32
-	sequence   uint64
-	changes    []change
-	offsets    []int64
+	header          [headerBytes]byte
+	payload         []byte
+	start, end      int64
+	isMarker        bool
+	chainedChecksum uint32
+	sequence        uint64
+	changes         []change
+	offsets         []int64
 }
 
 // A damageError is a bad record that bytes follow, which only damage leaves.
@@ -173,19 +173,19 @@ func onlyZeros(r io.Reader) (bool, error) {
 
 // readRecords reads the records of a segment from r, which holds size bytes, passes each whole
 // record to visit, and returns the offset after the last one. The first record's checksum continues
-// chain, which is the segment's number for the bytes of a whole segment.
-func readRecords(r io.Reader, segment, chain uint32, size int64, visit func(logRecord) error) (good int64, err error) {
+// chainedChecksum, which is the segment's number for the bytes of a whole segment.
+func readRecords(r io.Reader, segment, chainedChecksum uint32, size int64, visit func(logRecord) error) (good int64, err error) {
 	decode := func(record *logRecord) bool {
 		var whole bool
 		record.sequence, record.changes, record.offsets, whole = decodeRecord(record.payload)
 		return whole
 	}
-	return readFrames(r, segment, chain, size, decode, visit)
+	return readFrames(r, segment, chainedChecksum, size, decode, visit)
 }
 
 // readFrames reads the framed records of readRecords, and decode fills a record that is not a marker and
 // reports whether its payload is whole, which is what separates the format of a segment from that of an index file.
-func readFrames(r io.Reader, segment, chain uint32, size int64, decode func(*logRecord) bool, visit func(logRecord) error) (good int64, err error) {
+func readFrames(r io.Reader, segment, chainedChecksum uint32, size int64, decode func(*logRecord) bool, visit func(logRecord) error) (good int64, err error) {
 	buffered := bufio.NewReaderSize(io.LimitReader(r, size), 1<<20)
 	damaged := func() error { return &damageError{segment, good, size} }
 	for size-good >= headerBytes {
@@ -210,7 +210,7 @@ func readFrames(r io.Reader, segment, chain uint32, size int64, decode func(*log
 		if _, err = io.ReadFull(buffered, record.payload); err != nil {
 			return good, err
 		}
-		checksum := crc32.Update(chain, castagnoli, record.payload)
+		checksum := crc32.Update(chainedChecksum, castagnoli, record.payload)
 		record.isMarker = length == 0 && checksum == binary.BigEndian.Uint32(record.header[8:])
 		if !record.isMarker {
 			whole := decode(&record)
@@ -221,9 +221,9 @@ func readFrames(r io.Reader, segment, chain uint32, size int64, decode func(*log
 				}
 				return good, err
 			}
-			chain = checksum
+			chainedChecksum = checksum
 		}
-		record.chain = chain
+		record.chainedChecksum = chainedChecksum
 		if err = visit(record); err != nil {
 			return good, err
 		}

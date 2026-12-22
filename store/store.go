@@ -15,7 +15,7 @@ import (
 )
 
 // A Store holds one directory's log. writing serializes commits and compactions, and reading guards
-// the index and the log's file. chain is the checksum of the log's last record, sequence is the number
+// the index and the log's file. chainedChecksum is the checksum of the log's last record, sequence is the number
 // of the last commit, and failed is the error after which the store refuses every commit.
 type Store struct {
 	writing               sync.Mutex
@@ -27,7 +27,7 @@ type Store struct {
 	segment               uint32
 	log                   file
 	size                  int64
-	chain                 uint32
+	chainedChecksum       uint32
 	sequence              uint64
 	failed                error
 	changed               chan struct{}
@@ -126,7 +126,7 @@ func openWith(files fileSystem, directory string, useIndexFiles bool) (*Store, e
 	if useIndexFiles && s.loadIndex(size) {
 		from = s.covered
 	} else {
-		s.chain = s.segment
+		s.chainedChecksum = s.segment
 	}
 	var marked bool
 	if s.size, marked, err = s.replay(from, size); err != nil {
@@ -145,7 +145,7 @@ func openWith(files fileSystem, directory string, useIndexFiles bool) (*Store, e
 	// A crash between a commit's sync and its marker leaves a whole record at the end, which is kept.
 	// The marker follows a sync here too, because the record may be in the page cache alone.
 	if !marked {
-		if _, err := s.log.Write(encodeMarker(s.chain)); err != nil {
+		if _, err := s.log.Write(encodeMarker(s.chainedChecksum)); err != nil {
 			return nil, err
 		}
 		if err := s.log.Sync(); err != nil {
@@ -178,7 +178,7 @@ func logSegments(entries []string) ([]uint32, error) {
 	return segments, nil
 }
 
-// replay reads the log's records from offset from, where chain is the checksum of the record before it, into the
+// replay reads the log's records from offset from, where chainedChecksum is the checksum of the record before it, into the
 // index. It returns the offset after the last whole record and whether a marker follows that record. A commit that a
 // crash cut short ends the log. Any other bad record, and a failed read, is an error, because the records after it are lost.
 func (s *Store) replay(from, size int64) (good int64, marked bool, err error) {
@@ -188,7 +188,7 @@ func (s *Store) replay(from, size int64) (good int64, marked bool, err error) {
 	marked = true
 	first := from == 0
 	named := map[uint32]bool{}
-	good, err = readRecords(s.log, s.segment, s.chain, size-from, func(r logRecord) error {
+	good, err = readRecords(s.log, s.segment, s.chainedChecksum, size-from, func(r logRecord) error {
 		if r.isMarker {
 			marked = true
 			return nil
@@ -205,7 +205,7 @@ func (s *Store) replay(from, size int64) (good int64, marked bool, err error) {
 		}
 		first = false
 		s.deleted.record(r.changes, r.sequence)
-		marked, s.chain, s.sequence = false, r.chain, r.sequence
+		marked, s.chainedChecksum, s.sequence = false, r.chainedChecksum, r.sequence
 		return nil
 	})
 	var damage *damageError

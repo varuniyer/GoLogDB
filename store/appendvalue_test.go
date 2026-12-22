@@ -9,7 +9,7 @@ import (
 // returns after it, leaves the prefix alone for an absent key, for a version that the caller holds,
 // and for a damaged value, and returns the error of the damaged value.
 func TestAppendValueMatchesGet(t *testing.T) {
-	memory := newMemFS(nil)
+	memory := newMemoryFileSystem(nil)
 	s, err := openOn(memory, "d")
 	if err != nil {
 		t.Fatal(err)

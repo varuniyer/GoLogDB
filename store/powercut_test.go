@@ -104,9 +104,9 @@ func (b *powerCutBase) advance(o operation) {
 	}
 }
 
-// A slot is one independent choice: whether a name operation reached the disk, or what a data
+// An uncertainChange is one independent choice: whether a name operation reached the disk, or what a data
 // operation left there.
-type slot struct {
+type uncertainChange struct {
 	name          *operation
 	inode         int
 	data          *operation
@@ -114,10 +114,10 @@ type slot struct {
 	partlyWritten []int
 }
 
-func (b *powerCutBase) slots(random *rand.Rand) []slot {
-	var slots []slot
+func (b *powerCutBase) uncertainChanges(random *rand.Rand) []uncertainChange {
+	var uncertainChanges []uncertainChange
 	for i := range b.pendingNames {
-		slots = append(slots, slot{name: &b.pendingNames[i], options: 2})
+		uncertainChanges = append(uncertainChanges, uncertainChange{name: &b.pendingNames[i], options: 2})
 	}
 	reachable := map[int]bool{}
 	for _, id := range b.durableNames {
@@ -135,7 +135,7 @@ func (b *powerCutBase) slots(random *rand.Rand) []slot {
 		at := b.inodes[id]
 		for i := range at.pending {
 			held := &at.pending[i]
-			s := slot{inode: id, data: &held.operation, options: 2}
+			s := uncertainChange{inode: id, data: &held.operation, options: 2}
 			if held.forced {
 				s.options = 1
 			} else if held.operation.action == actionWrite {
@@ -155,22 +155,22 @@ func (b *powerCutBase) slots(random *rand.Rand) []slot {
 				s.partlyWritten = slices.DeleteFunc(slices.Compact(points), func(k int) bool { return k < 1 || k >= length })
 				s.options = 3 + 2*len(s.partlyWritten)
 			}
-			slots = append(slots, s)
+			uncertainChanges = append(uncertainChanges, s)
 		}
 	}
-	return slots
+	return uncertainChanges
 }
 
-// materialize returns the files that one choice of every slot leaves, and a description of the choice.
-func (b *powerCutBase) materialize(slots []slot, choice []int) (map[string][]byte, string) {
+// filesAfterChoice returns the files that one choice of every uncertain change leaves, and a description of the choice.
+func (b *powerCutBase) filesAfterChoice(uncertainChanges []uncertainChange, choice []int) (map[string][]byte, string) {
 	names := map[string]int{}
 	for name, id := range b.durableNames {
 		names[name] = id
 	}
 	inodeData := map[int][]byte{}
 	var outcomes []string
-	for i := range slots {
-		s := &slots[i]
+	for i := range uncertainChanges {
+		s := &uncertainChanges[i]
 		if s.name != nil {
 			if choice[i] == 1 {
 				applyName(names, *s.name)
@@ -221,9 +221,9 @@ func (b *powerCutBase) materialize(slots []slot, choice []int) (map[string][]byt
 // combination when there are at most limit, and otherwise the all-lost and all-kept combinations and
 // limit random ones. It reports whether it visited every combination.
 func (b *powerCutBase) states(random *rand.Rand, limit int, each func(files map[string][]byte, description string)) bool {
-	slots := b.slots(random)
+	uncertainChanges := b.uncertainChanges(random)
 	total := 1
-	for _, s := range slots {
+	for _, s := range uncertainChanges {
 		if total *= s.options; total > limit {
 			total = limit + 1
 			break
@@ -231,7 +231,7 @@ func (b *powerCutBase) states(random *rand.Rand, limit int, each func(files map[
 	}
 	seen := map[uint64]bool{}
 	visit := func(choice []int) {
-		files, description := b.materialize(slots, choice)
+		files, description := b.filesAfterChoice(uncertainChanges, choice)
 		hash := fnv.New64a()
 		for _, name := range slices.Sorted(maps.Keys(files)) {
 			fmt.Fprintf(hash, "%s\x00%d\x00", name, len(files[name]))
@@ -242,19 +242,19 @@ func (b *powerCutBase) states(random *rand.Rand, limit int, each func(files map[
 			each(files, description)
 		}
 	}
-	choice := make([]int, len(slots))
+	choice := make([]int, len(uncertainChanges))
 	if total <= limit {
 		for {
 			visit(choice)
 			at := 0
-			for at < len(slots) {
-				if choice[at]++; choice[at] < slots[at].options {
+			for at < len(uncertainChanges) {
+				if choice[at]++; choice[at] < uncertainChanges[at].options {
 					break
 				}
 				choice[at] = 0
 				at++
 			}
-			if at == len(slots) {
+			if at == len(uncertainChanges) {
 				return true
 			}
 		}
@@ -266,14 +266,14 @@ func (b *powerCutBase) states(random *rand.Rand, limit int, each func(files map[
 	visit(choice)
 	for range limit {
 		for i := range choice {
-			choice[i] = random.IntN(slots[i].options)
+			choice[i] = random.IntN(uncertainChanges[i].options)
 		}
 		visit(choice)
 	}
 	return false
 }
 
-func (m *memFS) powerCutBaseAfter(upTo int) *powerCutBase {
+func (m *memoryFileSystem) powerCutBaseAfter(upTo int) *powerCutBase {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	b := newPowerCutBase(m.initial)

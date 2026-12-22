@@ -78,10 +78,10 @@ type fault struct {
 
 var errPowerCut = errors.New("the power is cut")
 
-// A memFS is the test double for fileSystem. It holds one directory in memory, lists every operation
+// A memoryFileSystem is the test double for fileSystem. It holds one directory in memory, lists every operation
 // that changes the disk, and injects faults. With cutting set, the power is cut after cutAt
 // operations. retried holds each sync that followed a failed sync of the same file.
-type memFS struct {
+type memoryFileSystem struct {
 	mu         sync.Mutex
 	names      map[string]*inode
 	initial    map[string][]byte
@@ -89,15 +89,15 @@ type memFS struct {
 	operations []operation
 	counts     map[string]int
 	inject     func(call) *fault
-	fired      []call
+	triggered  []call
 	cutting    bool
 	cutAt      int
 	stopped    bool
 	retried    []string
 }
 
-func newMemFS(files map[string][]byte) *memFS {
-	m := &memFS{names: map[string]*inode{}, initial: map[string][]byte{}, counts: map[string]int{}}
+func newMemoryFileSystem(files map[string][]byte) *memoryFileSystem {
+	m := &memoryFileSystem{names: map[string]*inode{}, initial: map[string][]byte{}, counts: map[string]int{}}
 	sorted := make([]string, 0, len(files))
 	for name := range files {
 		sorted = append(sorted, name)
@@ -112,7 +112,7 @@ func newMemFS(files map[string][]byte) *memFS {
 }
 
 // begin counts a call and returns the fault that replaces it, if any. The caller holds mu.
-func (m *memFS) begin(name string, target *inode) *fault {
+func (m *memoryFileSystem) begin(name string, target *inode) *fault {
 	if m.stopped {
 		return &fault{err: errPowerCut}
 	}
@@ -127,28 +127,28 @@ func (m *memFS) begin(name string, target *inode) *fault {
 	}
 	if m.inject != nil {
 		if injected := m.inject(c); injected != nil {
-			m.fired = append(m.fired, c)
+			m.triggered = append(m.triggered, c)
 			return injected
 		}
 	}
 	return nil
 }
 
-func (m *memFS) record(o operation) {
+func (m *memoryFileSystem) record(o operation) {
 	m.operations = append(m.operations, o)
 	if m.cutting && len(m.operations) >= m.cutAt {
 		m.stopped = true
 	}
 }
 
-func (m *memFS) operationCount() int {
+func (m *memoryFileSystem) operationCount() int {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return len(m.operations)
 }
 
 // volatile returns what a process that restarts without a power cut finds.
-func (m *memFS) volatile() map[string][]byte {
+func (m *memoryFileSystem) volatile() map[string][]byte {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	files := map[string][]byte{}
@@ -160,7 +160,7 @@ func (m *memFS) volatile() map[string][]byte {
 
 // restarted clears what a process holds. A restart is a new process on the same disk, which may
 // sync every file, while a reopen is a close and an open by one process.
-func (m *memFS) restarted() {
+func (m *memoryFileSystem) restarted() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, at := range m.names {
@@ -168,15 +168,15 @@ func (m *memFS) restarted() {
 	}
 }
 
-type memFile struct {
-	m      *memFS
+type memoryFile struct {
+	m      *memoryFileSystem
 	at     *inode
 	name   string
 	offset int64
 	closed bool
 }
 
-func (m *memFS) OpenFile(name string, flag int, mode os.FileMode) (file, error) {
+func (m *memoryFileSystem) OpenFile(name string, flag int, mode os.FileMode) (file, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	base := filepath.Base(name)
@@ -199,10 +199,10 @@ func (m *memFS) OpenFile(name string, flag int, mode os.FileMode) (file, error) 
 		at.data = nil
 		m.record(operation{action: actionTruncate, inode: at.id})
 	}
-	return &memFile{m: m, at: at, name: base}, nil
+	return &memoryFile{m: m, at: at, name: base}, nil
 }
 
-func (m *memFS) Rename(from, to string) error {
+func (m *memoryFileSystem) Rename(from, to string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	from, to = filepath.Base(from), filepath.Base(to)
@@ -223,7 +223,7 @@ func (m *memFS) Rename(from, to string) error {
 	return nil
 }
 
-func (m *memFS) Remove(name string) error {
+func (m *memoryFileSystem) Remove(name string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	base := filepath.Base(name)
@@ -239,7 +239,7 @@ func (m *memFS) Remove(name string) error {
 	return nil
 }
 
-func (m *memFS) ReadDirectory(directory string) ([]string, error) {
+func (m *memoryFileSystem) ReadDirectory(directory string) ([]string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if injected := m.begin("readdir", nil); injected != nil {
@@ -253,7 +253,7 @@ func (m *memFS) ReadDirectory(directory string) ([]string, error) {
 	return names, nil
 }
 
-func (m *memFS) SyncDirectory(directory string) error {
+func (m *memoryFileSystem) SyncDirectory(directory string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if injected := m.begin("syncdir", nil); injected != nil {
@@ -263,7 +263,7 @@ func (m *memFS) SyncDirectory(directory string) error {
 	return nil
 }
 
-func (f *memFile) Read(to []byte) (int, error) {
+func (f *memoryFile) Read(to []byte) (int, error) {
 	f.m.mu.Lock()
 	defer f.m.mu.Unlock()
 	if f.closed {
@@ -280,7 +280,7 @@ func (f *memFile) Read(to []byte) (int, error) {
 	return n, nil
 }
 
-func (f *memFile) ReadAt(to []byte, offset int64) (int, error) {
+func (f *memoryFile) ReadAt(to []byte, offset int64) (int, error) {
 	f.m.mu.Lock()
 	defer f.m.mu.Unlock()
 	if f.closed {
@@ -302,7 +302,7 @@ func (f *memFile) ReadAt(to []byte, offset int64) (int, error) {
 	return n, nil
 }
 
-func (f *memFile) Write(from []byte) (int, error) {
+func (f *memoryFile) Write(from []byte) (int, error) {
 	f.m.mu.Lock()
 	defer f.m.mu.Unlock()
 	if f.closed {
@@ -327,7 +327,7 @@ func (f *memFile) Write(from []byte) (int, error) {
 	return len(from), nil
 }
 
-func (f *memFile) Seek(offset int64, whence int) (int64, error) {
+func (f *memoryFile) Seek(offset int64, whence int) (int64, error) {
 	f.m.mu.Lock()
 	defer f.m.mu.Unlock()
 	if f.m.stopped {
@@ -344,7 +344,7 @@ func (f *memFile) Seek(offset int64, whence int) (int64, error) {
 	return f.offset, nil
 }
 
-func (f *memFile) Sync() error {
+func (f *memoryFile) Sync() error {
 	f.m.mu.Lock()
 	defer f.m.mu.Unlock()
 	if f.closed {
@@ -364,7 +364,7 @@ func (f *memFile) Sync() error {
 	return nil
 }
 
-func (f *memFile) Truncate(size int64) error {
+func (f *memoryFile) Truncate(size int64) error {
 	f.m.mu.Lock()
 	defer f.m.mu.Unlock()
 	if f.closed {
@@ -381,7 +381,7 @@ func (f *memFile) Truncate(size int64) error {
 	return nil
 }
 
-func (f *memFile) Close() error {
+func (f *memoryFile) Close() error {
 	f.m.mu.Lock()
 	defer f.m.mu.Unlock()
 	f.closed = true
@@ -404,6 +404,6 @@ func writeAt(data []byte, offset int64, from []byte) []byte {
 }
 
 var (
-	errIO      = &os.PathError{Op: "test", Path: "injected", Err: syscall.EIO}
-	errNoSpace = &os.PathError{Op: "test", Path: "injected", Err: syscall.ENOSPC}
+	errDiskFault = &os.PathError{Op: "test", Path: "injected", Err: syscall.EIO}
+	errNoSpace   = &os.PathError{Op: "test", Path: "injected", Err: syscall.ENOSPC}
 )

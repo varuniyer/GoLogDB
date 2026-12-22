@@ -15,8 +15,8 @@ func TestBackupFaults(t *testing.T) {
 	steps := workload(1)
 	points, failures := 0, 0
 	for _, upTo := range []int{len(steps) / 2, len(steps)} {
-		prepare := func() (*memFS, *Store) {
-			memory := newMemFS(nil)
+		prepare := func() (*memoryFileSystem, *Store) {
+			memory := newMemoryFileSystem(nil)
 			s, err := openOn(memory, "d")
 			if err != nil {
 				t.Fatal(err)
@@ -29,7 +29,7 @@ func TestBackupFaults(t *testing.T) {
 			return memory, s
 		}
 		memory, _ := prepare()
-		counting, baseline := newMemFS(nil), maps.Clone(memory.counts)
+		counting, baseline := newMemoryFileSystem(nil), maps.Clone(memory.counts)
 		if _, err := backupOn(memory, counting, "d", "b"); err != nil {
 			t.Fatal(err)
 		}
@@ -46,7 +46,7 @@ func TestBackupFaults(t *testing.T) {
 					}
 					for index := range called {
 						source, s := prepare()
-						destination := newMemFS(nil)
+						destination := newMemoryFileSystem(nil)
 						target, first := destination, index
 						if onSource {
 							target, first = source, source.counts[injection.name]+index
@@ -57,7 +57,7 @@ func TestBackupFaults(t *testing.T) {
 								return &injected
 							}
 							if removalsFail && c.name == "remove" {
-								return &fault{err: errIO}
+								return &fault{err: errDiskFault}
 							}
 							return nil
 						}
@@ -94,7 +94,7 @@ func TestBackupFaults(t *testing.T) {
 							if name != final && !(removalsFail && name == final+".tmp") {
 								fail("the destination holds %s", name)
 							} else if name == final {
-								if _, verifyErr := verifyOn(newMemFS(map[string][]byte{name: data}), "b"); verifyErr != nil {
+								if _, verifyErr := verifyOn(newMemoryFileSystem(map[string][]byte{name: data}), "b"); verifyErr != nil {
 									fail("%s fails verify with %v", name, verifyErr)
 								}
 							}
@@ -107,7 +107,7 @@ func TestBackupFaults(t *testing.T) {
 							continue
 						}
 						s.Close()
-						again, err := openGuarded(newMemFS(source.volatile()), "d")
+						again, err := openGuarded(newMemoryFileSystem(source.volatile()), "d")
 						if err != nil {
 							fail("the open after the backup failed with %v", err)
 							continue

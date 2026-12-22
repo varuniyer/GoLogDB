@@ -18,7 +18,7 @@ import (
 func referenceReplay(log []byte) (models []map[string]string, ends []int, tail bool) {
 	model := map[string]string{}
 	models, ends = append(models, maps.Clone(model)), append(ends, 0)
-	chain := uint32(0)
+	chainedChecksum := uint32(0)
 	at := 0
 	for {
 		if len(log)-at < 12 {
@@ -34,12 +34,12 @@ func referenceReplay(log []byte) (models []map[string]string, ends []int, tail b
 			return models, ends, true
 		}
 		payload := log[at+12 : end]
-		checksum := crc32.Update(chain, castagnoli, payload)
+		checksum := crc32.Update(chainedChecksum, castagnoli, payload)
 		next := maps.Clone(model)
 		if checksum != binary.BigEndian.Uint32(log[at+8:]) || !referenceApply(next, payload) {
 			return models, ends, len(bytes.Trim(log[end:], "\x00")) == 0
 		}
-		model, chain, at = next, checksum, end
+		model, chainedChecksum, at = next, checksum, end
 		models, ends = append(models, model), append(ends, at)
 	}
 }
@@ -113,7 +113,7 @@ func referenceApply(model map[string]string, payload []byte) bool {
 
 // validLog returns the log that the store writes for a workload without compactions.
 var validLog = sync.OnceValue(func() []byte {
-	memory := newMemFS(nil)
+	memory := newMemoryFileSystem(nil)
 	s, err := openOn(memory, "d")
 	if err != nil {
 		panic(err)
@@ -147,7 +147,7 @@ func replayed(t *testing.T, log []byte) (map[string]string, error) {
 	models, _, tail := referenceReplay(log)
 	var before, after runtime.MemStats
 	runtime.ReadMemStats(&before)
-	s, err := openOn(newMemFS(map[string][]byte{"00000000.log": log}), "d")
+	s, err := openOn(newMemoryFileSystem(map[string][]byte{"00000000.log": log}), "d")
 	runtime.ReadMemStats(&after)
 	if allocated := after.TotalAlloc - before.TotalAlloc; allocated > 64<<20+16*uint64(len(log)) {
 		t.Fatalf("open allocated %d bytes for a log of %d bytes", allocated, len(log))

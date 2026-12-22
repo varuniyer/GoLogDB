@@ -21,15 +21,15 @@ func FuzzReplayFramed(f *testing.F) {
 	f.Add([]byte{0, 1, 2, 5, 1, 0, 0, 0, 9})
 	f.Fuzz(func(t *testing.T, framed []byte) {
 		var log []byte
-		chain := uint32(0)
+		chainedChecksum := uint32(0)
 		for len(framed) > 0 {
 			length := min(int(framed[0]), len(framed)-1)
 			payload := framed[1 : 1+length]
 			framed = framed[1+length:]
-			chain = crc32.Update(chain, castagnoli, payload)
+			chainedChecksum = crc32.Update(chainedChecksum, castagnoli, payload)
 			log = binary.BigEndian.AppendUint32(log, uint32(length))
 			log = binary.BigEndian.AppendUint32(log, ^uint32(length))
-			log = append(binary.BigEndian.AppendUint32(log, chain), payload...)
+			log = append(binary.BigEndian.AppendUint32(log, chainedChecksum), payload...)
 		}
 		replayed(t, log)
 	})
