@@ -65,18 +65,18 @@ class ClientTest(unittest.TestCase):
                 check=True,
                 capture_output=True,
             )
-        cls.ca_file = path("certificate.pem")
-        cls.other_ca_file = path("other.pem")
+        cls.certificate_authority_file = path("certificate.pem")
+        cls.other_certificate_authority_file = path("other.pem")
         log_end, server_end = os.pipe()
         cls.server = subprocess.Popen(
             [
                 os.environ["GOLOGDB_BINARY"],
-                "-data",
+                "-data-directory",
                 path("data"),
                 "-admin-password-hash",
                 path("hash"),
                 "-certificate",
-                cls.ca_file,
+                cls.certificate_authority_file,
                 "-key",
                 path("certificate-key.pem"),
                 "-listen",
@@ -104,7 +104,7 @@ class ClientTest(unittest.TestCase):
 
     @classmethod
     def connect(cls, name: str, password: str) -> gologdb.Client:
-        return gologdb.Client("127.0.0.1", cls.port, name, password, ca_file=cls.ca_file)
+        return gologdb.Client("127.0.0.1", cls.port, name, password, certificate_authority_file=cls.certificate_authority_file)
 
     @override
     def setUp(self) -> None:
@@ -339,9 +339,9 @@ class ClientTest(unittest.TestCase):
 
     def test_certificate_checks(self) -> None:
         with self.assertRaises(ssl.SSLCertVerificationError):
-            _ = gologdb.Client("127.0.0.1", self.port, "one", "the password of one", ca_file=self.other_ca_file)
+            _ = gologdb.Client("127.0.0.1", self.port, "one", "the password of one", certificate_authority_file=self.other_certificate_authority_file)
         with self.assertRaises(ssl.SSLCertVerificationError):
-            _ = gologdb.Client("localhost", self.port, "one", "the password of one", ca_file=self.ca_file)
+            _ = gologdb.Client("localhost", self.port, "one", "the password of one", certificate_authority_file=self.certificate_authority_file)
 
 
 if __name__ == "__main__":

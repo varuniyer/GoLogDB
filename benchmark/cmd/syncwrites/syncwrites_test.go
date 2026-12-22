@@ -9,8 +9,8 @@ import (
 )
 
 func TestPutForCountsEveryAcknowledgedPut(t *testing.T) {
-	addr := testserver.Start(t)
-	dial := func() (*client.Conn, error) { return client.Dial(addr, nil, "ycsb", testserver.ProjectPassword) }
+	address := testserver.Start(t)
+	dial := func() (*client.Conn, error) { return client.Dial(address, nil, "ycsb", testserver.ProjectPassword) }
 	r, err := putFor(dial, 3, time.Now().Add(time.Second))
 	if err != nil || r.operations == 0 || r.errors != 0 || r.p50 > r.p99 {
 		t.Fatalf("putFor = %+v %v", r, err)

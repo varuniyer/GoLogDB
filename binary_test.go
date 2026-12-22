@@ -71,7 +71,7 @@ func TestTheBinaryServesTLSUnderAHashThatItPrinted(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, clientSide := newCertificate(t, directory)
-	_, address := runBinary(t, built, "-data", filepath.Join(directory, "data"), "-admin-password-hash", hashFile,
+	_, address := runBinary(t, built, "-data-directory", filepath.Join(directory, "data"), "-admin-password-hash", hashFile,
 		"-certificate", filepath.Join(directory, "certificate.pem"), "-key", filepath.Join(directory, "key.pem"))
 	c := newProject(t, address, clientSide, "one")
 	c.must(t, statusOK, putRequest("k", "v"))
@@ -88,7 +88,7 @@ func TestTheBinaryServesTLSUnderAHashThatItPrinted(t *testing.T) {
 		t.Fatal("the TLS server logged a plain connection in")
 	}
 	for _, listen := range []string{"0.0.0.0:7001", "192.0.2.1:7001", "[::]:7001", "localhost:7001", ":7001"} {
-		refused, err := exec.Command(built, "-data", filepath.Join(directory, "plain"), "-admin-password-hash", hashFile, "-listen", listen).CombinedOutput()
+		refused, err := exec.Command(built, "-data-directory", filepath.Join(directory, "plain"), "-admin-password-hash", hashFile, "-listen", listen).CombinedOutput()
 		if err == nil || !strings.Contains(string(refused), "loopback") {
 			t.Fatalf("the server without a certificate on %s ended with %v and printed %q", listen, err, refused)
 		}
@@ -115,7 +115,7 @@ func TestKilledServerKeepsEachAcknowledgedWrite(t *testing.T) {
 	var added, addsSent atomic.Int64
 	total := uint64(0)
 	for round := range rounds {
-		process, address := runBinary(t, built, "-data", filepath.Join(directory, "data"), "-admin-password-hash", hashFile)
+		process, address := runBinary(t, built, "-data-directory", filepath.Join(directory, "data"), "-admin-password-hash", hashFile)
 		if round == 0 {
 			login(t, address, nil, adminName, adminPassword).must(t, statusOK, setCredentialRequest("one", "one password"))
 		}

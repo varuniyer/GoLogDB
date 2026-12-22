@@ -31,12 +31,12 @@ const ProjectPassword = "the project's password"
 // the project "ycsb" through the administrative credential, and returns the server's address.
 func Start(t *testing.T) string {
 	t.Helper()
-	addr, _ := start(t, false)
-	return addr
+	address, _ := start(t, false)
+	return address
 }
 
 // StartTLS is Start with a certificate for 127.0.0.1, and it also returns the PEM file that holds the certificate.
-func StartTLS(t *testing.T) (addr, certificateFile string) {
+func StartTLS(t *testing.T) (address, certificateFile string) {
 	t.Helper()
 	return start(t, true)
 }
@@ -57,7 +57,7 @@ func start(t *testing.T, useTLS bool) (string, string) {
 	if out, err := hash.CombinedOutput(); err != nil {
 		t.Fatalf("hash: %v %s", err, out)
 	}
-	args := []string{"-data", filepath.Join(dir, "data"), "-admin-password-hash", filepath.Join(dir, "hash"), "-listen", "127.0.0.1:0"}
+	args := []string{"-data-directory", filepath.Join(dir, "data"), "-admin-password-hash", filepath.Join(dir, "hash"), "-listen", "127.0.0.1:0"}
 	certificateFile := filepath.Join(dir, "certificate.pem")
 	var cfg *tls.Config
 	if useTLS {
@@ -75,18 +75,18 @@ func start(t *testing.T, useTLS bool) (string, string) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { server.Process.Kill(); server.Wait() })
-	var addr string
+	var address string
 	for range 100 {
 		if _, rest, ok := strings.Cut(log.String(), " on "); ok {
-			addr, _, _ = strings.Cut(rest, ".\n")
+			address, _, _ = strings.Cut(rest, ".\n")
 			break
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	if addr == "" {
+	if address == "" {
 		t.Fatalf("the server's log names no address: %q", log.String())
 	}
-	admin, err := client.Dial(addr, cfg, "admin", AdminPassword)
+	admin, err := client.Dial(address, cfg, "admin", AdminPassword)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,7 +94,7 @@ func start(t *testing.T, useTLS bool) (string, string) {
 	if err := admin.SetCredential("ycsb", ProjectPassword); err != nil {
 		t.Fatal(err)
 	}
-	return addr, certificateFile
+	return address, certificateFile
 }
 
 func writeCertificate(t *testing.T, certificateFile, keyFile string) {

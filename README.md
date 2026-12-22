@@ -14,7 +14,7 @@ You need Go, Python, and a checkout of this repository. The steps run the server
 2. Start the server on a new directory. Its first log line names `127.0.0.1:7001`:
    ```
    mkdir data
-   ./gologdb -data data -admin-password-hash admin-password-hash
+   ./gologdb -data-directory data -admin-password-hash admin-password-hash
    ```
 3. Install the Python client from the checkout. `pip install "git+https://github.com/varuniyer/gologdb@<commit>#subdirectory=clients/python"` installs it from a commit without a checkout:
    ```

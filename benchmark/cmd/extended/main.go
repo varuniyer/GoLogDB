@@ -66,26 +66,26 @@ type worker struct {
 
 var errDone = fmt.Errorf("the case has no more work")
 
-// testCase is one operation done one way. Its setup runs once before the threads start, and its begin runs on
+// testCase is one operation done in one variant. Its setup runs once before the threads start, and its begin runs on
 // each thread before the timed loop.
 type testCase struct {
-	name, way string
-	setup     func(env *env) error
-	begin     func(w *worker) error
-	op        func(w *worker) error
+	name, variant string
+	setup         func(env *env) error
+	begin         func(w *worker) error
+	op            func(w *worker) error
 }
 
 type env struct {
-	addr, password string
-	tls            *tls.Config
-	counts         client.Counts
-	secs           time.Duration
-	scratchNext    atomic.Int64
-	ctl            string
+	address, password string
+	tls               *tls.Config
+	counts            client.Counts
+	runDuration       time.Duration
+	scratchNext       atomic.Int64
+	controlAddress    string
 }
 
 func (e *env) dialGologdb() *client.Conn {
-	c, err := client.DialCounting(e.addr, e.tls, "ycsb", e.password, &e.counts)
+	c, err := client.DialCounting(e.address, e.tls, "ycsb", e.password, &e.counts)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -95,18 +95,18 @@ func (e *env) dialGologdb() *client.Conn {
 func randomItem(w *worker) string { return itemKey(w.rng.IntN(tenants), w.rng.IntN(itemsPerTenant)) }
 
 func main() {
-	addr := flag.String("addr", "127.0.0.1:7001", "This sets the address of the gologdb server.")
-	ca := flag.String("ca", "", "This names the PEM file of the certificate authority that signed the server's certificate.")
+	address := flag.String("address", "127.0.0.1:7001", "This sets the address of the gologdb server.")
+	certificateAuthorityFile := flag.String("certificate-authority-file", "", "This names the PEM file of the certificate authority that signed the server's certificate.")
 	passwordFile := flag.String("password-file", "", "This names the file that holds the password of the project ycsb.")
 	mode := flag.String("mode", "run", "This sets the mode, load or run.")
-	secs := flag.Int("secs", 15, "This sets the seconds of each timed run.")
+	seconds := flag.Int("seconds", 15, "This sets the seconds of each timed run.")
 	threads := flag.String("threads", "1,64", "This lists the thread counts of the runs.")
 	flag.IntVar(&tenants, "tenants", 100, "This sets the number of tenants, each of 5,000 items.")
-	ctl := flag.String("ctl", "", "This names the control endpoint of the server instance, whose network counters give the wire bytes.")
-	ways := flag.String("ways", "", "This lists the ways to run, from extended and plain, and runs every way when it is empty.")
+	controlAddress := flag.String("control-address", "", "This names the control endpoint of the server instance, whose network counters give the wire bytes.")
+	variants := flag.String("variants", "", "This lists the variants to run, from extended and plain, and runs every variant when it is empty.")
 	only := flag.String("cases", "", "This lists the case names to run, and runs every case when it is empty.")
 	flag.Parse()
-	e := &env{addr: *addr, secs: time.Duration(*secs) * time.Second, ctl: *ctl}
+	e := &env{address: *address, runDuration: time.Duration(*seconds) * time.Second, controlAddress: *controlAddress}
 	if *passwordFile != "" {
 		b, err := os.ReadFile(*passwordFile)
 		if err != nil {
@@ -115,8 +115,8 @@ func main() {
 		e.password = string(b)
 	}
 	var err error
-	if *ca != "" {
-		if e.tls, err = client.TLSConfig(*ca); err != nil {
+	if *certificateAuthorityFile != "" {
+		if e.tls, err = client.TLSConfig(*certificateAuthorityFile); err != nil {
 			log.Fatal(err)
 		}
 	}
@@ -128,7 +128,7 @@ func main() {
 		if *only != "" && !slices.Contains(strings.Split(*only, ","), c.name) {
 			continue
 		}
-		if *ways != "" && !slices.Contains(strings.Split(*ways, ","), c.way) {
+		if *variants != "" && !slices.Contains(strings.Split(*variants, ","), c.variant) {
 			continue
 		}
 		for _, t := range strings.Split(*threads, ",") {
@@ -143,7 +143,7 @@ func main() {
 func runCase(e *env, c testCase, threads int) int {
 	if c.setup != nil {
 		if err := c.setup(e); err != nil {
-			log.Fatalf("%s %s: %v", c.name, c.way, err)
+			log.Fatalf("%s %s: %v", c.name, c.variant, err)
 		}
 	}
 	ctx := context.Background()
@@ -154,7 +154,7 @@ func runCase(e *env, c testCase, threads int) int {
 		ws[i] = w
 		if c.begin != nil {
 			if err := c.begin(w); err != nil {
-				log.Fatalf("%s %s begin: %v", c.name, c.way, err)
+				log.Fatalf("%s %s begin: %v", c.name, c.variant, err)
 			}
 		}
 	}
@@ -162,13 +162,13 @@ func runCase(e *env, c testCase, threads int) int {
 		_ = c.op(ws[i%threads])
 	}
 	sent0, recv0 := e.bytes()
-	if e.ctl != "" {
-		e.ctlCall("netreset")
+	if e.controlAddress != "" {
+		e.callControlEndpoint("netreset")
 	}
 	lat := make([][]int64, threads)
 	errs := make([]int, threads)
 	var wg sync.WaitGroup
-	stop := time.Now().Add(e.secs)
+	stop := time.Now().Add(e.runDuration)
 	start := time.Now()
 	for i, w := range ws {
 		wg.Add(1)
@@ -183,7 +183,7 @@ func runCase(e *env, c testCase, threads int) int {
 				if err != nil {
 					errs[i]++
 					if errs[i] == 1 {
-						fmt.Fprintf(os.Stderr, "E %s %s error: %v\n", c.name, c.way, err)
+						fmt.Fprintf(os.Stderr, "E %s %s error: %v\n", c.name, c.variant, err)
 					}
 					continue
 				}
@@ -204,11 +204,11 @@ func runCase(e *env, c testCase, threads int) int {
 	slices.Sort(all)
 	n := len(all)
 	if n == 0 {
-		fmt.Printf("T %s %s t%d ops=0 errors=%d\n", c.name, c.way, threads, nerr)
+		fmt.Printf("T %s %s t%d ops=0 errors=%d\n", c.name, c.variant, threads, nerr)
 		return nerr + 1
 	}
 	// The warm-up operations run before the counters are read, so the counters hold the timed loop's bytes alone.
-	fmt.Printf("T %s %s t%d ops=%d secs=%.1f ops_s=%.0f p50us=%d p99us=%d sent=%.0f received=%.0f wire_in=%.0f wire_out=%.0f errors=%d\n", c.name, c.way, threads,
+	fmt.Printf("T %s %s t%d ops=%d secs=%.1f ops_s=%.0f p50us=%d p99us=%d sent=%.0f received=%.0f wire_in=%.0f wire_out=%.0f errors=%d\n", c.name, c.variant, threads,
 		n, elapsed, float64(n)/elapsed, all[n/2], all[n*99/100], float64(sent1-sent0)/float64(n), float64(recv1-recv0)/float64(n),
 		float64(wireIn)/float64(n), float64(wireOut)/float64(n), nerr)
 	for _, w := range ws {
@@ -245,10 +245,10 @@ func loadGologdb(e *env) {
 
 // netStat returns the bytes that the server instance's counters hold for packets into and out of the stores' ports.
 func (e *env) netStat() (in, out int64) {
-	if e.ctl == "" {
+	if e.controlAddress == "" {
 		return 0, 0
 	}
-	line := e.ctlCall("stat")
+	line := e.callControlEndpoint("stat")
 	for _, m := range wireCounter.FindAllStringSubmatch(line, -1) {
 		n, _ := strconv.ParseInt(m[3], 10, 64)
 		if m[1] == "cin" {
@@ -262,8 +262,8 @@ func (e *env) netStat() (in, out int64) {
 
 var wireCounter = regexp.MustCompile(`(cin|cout)=(\d+)/(\d+)`)
 
-func (e *env) ctlCall(action string) string {
-	resp, err := http.Get(e.ctl + "/do?a=" + action)
+func (e *env) callControlEndpoint(action string) string {
+	resp, err := http.Get(e.controlAddress + "/do?a=" + action)
 	if err != nil {
 		log.Fatal(err)
 	}

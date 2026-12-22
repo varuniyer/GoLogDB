@@ -17,11 +17,11 @@ A backup holds every commit that the store acknowledged before the read began (s
 ## Commands
 
 ```
-gologdb backup -data /var/lib/gologdb -to /srv/backups/2026-12-21
+gologdb backup -data-directory /var/lib/gologdb -to /srv/backups/2026-12-21
 gologdb verify /srv/backups/2026-12-21
 ```
 
-`backup` takes the store's directory in `-data` and an existing empty directory in `-to`. It runs beside a server that has the store open and beside a stopped server, and it reads the file system alone, so it needs the user that owns the segment (the segment's mode is 0600) or root. On success it prints one line to standard output, and `verify` prints the same line for a backup directory, so an operator compares the two after a transfer:
+`backup` takes the store's directory in `-data-directory` and an existing empty directory in `-to`. It runs beside a server that has the store open and beside a stopped server, and it reads the file system alone, so it needs the user that owns the segment (the segment's mode is 0600) or root. On success it prints one line to standard output, and `verify` prints the same line for a backup directory, so an operator compares the two after a transfer:
 
 ```
 segment <number>, sequence <number>, <number> bytes, sha256 <64 hex digits>
@@ -31,7 +31,7 @@ The command syncs the backup's file and `-to`, so the operator syncs the parent 
 
 ## Restore
 
-A backup holds only the segment, so the first open of a restored directory replays it whole, and its close writes an index file. A restore is a copy of the backup's file, with its name unchanged, into an empty directory that becomes a server's `-data` directory. The server verifies every checksum when it opens the directory (see [Log Format and Replay](format.md)). A server that opens the backup directory itself appends its commits to the backup, so the restore copies first. The project credentials return with the data. The administrative password hash file and the TLS files lie outside the store, so each needs a backup of its own.
+A backup holds only the segment, so the first open of a restored directory replays it whole, and its close writes an index file. A restore is a copy of the backup's file, with its name unchanged, into an empty directory that becomes a server's `-data-directory` directory. The server verifies every checksum when it opens the directory (see [Log Format and Replay](format.md)). A server that opens the backup directory itself appends its commits to the backup, so the restore copies first. The project credentials return with the data. The administrative password hash file and the TLS files lie outside the store, so each needs a backup of its own.
 
 ## What a Backup Contains
 

@@ -3,20 +3,20 @@
 `gologdb` serves one store's directory, which exists before the server starts:
 
 ```
-gologdb -data /var/lib/gologdb -admin-password-hash admin-password-hash -certificate certificate.pem -key key.pem -listen 192.0.2.1:7001
+gologdb -data-directory /var/lib/gologdb -admin-password-hash admin-password-hash -certificate certificate.pem -key key.pem -listen 192.0.2.1:7001
 ```
 
 | Flag | Meaning |
 | --- | --- |
-| `-data` | The directory of the store (see [Log Format and Replay](format.md)). |
+| `-data-directory` | The directory of the store (see [Log Format and Replay](format.md)). |
 | `-admin-password-hash` | The file that holds the administrative password's hash (see [Credentials](credentials.md)). |
 | `-admin-networks` | The networks from which the administrative credential logs in, as prefixes with commas between them. The default is `127.0.0.0/8,::1/128`. |
 | `-listen` | The address that the server listens on. The default is `127.0.0.1:7001`. |
 | `-certificate` and `-key` | The files that hold the TLS certificate chain and its private key in PEM. |
-| `-follow`, `-follow-name`, `-follow-password-file`, and `-follow-ca` | The server follows the primary at the host and port that `-follow` names, which `-follow-password-file` and `-follow-name` log in to, trusting the certificates in `-follow-ca` (see [Replication](replication.md)). |
+| `-follow`, `-follow-name`, `-follow-password-file`, and `-follow-certificate-authority-file` | The server follows the primary at the host and port that `-follow` names, which `-follow-password-file` and `-follow-name` log in to, trusting the certificates in `-follow-certificate-authority-file` (see [Replication](replication.md)). |
 | `-compress-minimum-bytes` and `-compression-level` | The server compresses each value of at least that many bytes, 256 by default, with deflate at that level, from 1 to 9 and 5 by default (see [Compression](#compression)). |
-| `-index-sync-bytes` and `-index-rewrite-ratio` | The sync bytes, at least 1, and the rewrite ratio, at least 0, of the trigger that writes an index file (see [Index File](format.md#index-file)). |
-| `-no-index-log` | The server replays the whole segment at its start and ignores every index file. |
+| `-index-file-after-bytes` and `-index-file-rewrite-ratio` | The after bytes, at least 1, and the rewrite ratio, at least 0, of the trigger that writes an index file (see [Index File](format.md#index-file)). |
+| `-no-index-file` | The server replays the whole segment at its start and ignores every index file. |
 | `-synchronous-followers` and `-synchronous-timeout` | The primary answers a write after that many followers hold it, and answers the status Unconfirmed after the timeout, 10 seconds by default. The first needs `-replication-password-hash` (see [Replication](replication.md#synchronous-mode)). |
 | `-follow-synchronous` | The follower sends operation 21 in place of operation 20, which tells the primary the sequence number of the log that the follower has synced, so the primary counts the follower for the writes that wait for followers (see [Replication](replication.md)). It needs `-follow`. |
 | `-replication-password-hash` and `-replication-networks` | The file that holds the replication credential's password hash, and the networks from which it logs in, as prefixes with commas between them. The default is `127.0.0.0/8,::1/128`. A server admits followers only when it has the hash (see [Replication](replication.md)). |
@@ -41,5 +41,5 @@ After each commit the goroutine compacts the log when the compaction is due (see
 
 ## Commands
 
-`gologdb backup -data DIRECTORY -to DIRECTORY` writes a backup of a store's directory into an empty directory, and `gologdb verify DIRECTORY` checks a backup (see [Backup](backup.md)). `gologdb verify -index DIRECTORY` also loads the directory's index file, replays the whole segment, and fails unless the two states are equal. `gologdb rebuild-index DIRECTORY` replays the segment of a directory that no server has open and writes a new index file. `gologdb hash` prints a password hash (see [Credentials](credentials.md)), and `gologdb promote -data DIRECTORY` makes a stopped follower's directory a primary's (see [Replication](replication.md)).
+`gologdb backup -data-directory DIRECTORY -to DIRECTORY` writes a backup of a store's directory into an empty directory, and `gologdb verify DIRECTORY` checks a backup (see [Backup](backup.md)). `gologdb verify -index DIRECTORY` also loads the directory's index file, replays the whole segment, and fails unless the two states are equal. `gologdb rebuild-index DIRECTORY` replays the segment of a directory that no server has open and writes a new index file. `gologdb hash` prints a password hash (see [Credentials](credentials.md)), and `gologdb promote -data-directory DIRECTORY` makes a stopped follower's directory a primary's (see [Replication](replication.md)).
 

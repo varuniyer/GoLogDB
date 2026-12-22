@@ -80,7 +80,7 @@ func TestTheBinaryTakesTheCompressionFlags(t *testing.T) {
 		t.Fatal(err)
 	}
 	data := filepath.Join(directory, "data")
-	process, address := runBinary(t, built, "-data", data, "-admin-password-hash", hashFile, "-compress-minimum-bytes", "100", "-compression-level", "9")
+	process, address := runBinary(t, built, "-data-directory", data, "-admin-password-hash", hashFile, "-compress-minimum-bytes", "100", "-compression-level", "9")
 	login(t, address, nil, adminName, adminPassword).must(t, statusOK, setCredentialRequest("one", "one password"))
 	c := login(t, address, nil, "one", "one password")
 	value := strings.Repeat("0123456789", 20000)
@@ -99,7 +99,7 @@ func TestTheBinaryTakesTheCompressionFlags(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, flags := range [][]string{{"-compression-level", "0"}, {"-compression-level", "10"}, {"-compress-minimum-bytes", "-1"}} {
-		refused, err := exec.Command(built, append([]string{"-data", filepath.Join(directory, "refused"), "-admin-password-hash", hashFile}, flags...)...).CombinedOutput()
+		refused, err := exec.Command(built, append([]string{"-data-directory", filepath.Join(directory, "refused"), "-admin-password-hash", hashFile}, flags...)...).CombinedOutput()
 		if err == nil || !strings.Contains(string(refused), "compression takes") {
 			t.Errorf("the server with %v ended with %v and printed %q", flags, err, refused)
 		}

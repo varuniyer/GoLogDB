@@ -40,7 +40,7 @@ func checkDirectoryRole(data string, following bool) error {
 			return fmt.Errorf("%s holds %q, and a follower's role file holds %q", filepath.Join(data, roleFile), held, roleText)
 		}
 		if !following {
-			return fmt.Errorf("%s is a follower's directory, so start the server with -follow, or run \"gologdb promote -data %s\" to make it a primary's", data, data)
+			return fmt.Errorf("%s is a follower's directory, so start the server with -follow, or run \"gologdb promote -data-directory %s\" to make it a primary's", data, data)
 		}
 		return nil
 	}
@@ -87,10 +87,10 @@ func promoteRefusals(state synchronousState, found bool, sequence uint64, primar
 	return reasons
 }
 
-// promoteCommand runs only while no server has the directory open, as the command's -data flag states.
+// promoteCommand runs only while no server has the directory open, as the command's -data-directory flag states.
 func promoteCommand(arguments []string) {
 	flags := flag.NewFlagSet("promote", flag.ExitOnError)
-	data := flags.String("data", "", "The follower's data directory, which no server has open.")
+	data := flags.String("data-directory", "", "The follower's data directory, which no server has open.")
 	acceptLoss := flags.Bool("accept-loss", false, "Promote although the checks below find that an acknowledged write may be lost.")
 	primarySequence := flags.String("primary-sequence", "", "The old primary's sequence number, which the follower must hold.")
 	primaryData := flags.String("primary-data", "", "The old primary's directory, whose sequence number gologdb verify prints.")
@@ -199,25 +199,25 @@ type follower struct {
 }
 
 // newFollower makes the follower of a primary at address. A host outside the loopback addresses needs TLS, and
-// followCA names the file of the primary's certificate authority, which stands in for the system's.
-func newFollower(s *server, opened *store.Store, address, name, password, followCA string) (*follower, error) {
+// followCertificateAuthorityFile names the file of the primary's certificate authority, which stands in for the system's.
+func newFollower(s *server, opened *store.Store, address, name, password, followCertificateAuthorityFile string) (*follower, error) {
 	host, _, err := net.SplitHostPort(address)
 	if err != nil {
 		return nil, err
 	}
 	f := &follower{server: s, store: opened, address: address, name: name, password: password}
-	if ip, err := netip.ParseAddr(host); err == nil && ip.IsLoopback() && followCA == "" {
+	if ip, err := netip.ParseAddr(host); err == nil && ip.IsLoopback() && followCertificateAuthorityFile == "" {
 		return f, nil
 	}
 	f.encryption = &tls.Config{ServerName: host}
-	if followCA != "" {
-		pem, err := os.ReadFile(followCA)
+	if followCertificateAuthorityFile != "" {
+		pem, err := os.ReadFile(followCertificateAuthorityFile)
 		if err != nil {
 			return nil, err
 		}
 		f.encryption.RootCAs = x509.NewCertPool()
 		if !f.encryption.RootCAs.AppendCertsFromPEM(pem) {
-			return nil, fmt.Errorf("%s holds no certificate in PEM", followCA)
+			return nil, fmt.Errorf("%s holds no certificate in PEM", followCertificateAuthorityFile)
 		}
 	}
 	return f, nil

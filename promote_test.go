@@ -78,13 +78,13 @@ func TestPromoteTakesTheSequencesThatItIsGiven(t *testing.T) {
 		"the loss accepted":           {"1 1 1 0\n", []string{"-accept-loss"}, true},
 	} {
 		directory := follower(c.state)
-		_, logged, status := run(t, built, append([]string{"promote", "-data", directory}, c.arguments...)...)
+		_, logged, status := run(t, built, append([]string{"promote", "-data-directory", directory}, c.arguments...)...)
 		_, err := os.Stat(filepath.Join(directory, roleFile))
 		if promoted := status == 0 && err != nil; promoted != c.promoted || (!c.promoted && (status == 0 || !strings.Contains(logged, "-accept-loss"))) {
 			t.Errorf("%s: promoted %v, want %v, status %d, log %q", name, promoted, c.promoted, status, logged)
 		}
 	}
-	if _, logged, status := run(t, built, "promote", "-data", follower("2 1 1 0\n"), "-primary-sequence", "1", "-primary-data", committed); status != 2 {
+	if _, logged, status := run(t, built, "promote", "-data-directory", follower("2 1 1 0\n"), "-primary-sequence", "1", "-primary-data", committed); status != 2 {
 		t.Errorf("both primary flags ended with status %d and %q", status, logged)
 	}
 }

@@ -9,11 +9,11 @@ R=$3
 M=/dev/shm/readbuffers-$round
 PORT=7012 DEBUG=127.0.0.1:6072
 rm -rf $M; mkdir -p $M $R/r$round
-setsid taskset -c 0 env GOLOGDB_DEBUG=$DEBUG $R/gologdb -data $M -admin-password-hash $B/adminhash -listen 127.0.0.1:$PORT > $R/r$round/server.log 2>&1 < /dev/null &
+setsid taskset -c 0 env GOLOGDB_DEBUG=$DEBUG $R/gologdb -data-directory $M -admin-password-hash $B/adminhash -listen 127.0.0.1:$PORT > $R/r$round/server.log 2>&1 < /dev/null &
 for _ in $(seq 100); do (exec 3<>/dev/tcp/127.0.0.1/$PORT) 2>/dev/null && break; sleep 0.2; done
-pid=$(pgrep -f -- "-data $M" | head -1)
-$B/bin/gladmin -addr 127.0.0.1:$PORT -admin-password-file $B/adminpw -password-file $B/pub/projpw || { say "E The project credential of the read buffers run $round could not be set."; kill $pid; exit 1; }
-PROPS=(-p gologdb.addr=127.0.0.1:$PORT -p gologdb.password_file=$B/pub/projpw)
+pid=$(pgrep -f -- "-data-directory $M" | head -1)
+$B/bin/gladmin -address 127.0.0.1:$PORT -admin-password-file $B/adminpw -password-file $B/pub/projpw || { say "E The project credential of the read buffers run $round could not be set."; kill $pid; exit 1; }
+PROPS=(-p gologdb.address=127.0.0.1:$PORT -p gologdb.password_file=$B/pub/projpw)
 PLAIN=(-p writeallfields=true -p maxscanlength=100 --interval 100000)
 lg=(taskset -c 1-3)
 mem() { curl -s "http://$DEBUG/mem" > $R/r$round/mem.$1.json; }

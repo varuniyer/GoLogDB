@@ -17,10 +17,10 @@ import (
 )
 
 type db struct {
-	addr, name, password string
-	tls                  *tls.Config
-	fieldCount           int
-	r                    *util.RowCodec
+	address, name, password string
+	tls                     *tls.Config
+	fieldCount              int
+	r                       *util.RowCodec
 }
 
 type creator struct{}
@@ -28,11 +28,11 @@ type creator struct{}
 type connKey struct{}
 
 func (creator) Create(p *properties.Properties) (ycsb.DB, error) {
-	d := &db{addr: p.GetString("gologdb.addr", "127.0.0.1:7001"), name: p.GetString("gologdb.name", "ycsb"),
+	d := &db{address: p.GetString("gologdb.address", "127.0.0.1:7001"), name: p.GetString("gologdb.name", "ycsb"),
 		fieldCount: int(p.GetInt64(prop.FieldCount, prop.FieldCountDefault)), r: util.NewRowCodec(p)}
-	if ca := p.GetString("gologdb.ca", ""); ca != "" {
+	if certificateAuthorityFile := p.GetString("gologdb.certificate_authority_file", ""); certificateAuthorityFile != "" {
 		var err error
-		if d.tls, err = client.TLSConfig(ca); err != nil {
+		if d.tls, err = client.TLSConfig(certificateAuthorityFile); err != nil {
 			return nil, err
 		}
 	}
@@ -44,7 +44,7 @@ func (creator) Create(p *properties.Properties) (ycsb.DB, error) {
 		d.password = string(password)
 	}
 	// The first login of a credential derives a key, so one login completes before the threads' logins.
-	c, err := client.Dial(d.addr, d.tls, d.name, d.password)
+	c, err := client.Dial(d.address, d.tls, d.name, d.password)
 	if err != nil {
 		return nil, err
 	}
@@ -54,7 +54,7 @@ func (creator) Create(p *properties.Properties) (ycsb.DB, error) {
 func (d *db) Close() error { return nil }
 
 func (d *db) InitThread(ctx context.Context, _ int, _ int) context.Context {
-	c, err := client.Dial(d.addr, d.tls, d.name, d.password)
+	c, err := client.Dial(d.address, d.tls, d.name, d.password)
 	if err != nil {
 		panic(err)
 	}

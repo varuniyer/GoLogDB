@@ -31,13 +31,13 @@ func TestTheBinariesAcknowledgeAWriteOnlyOnceTheFollowerHoldsIt(t *testing.T) {
 	adminFile, replicationFile, passwordFile := write("admin-hash", adminHash), write("replication-hash", replicationHash), write("password", replicationPassword+"\n")
 	_, clientSide := newCertificate(t, directory)
 	certificate := filepath.Join(directory, "certificate.pem")
-	primary, primaryAddress := runBinary(t, built, "-data", filepath.Join(directory, "primary"), "-admin-password-hash", adminFile,
+	primary, primaryAddress := runBinary(t, built, "-data-directory", filepath.Join(directory, "primary"), "-admin-password-hash", adminFile,
 		"-certificate", certificate, "-key", filepath.Join(directory, "key.pem"), "-replication-password-hash", replicationFile, "-synchronous-followers", "1")
 	admin := login(t, primaryAddress, clientSide, adminName, adminPassword)
 	admin.must(t, statusTooFewFollowers, setCredentialRequest("one", "one password"))
 	followerDirectory := filepath.Join(directory, "follower")
-	following, _ := runBinary(t, built, "-data", followerDirectory, "-admin-password-hash", adminFile, "-follow", primaryAddress,
-		"-follow-password-file", passwordFile, "-follow-ca", certificate, "-follow-synchronous")
+	following, _ := runBinary(t, built, "-data-directory", followerDirectory, "-admin-password-hash", adminFile, "-follow", primaryAddress,
+		"-follow-password-file", passwordFile, "-follow-certificate-authority-file", certificate, "-follow-synchronous")
 	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(50 * time.Millisecond) {
 		if reply, err := admin.call(setCredentialRequest("one", "one password")); err == nil && reply[0] == statusOK {
 			break
@@ -63,10 +63,10 @@ func TestTheBinariesAcknowledgeAWriteOnlyOnceTheFollowerHoldsIt(t *testing.T) {
 	primary.Wait()
 	following.Process.Kill()
 	following.Wait()
-	if printed, logged, status := run(t, built, "promote", "-data", followerDirectory); status != 0 {
+	if printed, logged, status := run(t, built, "promote", "-data-directory", followerDirectory); status != 0 {
 		t.Fatalf("promote printed %q and logged %q with status %d", printed, logged, status)
 	}
-	_, promoted := runBinary(t, built, "-data", followerDirectory, "-admin-password-hash", adminFile)
+	_, promoted := runBinary(t, built, "-data-directory", followerDirectory, "-admin-password-hash", adminFile)
 	reader := login(t, promoted, nil, "one", "one password")
 	if value, version, found := reader.get(t, "c"); !found || value != "value of c" || version != last {
 		t.Fatalf("the promoted server holds c as %q at %d, %v, and the last acknowledged write is %d", value, version, found, last)

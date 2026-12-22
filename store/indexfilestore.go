@@ -36,18 +36,18 @@ func indexSegment(entry string) (segment uint32, isIndex bool) {
 
 // These constants are the defaults of SetIndexFile.
 const (
-	DefaultIndexSyncBytes    = 64 << 20
-	DefaultIndexRewriteRatio = 1.0
+	DefaultIndexFileAfterBytes   = 64 << 20
+	DefaultIndexFileRewriteRatio = 1.0
 )
 
-// SetIndexFile sets the sync bytes and the rewrite ratio that the trigger in docs/format.md's Index File states.
-func (s *Store) SetIndexFile(syncBytes int64, rewriteRatio float64) error {
-	if syncBytes < 1 || rewriteRatio < 0 || math.IsNaN(rewriteRatio) || math.IsInf(rewriteRatio, 0) {
-		return errors.New("the index file takes sync bytes of at least 1 and a rewrite ratio of at least 0")
+// SetIndexFile sets the after bytes and the rewrite ratio that the trigger in docs/format.md's Index File states.
+func (s *Store) SetIndexFile(afterBytes int64, rewriteRatio float64) error {
+	if afterBytes < 1 || rewriteRatio < 0 || math.IsNaN(rewriteRatio) || math.IsInf(rewriteRatio, 0) {
+		return errors.New("the index file takes after bytes of at least 1 and a rewrite ratio of at least 0")
 	}
 	s.writing.Lock()
 	defer s.writing.Unlock()
-	s.indexSyncBytes, s.indexRewriteRatio = syncBytes, rewriteRatio
+	s.indexFileAfterBytes, s.indexFileRewriteRatio = afterBytes, rewriteRatio
 	return nil
 }
 
@@ -140,7 +140,7 @@ func (s *Store) writeIndexIfDue() error {
 	if s.indexFailed {
 		base = s.indexFailedAt
 	}
-	if !s.useIndexFiles || s.failed != nil || s.size-base < max(s.indexSyncBytes, int64(s.indexRewriteRatio*float64(s.indexSize))) {
+	if !s.useIndexFiles || s.failed != nil || s.size-base < max(s.indexFileAfterBytes, int64(s.indexFileRewriteRatio*float64(s.indexSize))) {
 		return nil
 	}
 	err := s.replaceIndexFile()

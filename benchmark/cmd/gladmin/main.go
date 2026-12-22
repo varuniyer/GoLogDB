@@ -11,8 +11,8 @@ import (
 )
 
 func main() {
-	addr := flag.String("addr", "127.0.0.1:7001", "")
-	ca := flag.String("ca", "", "")
+	address := flag.String("address", "127.0.0.1:7001", "")
+	certificateAuthorityFile := flag.String("certificate-authority-file", "", "")
 	adminFile := flag.String("admin-password-file", "", "")
 	name := flag.String("name", "ycsb", "")
 	passwordFile := flag.String("password-file", "", "")
@@ -26,12 +26,12 @@ func main() {
 		log.Fatal(err)
 	}
 	var cfg *tls.Config
-	if *ca != "" {
-		if cfg, err = client.TLSConfig(*ca); err != nil {
+	if *certificateAuthorityFile != "" {
+		if cfg, err = client.TLSConfig(*certificateAuthorityFile); err != nil {
 			log.Fatal(err)
 		}
 	}
-	c, err := client.Dial(*addr, cfg, "admin", string(admin))
+	c, err := client.Dial(*address, cfg, "admin", string(admin))
 	if err != nil {
 		log.Fatal(err)
 	}

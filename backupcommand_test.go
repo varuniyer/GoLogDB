@@ -50,7 +50,7 @@ func TestBackupCommandBesideAWritingServer(t *testing.T) {
 	}
 	data := filepath.Join(directory, "data")
 	// The values' size grows the log to a compaction only while the server stores them raw.
-	_, address := runBinary(t, built, "-data", data, "-admin-password-hash", hashFile, "-compress-minimum-bytes", "1000000")
+	_, address := runBinary(t, built, "-data-directory", data, "-admin-password-hash", hashFile, "-compress-minimum-bytes", "1000000")
 	login(t, address, nil, adminName, adminPassword).must(t, statusOK, setCredentialRequest("one", "one password"))
 	const clients, interval = 8, 700
 	type put struct{ number, version uint64 }
@@ -95,7 +95,7 @@ func TestBackupCommandBesideAWritingServer(t *testing.T) {
 		if err := os.Mkdir(to, 0o700); err != nil {
 			t.Fatal(err)
 		}
-		printed, logged, status := run(t, built, "backup", "-data", data, "-to", to)
+		printed, logged, status := run(t, built, "backup", "-data-directory", data, "-to", to)
 		fields := summaryLine.FindStringSubmatch(printed)
 		if status != 0 || logged != "" || fields == nil {
 			t.Fatalf("backup %d exited with %d, printed %q, and logged %q", round, status, printed, logged)
@@ -125,7 +125,7 @@ func TestBackupCommandBesideAWritingServer(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(restored, name), copied, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		second, secondAddress := runBinary(t, built, "-data", restored, "-admin-password-hash", hashFile)
+		second, secondAddress := runBinary(t, built, "-data-directory", restored, "-admin-password-hash", hashFile)
 		check := login(t, secondAddress, nil, "one", "one password")
 		mu.Lock()
 		for client := range clients {
@@ -180,7 +180,7 @@ func TestBackupAndVerifyCommandsRefuse(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	printed, logged, status := run(t, built, "backup", "-data", data, "-to", first)
+	printed, logged, status := run(t, built, "backup", "-data-directory", data, "-to", first)
 	if fields := summaryLine.FindStringSubmatch(printed); status != 0 || logged != "" || fields == nil || fields[2] != "3" {
 		t.Fatalf("a backup of a store that stays open exited with %d, printed %q, and logged %q", status, printed, logged)
 	}
@@ -202,14 +202,14 @@ func TestBackupAndVerifyCommandsRefuse(t *testing.T) {
 		arguments []string
 		status    int
 	}{
-		"a backup into a directory that holds a file": {[]string{"backup", "-data", data, "-to", first}, 1},
-		"a backup into a missing directory":           {[]string{"backup", "-data", data, "-to", filepath.Join(directory, "missing")}, 1},
-		"a backup of a missing directory":             {[]string{"backup", "-data", filepath.Join(directory, "missing"), "-to", second}, 1},
+		"a backup into a directory that holds a file": {[]string{"backup", "-data-directory", data, "-to", first}, 1},
+		"a backup into a missing directory":           {[]string{"backup", "-data-directory", data, "-to", filepath.Join(directory, "missing")}, 1},
+		"a backup of a missing directory":             {[]string{"backup", "-data-directory", filepath.Join(directory, "missing"), "-to", second}, 1},
 		"a verify of a damaged backup":                {[]string{"verify", damaged}, 1},
 		"a verify of a truncated backup":              {[]string{"verify", truncated}, 1},
 		"a verify of an empty directory":              {[]string{"verify", second}, 1},
-		"a backup without -to":                        {[]string{"backup", "-data", data}, 2},
-		"a backup with an argument":                   {[]string{"backup", "-data", data, "-to", second, "more"}, 2},
+		"a backup without -to":                        {[]string{"backup", "-data-directory", data}, 2},
+		"a backup with an argument":                   {[]string{"backup", "-data-directory", data, "-to", second, "more"}, 2},
 		"a verify of two directories":                 {[]string{"verify", first, second}, 2},
 		"a verify without a directory":                {[]string{"verify"}, 2},
 	} {

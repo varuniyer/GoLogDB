@@ -13,9 +13,9 @@ import (
 	"gologdb/store"
 )
 
-// TestTheBinaryTakesTheIndexFlags runs the server with low sync bytes and a rewrite ratio of 0 until it writes an index file,
+// TestTheBinaryTakesTheIndexFlags runs the server with low after bytes and a rewrite ratio of 0 until it writes an index file,
 // stops it with SIGTERM, which writes a final one, and checks the directory with gologdb verify -index. A second server
-// that takes -no-index-log leaves no index file, and the server refuses 0 sync bytes and a negative ratio.
+// that takes -no-index-file leaves no index file, and the server refuses 0 after bytes and a negative ratio.
 func TestTheBinaryTakesTheIndexFlags(t *testing.T) {
 	built, directory := buildBinary(t), t.TempDir()
 	hash, err := hashPassword(adminPassword)
@@ -28,9 +28,9 @@ func TestTheBinaryTakesTheIndexFlags(t *testing.T) {
 	}
 	for _, ignoring := range []bool{false, true} {
 		data := filepath.Join(directory, fmt.Sprint("data", ignoring))
-		flags := []string{"-data", data, "-admin-password-hash", hashFile, "-index-sync-bytes", "500", "-index-rewrite-ratio", "0"}
+		flags := []string{"-data-directory", data, "-admin-password-hash", hashFile, "-index-file-after-bytes", "500", "-index-file-rewrite-ratio", "0"}
 		if ignoring {
-			flags = append(flags, "-no-index-log")
+			flags = append(flags, "-no-index-file")
 		}
 		process, address := runBinary(t, built, flags...)
 		login(t, address, nil, adminName, adminPassword).must(t, statusOK, setCredentialRequest("one", "one password"))
@@ -53,7 +53,7 @@ func TestTheBinaryTakesTheIndexFlags(t *testing.T) {
 		}
 		_, statErr := os.Stat(indexFile)
 		if (statErr == nil) == ignoring {
-			t.Errorf("with -no-index-log %v the index file's stat gave %v", ignoring, statErr)
+			t.Errorf("with -no-index-file %v the index file's stat gave %v", ignoring, statErr)
 		}
 		if !ignoring {
 			printed, logged, status := run(t, built, "verify", "-index", data)
@@ -62,8 +62,8 @@ func TestTheBinaryTakesTheIndexFlags(t *testing.T) {
 			}
 		}
 	}
-	for _, flags := range [][]string{{"-index-sync-bytes", "0"}, {"-index-rewrite-ratio", "-1"}} {
-		refused, err := exec.Command(built, append([]string{"-data", directory, "-admin-password-hash", hashFile}, flags...)...).CombinedOutput()
+	for _, flags := range [][]string{{"-index-file-after-bytes", "0"}, {"-index-file-rewrite-ratio", "-1"}} {
+		refused, err := exec.Command(built, append([]string{"-data-directory", directory, "-admin-password-hash", hashFile}, flags...)...).CombinedOutput()
 		if err == nil || !strings.Contains(string(refused), "the index file takes") {
 			t.Errorf("the server with %v ended with %v and printed %q", flags, err, refused)
 		}

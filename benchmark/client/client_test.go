@@ -108,12 +108,12 @@ func TestMultiGetCountTransactionLease(t *testing.T) {
 }
 
 func TestTLS(t *testing.T) {
-	addr, certificateFile := testserver.StartTLS(t)
+	address, certificateFile := testserver.StartTLS(t)
 	cfg, err := client.TLSConfig(certificateFile)
 	if err != nil {
 		t.Fatal(err)
 	}
-	c, err := client.Dial(addr, cfg, "ycsb", testserver.ProjectPassword)
+	c, err := client.Dial(address, cfg, "ycsb", testserver.ProjectPassword)
 	if err != nil {
 		t.Fatal(err)
 	}

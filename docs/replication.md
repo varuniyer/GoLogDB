@@ -13,18 +13,18 @@ The follower logs how far it lags the primary once a minute. It reconnects after
 The primary admits followers through the replication credential, whose hash `gologdb hash` prints (see [Credentials](credentials.md)):
 
 ```
-gologdb -data /var/lib/gologdb -admin-password-hash admin-password-hash -replication-password-hash replication-password-hash -replication-networks 192.0.2.0/24 -certificate certificate.pem -key key.pem -listen 192.0.2.1:7001
+gologdb -data-directory /var/lib/gologdb -admin-password-hash admin-password-hash -replication-password-hash replication-password-hash -replication-networks 192.0.2.0/24 -certificate certificate.pem -key key.pem -listen 192.0.2.1:7001
 ```
 
 The follower runs on an empty directory that exists before it starts, and it reads the replication password from a file whose mode is 0600 or tighter, so the password stays out of the command line and the environment (see [Server](server.md) for the flags):
 
 ```
-gologdb -data /var/lib/gologdb-follower -admin-password-hash admin-password-hash -follow 192.0.2.1:7001 -follow-password-file replication-password -follow-ca certificate.pem -listen 192.0.2.2:7001
+gologdb -data-directory /var/lib/gologdb-follower -admin-password-hash admin-password-hash -follow 192.0.2.1:7001 -follow-password-file replication-password -follow-certificate-authority-file certificate.pem -listen 192.0.2.2:7001
 ```
 
 With `-follow-synchronous` the follower sends operation 21 in place of operation 20, and it writes the state that the primary reports to `synchronous-state`.
 
-The follower connects over TLS and checks the primary's certificate against the host in `-follow`. A loopback address takes plain TCP unless `-follow-ca` is set. The project credentials of the follower are the primary's, which the follower loads from the stream.
+The follower connects over TLS and checks the primary's certificate against the host in `-follow`. A loopback address takes plain TCP unless `-follow-certificate-authority-file` is set. The project credentials of the follower are the primary's, which the follower loads from the stream.
 
 ## What the Stream Exposes
 
@@ -35,8 +35,8 @@ The stream holds the whole log, so a holder of the replication password reads ev
 The primary answers a write after at least N followers hold it when it runs with `-synchronous-followers N`. A follower holds a write once its append returned, which means that the follower synced the commit's record and the marker after it. The follower reports that position in each stream request under operation 21 (see [Protocol](protocol.md)), which a follower sends under `-follow-synchronous`. Followers that send operation 20 are copies that writes ignore.
 
 ```
-gologdb -data /var/lib/gologdb -admin-password-hash admin-password-hash -replication-password-hash replication-password-hash -synchronous-followers 1 -certificate certificate.pem -key key.pem -listen 192.0.2.1:7001
-gologdb -data /var/lib/gologdb-follower -admin-password-hash admin-password-hash -follow 192.0.2.1:7001 -follow-password-file replication-password -follow-ca certificate.pem -follow-synchronous -listen 192.0.2.2:7001
+gologdb -data-directory /var/lib/gologdb -admin-password-hash admin-password-hash -replication-password-hash replication-password-hash -synchronous-followers 1 -certificate certificate.pem -key key.pem -listen 192.0.2.1:7001
+gologdb -data-directory /var/lib/gologdb-follower -admin-password-hash admin-password-hash -follow 192.0.2.1:7001 -follow-password-file replication-password -follow-certificate-authority-file certificate.pem -follow-synchronous -listen 192.0.2.2:7001
 ```
 
 The guarantee covers acknowledged writes: every write that the primary answered with OK is on at least N followers when the answer leaves, and each follower holds it durably. A read on the primary returns the primary's committed state, which includes commits that the followers have yet to confirm, and a failover keeps the acknowledged writes.
@@ -67,10 +67,10 @@ A compaction of the primary writes a new segment, which a follower receives into
 
 A follower's first start writes the file `role` into its data directory. A server started without `-follow` refuses a directory that holds the file, and a server started with `-follow` refuses a directory that holds files and no role file. A primary's directory therefore stays a primary's until an operator promotes it.
 
-`gologdb promote -data DIRECTORY` removes the role file of a stopped follower, and the next start without `-follow` serves the directory as a primary:
+`gologdb promote -data-directory DIRECTORY` removes the role file of a stopped follower, and the next start without `-follow` serves the directory as a primary:
 
 ```
-gologdb promote -data /var/lib/gologdb-follower
+gologdb promote -data-directory /var/lib/gologdb-follower
 ```
 
 ## The Follower's Identity and State

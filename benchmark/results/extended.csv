@@ -1,4 +1,4 @@
-operation,way,threads,ops_per_s,p50_us,p99_us,sent,received,wire_in,wire_out,errors
+operation,variant,threads,ops_per_s,p50_us,p99_us,sent,received,wire_in,wire_out,errors
 batch,plain,1,66,15229,15573,1217,1155,1425,1363,0
 batch,plain,64,3469,17833,44239,1218,1156,1426,1364,0
 batch,extended,1,128,7808,8101,1184,1088,1288,1192,0

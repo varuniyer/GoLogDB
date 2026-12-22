@@ -301,7 +301,7 @@ func TestIndexFileNamesAreSegmentNumbers(t *testing.T) {
 }
 
 // TestIndexFileIsDueAfterEnoughGrowth lowers the thresholds and requires an index file once the log has grown by the
-// sync bytes and by the rewrite ratio times the index file's size, and none while the store ignores the index.
+// after bytes and by the rewrite ratio times the index file's size, and none while the store ignores the index.
 func TestIndexFileIsDueAfterEnoughGrowth(t *testing.T) {
 	memory := newMemFS(nil)
 	s, err := openOn(memory, "d")
@@ -309,7 +309,7 @@ func TestIndexFileIsDueAfterEnoughGrowth(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := s.SetIndexFile(0, 1); err == nil {
-		t.Error("sync bytes of 0 were accepted")
+		t.Error("after bytes of 0 were accepted")
 	}
 	if err := s.SetIndexFile(100, -1); err == nil {
 		t.Error("a negative ratio was accepted")

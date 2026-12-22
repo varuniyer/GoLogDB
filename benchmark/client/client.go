@@ -39,14 +39,14 @@ func (c countingConn) Write(p []byte) (int, error) {
 }
 
 // TLSConfig trusts the certificates of one PEM file alone.
-func TLSConfig(caFile string) (*tls.Config, error) {
-	pem, err := os.ReadFile(caFile)
+func TLSConfig(certificateAuthorityFile string) (*tls.Config, error) {
+	pem, err := os.ReadFile(certificateAuthorityFile)
 	if err != nil {
 		return nil, err
 	}
 	pool := x509.NewCertPool()
 	if !pool.AppendCertsFromPEM(pem) {
-		return nil, errors.New("no certificate in " + caFile)
+		return nil, errors.New("no certificate in " + certificateAuthorityFile)
 	}
 	return &tls.Config{RootCAs: pool}, nil
 }
@@ -60,13 +60,13 @@ type Conn struct {
 }
 
 // Dial connects, inside TLS when cfg is set, and logs in.
-func Dial(addr string, cfg *tls.Config, name, password string) (*Conn, error) {
-	return DialCounting(addr, cfg, name, password, nil)
+func Dial(address string, cfg *tls.Config, name, password string) (*Conn, error) {
+	return DialCounting(address, cfg, name, password, nil)
 }
 
 // DialCounting is Dial with counts, which sees the bytes of the connection below TLS.
-func DialCounting(addr string, cfg *tls.Config, name, password string, counts *Counts) (*Conn, error) {
-	raw, err := net.Dial("tcp", addr)
+func DialCounting(address string, cfg *tls.Config, name, password string, counts *Counts) (*Conn, error) {
+	raw, err := net.Dial("tcp", address)
 	if err != nil {
 		return nil, err
 	}
@@ -75,7 +75,7 @@ func DialCounting(addr string, cfg *tls.Config, name, password string, counts *C
 		c = CountConn(raw, counts)
 	}
 	if cfg != nil {
-		host, _, err := net.SplitHostPort(addr)
+		host, _, err := net.SplitHostPort(address)
 		if err != nil {
 			c.Close()
 			return nil, err

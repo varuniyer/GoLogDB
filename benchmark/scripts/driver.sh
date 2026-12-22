@@ -22,7 +22,7 @@ say "I $TAG The server reports $(ctl info)."
 begin() {
 	local store=$1
 	case $store in
-	gologdb-tls) DB=gologdb; PROPS=(-p gologdb.addr=$SERVER_IP:7001 -p gologdb.ca=$B/ca-$NAME.pem -p gologdb.password_file=$B/projpw-$NAME) ;;
+	gologdb-tls) DB=gologdb; PROPS=(-p gologdb.address=$SERVER_IP:7001 -p gologdb.certificate_authority_file=$B/ca-$NAME.pem -p gologdb.password_file=$B/projpw-$NAME) ;;
 	valkey-*) DB=redis; PROPS=(-p redis.addr=$SERVER_IP:6379 -p redis.tls_ca=$B/ca-$NAME.pem) ;;
 	etcd) DB=etcd; PROPS=(-p etcd.endpoints=https://$SERVER_IP:2379 -p etcd.cacert_file=$B/ca-$NAME.pem -p etcd.cert_file=$B/server-$NAME.pem -p etcd.key_file=$B/server-$NAME.key) ;;
 	esac
@@ -33,7 +33,7 @@ begin() {
 	say "D $TAG:$store holds the loaded records and reports $(sstat)."
 }
 
-T=(-addr $SERVER_IP:7001 -ca $B/ca-$NAME.pem -password-file $B/projpw-$NAME -ctl $CTL -secs ${T2SECS:-15})
+T=(-address $SERVER_IP:7001 -certificate-authority-file $B/ca-$NAME.pem -password-file $B/projpw-$NAME -control-address $CTL -seconds ${T2SECS:-15})
 for plan in ${PLAN//_/ }; do
 case $plan in
 item1)
@@ -67,14 +67,14 @@ sync)
 		for mode in asynchronous synchronous; do
 			if [ $mode = asynchronous ]; then start=(gologdb-tls); else start=(gologdb-sync $FOLLOWER); fi
 			ctl start "${start[@]}" > $OUT/sync.start.txt || { say "E $TAG:$mode start failed: $(tail -3 $OUT/sync.start.txt | tr '\n' ' ')"; ctl stop > /dev/null; exit 1; }
-			$B/bin/syncwrites -addr $SERVER_IP:7001 -ca $B/ca-$NAME.pem -password-file $B/projpw-$NAME -secs ${SYNCSECS:-10} -label "$mode r$round" 2>&1 | while read -r l; do say "$TAG $l"; done
+			$B/bin/syncwrites -address $SERVER_IP:7001 -certificate-authority-file $B/ca-$NAME.pem -password-file $B/projpw-$NAME -seconds ${SYNCSECS:-10} -label "$mode r$round" 2>&1 | while read -r l; do say "$TAG $l"; done
 			ctl stop > /dev/null
 		done
 	done ;;
 extended)
 	ctl start gologdb-tls > /dev/null || exit 1
 	$B/bin/extended -mode load "${T[@]}" | while read -r l; do say "$TAG $l"; done
-	$B/bin/extended -ways extended,plain "${T[@]}" 2>&1 | while read -r l; do say "$TAG $l"; done
+	$B/bin/extended -variants extended,plain "${T[@]}" 2>&1 | while read -r l; do say "$TAG $l"; done
 	say "D $TAG:gologdb-tls ended with $(ctl stop)." ;;
 esac
 done

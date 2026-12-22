@@ -11,7 +11,7 @@ import (
 
 func backupCommand(arguments []string) {
 	flags := flag.NewFlagSet("backup", flag.ExitOnError)
-	data := flags.String("data", "", "The server keeps the store in this directory.")
+	data := flags.String("data-directory", "", "The server keeps the store in this directory.")
 	to := flags.String("to", "", "The backup goes into this existing empty directory.")
 	flags.Parse(arguments)
 	if *data == "" || *to == "" || flags.NArg() > 0 {

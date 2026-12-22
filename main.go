@@ -106,7 +106,7 @@ func main() {
 		promoteCommand(os.Args[2:])
 		return
 	}
-	data := flag.String("data", "", "The server keeps the store in this directory.")
+	data := flag.String("data-directory", "", "The server keeps the store in this directory.")
 	listen := flag.String("listen", "127.0.0.1:7001", "The server listens on this address.")
 	certificateFile := flag.String("certificate", "", "This file holds the TLS certificate chain in PEM.")
 	keyFile := flag.String("key", "", "This file holds the certificate's private key in PEM.")
@@ -117,15 +117,15 @@ func main() {
 	follow := flag.String("follow", "", "The server follows the primary at this host and port, and answers every write with the status Follower.")
 	followName := flag.String("follow-name", replicationName, "The follower logs in to the primary with this credential name.")
 	followPasswordFile := flag.String("follow-password-file", "", "This file holds the follower's password in its first line, and its mode grants access to its owner alone.")
-	followCA := flag.String("follow-ca", "", "This file holds the certificates in PEM that the follower trusts for the primary, in place of the system's.")
+	followCertificateAuthorityFile := flag.String("follow-certificate-authority-file", "", "This file holds the certificates in PEM that the follower trusts for the primary, in place of the system's.")
 	synchronousFollowers := flag.Int("synchronous-followers", 0, "The primary answers a write only after this many followers hold it, at least 1, and it answers the status Too Few Followers while fewer are in sync.")
 	synchronousTimeout := flag.Duration("synchronous-timeout", defaultSynchronousTimeout, "The primary answers the status Unconfirmed to a committed write when fewer than the required followers confirm it within this time.")
 	followSynchronous := flag.Bool("follow-synchronous", false, "The follower tells the primary which sequence number it has synced, so the primary counts it for the writes that wait for followers.")
 	compressMinimum := flag.Int("compress-minimum-bytes", 256, "The server compresses each value of at least this many bytes when it commits it.")
 	compressionLevel := flag.Int("compression-level", 5, "The server compresses values with deflate at this level, from 1 to 9.")
-	indexSyncBytes := flag.Int64("index-sync-bytes", store.DefaultIndexSyncBytes, "The sync bytes of the trigger that writes an index file, at least 1.")
-	indexRewriteRatio := flag.Float64("index-rewrite-ratio", store.DefaultIndexRewriteRatio, "The rewrite ratio of that trigger, at least 0.")
-	noIndexLog := flag.Bool("no-index-log", false, "The server replays the whole segment at its start and ignores every index file.")
+	indexFileAfterBytes := flag.Int64("index-file-after-bytes", store.DefaultIndexFileAfterBytes, "The after bytes of the trigger that writes an index file, at least 1.")
+	indexFileRewriteRatio := flag.Float64("index-file-rewrite-ratio", store.DefaultIndexFileRewriteRatio, "The rewrite ratio of that trigger, at least 0.")
+	noIndexFile := flag.Bool("no-index-file", false, "The server replays the whole segment at its start and ignores every index file.")
 	flag.Parse()
 	following := *follow != ""
 	waiting, timeoutSet := false, false
@@ -133,7 +133,7 @@ func main() {
 		waiting, timeoutSet = waiting || set.Name == "synchronous-followers", timeoutSet || set.Name == "synchronous-timeout"
 	})
 	if *data == "" || *adminHashFile == "" || (*certificateFile == "") != (*keyFile == "") || following != (*followPasswordFile != "") ||
-		!following && (*followCA != "" || *followName != replicationName || *followSynchronous) || following && *replicationHashFile != "" ||
+		!following && (*followCertificateAuthorityFile != "" || *followName != replicationName || *followSynchronous) || following && *replicationHashFile != "" ||
 		waiting && *synchronousFollowers < 1 || waiting && (following || *replicationHashFile == "") || timeoutSet && (!waiting || *synchronousTimeout <= 0) {
 		flag.Usage()
 		os.Exit(2)
@@ -188,14 +188,14 @@ func main() {
 		log.Fatal(err)
 	}
 	open := store.Open
-	if *noIndexLog {
+	if *noIndexFile {
 		open = store.OpenWithoutIndexFile
 	}
 	opened, err := open(*data)
 	if err != nil {
 		log.Fatal(err)
 	}
-	if err := opened.SetIndexFile(*indexSyncBytes, *indexRewriteRatio); err != nil {
+	if err := opened.SetIndexFile(*indexFileAfterBytes, *indexFileRewriteRatio); err != nil {
 		log.Fatal(err)
 	}
 	if err := opened.SetCompression(*compressMinimum, *compressionLevel); err != nil {
@@ -236,7 +236,7 @@ func main() {
 	log.Printf("gologdb serves %s on %s.", *data, listener.Addr())
 	if following {
 		s.follower = true
-		f, err := newFollower(s, opened, *follow, *followName, password, *followCA)
+		f, err := newFollower(s, opened, *follow, *followName, password, *followCertificateAuthorityFile)
 		if err != nil {
 			log.Fatal(err)
 		}

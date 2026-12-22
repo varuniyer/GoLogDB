@@ -53,7 +53,7 @@ func writer(directory, backups string) {
 		fmt.Fprintln(os.Stderr, "The writer's read failed:", err)
 		os.Exit(3)
 	}
-	// A small sync-bytes setting makes the commit loop write index files, which the power cuts reach.
+	// A small after-bytes setting makes the commit loop write index files, which the power cuts reach.
 	if err := s.SetIndexFile(32<<10, 0); err != nil {
 		fmt.Fprintln(os.Stderr, "The writer's index settings failed:", err)
 		os.Exit(3)

@@ -149,9 +149,9 @@ A run of 8,000 updates from 16 threads made 0.12 syncs per update for gologdb an
 
 ## Extended Operations
 
-The basic operations are get, put, delete, and an ordered scan, and the extended operations are every other operation of gologdb. The extended runs used 500,000 records of 1 KB under the keys `tenant/<n>/item/<id>`, with 100 tenants of 5,000 items each. Each case ran for 15 seconds at 1 thread and at 64 threads over TLS. The gologdb server ran on an m9g.medium with a load generator of its own, an m9g.large. Each case runs in up to two ways for the same task. The `extended` way uses gologdb's extended operation. The `plain` way uses the basic operations alone. Get, put, and delete are one frame in both ways, so the `extended` and `plain` ways are the same operation for them and the tables list one gologdb result.
+The basic operations are get, put, delete, and an ordered scan, and the extended operations are every other operation of gologdb. The extended runs used 500,000 records of 1 KB under the keys `tenant/<n>/item/<id>`, with 100 tenants of 5,000 items each. Each case ran for 15 seconds at 1 thread and at 64 threads over TLS. The gologdb server ran on an m9g.medium with a load generator of its own, an m9g.large. Each case runs in up to two variants for the same task. The `extended` variant uses gologdb's extended operation. The `plain` variant uses the basic operations alone. Get, put, and delete are one frame in both variants, so the `extended` and `plain` variants are the same operation for them and the tables list one gologdb result.
 
-The bytes are per operation and come from the server's network counters at 1 thread, where "in" is what the server received and "out" is what it sent. The saved column is the `plain` way's total minus the `extended` way's total. The `plain` batch reads the item and the counter and writes both, and it gives up the atomicity of the single batch.
+The bytes are per operation and come from the server's network counters at 1 thread, where "in" is what the server received and "out" is what it sent. The saved column is the `plain` variant's total minus the `extended` variant's total. The `plain` batch reads the item and the counter and writes both, and it gives up the atomicity of the single batch.
 
 | Operation | extended in | extended out | plain in | plain out | Saved against plain |
 | --- | --- | --- | --- | --- | --- |
@@ -224,11 +224,11 @@ The next table gives rates in operations per second and latencies in microsecond
 
 The operations added by the range, condition, previous-value, and sequence frames run as follows.
 
-- `rangescan` reads 100 entries from the end of one tenant into the start of the next. The `plain` way makes two scans.
-- `rangedelete` removes the 10 keys under one prefix, and each of the 10,000 prefixes goes once. The `plain` way scans the keys and deletes them in one batch. The 64-thread run of the `extended` way used up the 100,000 keys in under 2 seconds.
-- `conditionversion`, `conditionvalue`, and `conditionrange` each guard a counter increment with one condition inside `Batch`: a held key's version, an item's value, and the absence of any change to 100 keys since a sequence number. The `plain` way reads what the condition tests, then reads and writes the counter, and gives up the atomicity.
-- `putprevious` and `deleteprevious` return the replaced or removed value. The `plain` way reads the key first.
-- `sequence` reads the current sequence number and has one way, so the bytes table leaves it out. One call sent 79 bytes and received 87 bytes.
+- `rangescan` reads 100 entries from the end of one tenant into the start of the next. The `plain` variant makes two scans.
+- `rangedelete` removes the 10 keys under one prefix, and each of the 10,000 prefixes goes once. The `plain` variant scans the keys and deletes them in one batch. The 64-thread run of the `extended` variant used up the 100,000 keys in under 2 seconds.
+- `conditionversion`, `conditionvalue`, and `conditionrange` each guard a counter increment with one condition inside `Batch`: a held key's version, an item's value, and the absence of any change to 100 keys since a sequence number. The `plain` variant reads what the condition tests, then reads and writes the counter, and gives up the atomicity.
+- `putprevious` and `deleteprevious` return the replaced or removed value. The `plain` variant reads the key first.
+- `sequence` reads the current sequence number and has one variant, so the bytes table leaves it out. One call sent 79 bytes and received 87 bytes.
 
 ## Read Buffers
 
@@ -277,7 +277,7 @@ The compaction run loaded 64 MiB of 256 KiB values and wrote 1000-byte values fr
 
 ## Errors
 
-The go-ycsb runs above let in-flight operations finish (go-ycsb's `finishoperations`) and retry Badger conflicts, and they reported zero errors. Without those two settings, go-ycsb counts errors from two sources. The extended runs recorded 5 failed batch conditions for the `extended` way at 64 threads.
+The go-ycsb runs above let in-flight operations finish (go-ycsb's `finishoperations`) and retry Badger conflicts, and they reported zero errors. Without those two settings, go-ycsb counts errors from two sources. The extended runs recorded 5 failed batch conditions for the `extended` variant at 64 threads.
 
 - etcd's workload A counts one error for each thread. The scripts end go-ycsb with a signal, which cancels each thread's in-flight operation with `context canceled`. A run at 1 thread counted 1 such error and a run at 64 threads counted 64.
 - Badger's workload A, B, and F runs at 64 threads counted 30 to 41 `Transaction Conflict. Please retry` errors, because the binding's update reads and writes a record in one optimistic transaction and gives up on a conflict. The patch retries on `badger.ErrConflict`.

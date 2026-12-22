@@ -195,7 +195,7 @@ def _groups(f: _Fields) -> list[tuple[bytes, int]]:
 
 class Client:
     """A Client is one connection that logs in with one credential, with the password that the caller's code passes.
-    Keys and values are bytes. With ca_file the connection is TLS, and the server's certificate must chain to that
+    Keys and values are bytes. With certificate_authority_file the connection is TLS, and the server's certificate must chain to that
     file and name host."""
 
     _socket: socket.socket
@@ -207,13 +207,13 @@ class Client:
         port: int,
         name: str,
         password: str,
-        ca_file: str | os.PathLike[str] | None = None,
+        certificate_authority_file: str | os.PathLike[str] | None = None,
         timeout: float | None = 60,
     ) -> None:
         self._socket = socket.create_connection((host, port), timeout=timeout)
         try:
-            if ca_file is not None:
-                self._socket = ssl.create_default_context(cafile=ca_file).wrap_socket(
+            if certificate_authority_file is not None:
+                self._socket = ssl.create_default_context(cafile=certificate_authority_file).wrap_socket(
                     self._socket, server_hostname=host
                 )
             self._reader = self._socket.makefile("rb")

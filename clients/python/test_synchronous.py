@@ -58,7 +58,7 @@ class SynchronousTest(unittest.TestCase):
             capture_output=True,
         )  # fmt: skip
         _, self.port = self.start(
-            "-data", self.path("data"), "-admin-password-hash", self.path("admin-hash"),
+            "-data-directory", self.path("data"), "-admin-password-hash", self.path("admin-hash"),
             "-certificate", self.path("certificate.pem"), "-key", self.path("key.pem"),
             "-replication-password-hash", self.path("replication-hash"),
             "-synchronous-followers", "1", "-synchronous-timeout", "1s",
@@ -83,13 +83,13 @@ class SynchronousTest(unittest.TestCase):
         return process, int(log.readline().rstrip(".\n").rsplit(":", 1)[1])
 
     def connect(self, name: str, password: str) -> gologdb.Client:
-        return gologdb.Client("127.0.0.1", self.port, name, password, ca_file=self.path("certificate.pem"))
+        return gologdb.Client("127.0.0.1", self.port, name, password, certificate_authority_file=self.path("certificate.pem"))
 
     def test_too_few_followers_then_unconfirmed_write(self) -> None:
         follower, _ = self.start(
-            "-data", self.path("follower"), "-admin-password-hash", self.path("admin-hash"),
+            "-data-directory", self.path("follower"), "-admin-password-hash", self.path("admin-hash"),
             "-follow", "127.0.0.1:%d" % self.port, "-follow-password-file", self.path("password"),
-            "-follow-ca", self.path("certificate.pem"), "-follow-synchronous",
+            "-follow-certificate-authority-file", self.path("certificate.pem"), "-follow-synchronous",
         )  # fmt: skip
         deadline = time.monotonic() + 20
         with self.connect("admin", ADMIN_PASSWORD) as admin:

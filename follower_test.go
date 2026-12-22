@@ -26,14 +26,14 @@ type runningFollower struct {
 }
 
 // startFollower serves a follower of the primary at primaryAddress on directory. The follower reaches a
-// loopback address in plain TCP unless followCA names a certificate file.
-func startFollower(t *testing.T, directory, primaryAddress, followCA string) *runningFollower {
+// loopback address in plain TCP unless followCertificateAuthorityFile names a certificate file.
+func startFollower(t *testing.T, directory, primaryAddress, followCertificateAuthorityFile string) *runningFollower {
 	t.Helper()
-	return startFollowerOf(t, directory, primaryAddress, followCA, false)
+	return startFollowerOf(t, directory, primaryAddress, followCertificateAuthorityFile, false)
 }
 
 // startFollowerOf serves a follower that sends operation 21 when synchronous is set.
-func startFollowerOf(t *testing.T, directory, primaryAddress, followCA string, synchronous bool) *runningFollower {
+func startFollowerOf(t *testing.T, directory, primaryAddress, followCertificateAuthorityFile string, synchronous bool) *runningFollower {
 	t.Helper()
 	opened, err := store.Open(directory)
 	if err != nil {
@@ -43,7 +43,7 @@ func startFollowerOf(t *testing.T, directory, primaryAddress, followCA string, s
 	t.Cleanup(func() { running.stop(); opened.Close() })
 	running.server, running.address = serveStore(t, opened, nil, keepLimits)
 	running.server.follower = true
-	if running.follower, err = newFollower(running.server, opened, primaryAddress, replicationName, replicationPassword, followCA); err != nil {
+	if running.follower, err = newFollower(running.server, opened, primaryAddress, replicationName, replicationPassword, followCertificateAuthorityFile); err != nil {
 		t.Fatal(err)
 	}
 	if synchronous {

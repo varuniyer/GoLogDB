@@ -70,29 +70,29 @@ func putFor(dial func() (*client.Conn, error), connections int, stop time.Time) 
 }
 
 func main() {
-	addr := flag.String("addr", "127.0.0.1:7001", "This sets the address of the gologdb server.")
-	ca := flag.String("ca", "", "This names the PEM file of the certificate authority that signed the server's certificate.")
+	address := flag.String("address", "127.0.0.1:7001", "This sets the address of the gologdb server.")
+	certificateAuthorityFile := flag.String("certificate-authority-file", "", "This names the PEM file of the certificate authority that signed the server's certificate.")
 	passwordFile := flag.String("password-file", "", "This names the file that holds the password of the project ycsb.")
 	counts := flag.String("connections", "1,64,256", "This lists the connection counts of the runs.")
-	secs := flag.Int("secs", 10, "This sets the seconds of each run.")
+	seconds := flag.Int("seconds", 10, "This sets the seconds of each run.")
 	label := flag.String("label", "", "This names the run in each output line.")
 	flag.Parse()
 	password, err := os.ReadFile(*passwordFile)
 	if err != nil {
 		log.Fatal(err)
 	}
-	cfg, err := client.TLSConfig(*ca)
-	if *ca == "" {
+	cfg, err := client.TLSConfig(*certificateAuthorityFile)
+	if *certificateAuthorityFile == "" {
 		cfg, err = nil, nil
 	}
 	if err != nil {
 		log.Fatal(err)
 	}
-	dial := func() (*client.Conn, error) { return client.Dial(*addr, cfg, "ycsb", string(password)) }
+	dial := func() (*client.Conn, error) { return client.Dial(*address, cfg, "ycsb", string(password)) }
 	for _, field := range strings.Split(*counts, ",") {
 		var n int
 		fmt.Sscan(field, &n)
-		r, err := putFor(dial, n, time.Now().Add(time.Duration(*secs)*time.Second))
+		r, err := putFor(dial, n, time.Now().Add(time.Duration(*seconds)*time.Second))
 		if err != nil {
 			log.Fatal(err)
 		}

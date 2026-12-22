@@ -96,13 +96,13 @@ func TestSynchronousWritesSurviveAKilledPrimaryAndAStoppedFollower(t *testing.T)
 			adminFile, replicationFile, passwordFile := write("admin-hash", adminHash), write("replication-hash", replicationHash), write("password", replicationPassword+"\n")
 			_, clientSide := newCertificate(t, directory)
 			certificate := filepath.Join(directory, "certificate.pem")
-			primary, primaryAddress := runBinary(t, built, "-data", filepath.Join(directory, "primary"), "-admin-password-hash", adminFile,
+			primary, primaryAddress := runBinary(t, built, "-data-directory", filepath.Join(directory, "primary"), "-admin-password-hash", adminFile,
 				"-certificate", certificate, "-key", filepath.Join(directory, "key.pem"), "-replication-password-hash", replicationFile,
 				"-synchronous-followers", "1", "-synchronous-timeout", "1s")
 			proxy := startProxy(t, primaryAddress)
 			followerDirectory := filepath.Join(directory, "follower")
-			following, _ := runBinary(t, built, "-data", followerDirectory, "-admin-password-hash", adminFile, "-follow", proxy.listener.Addr().String(),
-				"-follow-password-file", passwordFile, "-follow-ca", certificate, "-follow-synchronous")
+			following, _ := runBinary(t, built, "-data-directory", followerDirectory, "-admin-password-hash", adminFile, "-follow", proxy.listener.Addr().String(),
+				"-follow-password-file", passwordFile, "-follow-certificate-authority-file", certificate, "-follow-synchronous")
 			admin := login(t, primaryAddress, clientSide, adminName, adminPassword)
 			for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(50 * time.Millisecond) {
 				if reply, err := admin.call(setCredentialRequest("one", "one password")); err == nil && reply[0] == statusOK {
@@ -150,10 +150,10 @@ func TestSynchronousWritesSurviveAKilledPrimaryAndAStoppedFollower(t *testing.T)
 			running.Wait()
 			following.Process.Kill()
 			following.Wait()
-			if printed, logged, status := run(t, built, "promote", "-data", followerDirectory, "-accept-loss"); status != 0 {
+			if printed, logged, status := run(t, built, "promote", "-data-directory", followerDirectory, "-accept-loss"); status != 0 {
 				t.Fatalf("promote printed %q and logged %q with status %d", printed, logged, status)
 			}
-			_, promoted := runBinary(t, built, "-data", followerDirectory, "-admin-password-hash", adminFile)
+			_, promoted := runBinary(t, built, "-data-directory", followerDirectory, "-admin-password-hash", adminFile)
 			reader := login(t, promoted, nil, "one", "one password")
 			var acknowledged, refused, unconfirmed int
 			for _, outcome := range outcomes {
