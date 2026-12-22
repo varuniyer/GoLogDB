@@ -34,8 +34,8 @@ func startProxy(t *testing.T, target string) *refusingProxy {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := &refusingProxy{listener: listener, target: target}
-	t.Cleanup(func() { listener.Close(); p.endAll() })
+	proxy := &refusingProxy{listener: listener, target: target}
+	t.Cleanup(func() { listener.Close(); proxy.endAll() })
 	go func() {
 		for {
 			from, err := listener.Accept()
@@ -43,30 +43,30 @@ func startProxy(t *testing.T, target string) *refusingProxy {
 				return
 			}
 			to, err := net.Dial("tcp", target)
-			if err != nil || p.refusing.Load() {
+			if err != nil || proxy.refusing.Load() {
 				from.Close()
 				if to != nil {
 					to.Close()
 				}
 				continue
 			}
-			p.mutex.Lock()
-			p.open = append(p.open, from, to)
-			p.mutex.Unlock()
+			proxy.mutex.Lock()
+			proxy.open = append(proxy.open, from, to)
+			proxy.mutex.Unlock()
 			go func() { io.Copy(to, from); to.Close() }()
 			go func() { io.Copy(from, to); from.Close() }()
 		}
 	}()
-	return p
+	return proxy
 }
 
-func (p *refusingProxy) endAll() {
-	p.mutex.Lock()
-	defer p.mutex.Unlock()
-	for _, c := range p.open {
-		c.Close()
+func (proxy *refusingProxy) endAll() {
+	proxy.mutex.Lock()
+	defer proxy.mutex.Unlock()
+	for _, connection := range proxy.open {
+		connection.Close()
 	}
-	p.open = nil
+	proxy.open = nil
 }
 
 // TestSynchronousWritesSurviveAKilledPrimaryAndAStoppedFollower cuts and stops the follower of a primary that clients write to, kills the
@@ -78,7 +78,7 @@ func TestSynchronousWritesSurviveAKilledPrimaryAndAStoppedFollower(t *testing.T)
 		t.Run(fmt.Sprint("seed ", seed), func(t *testing.T) {
 			random := rand.New(rand.NewPCG(seed, 11))
 			directory := t.TempDir()
-			write := func(name, content string) string {
+			writeFile := func(name, content string) string {
 				path := filepath.Join(directory, name)
 				if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 					t.Fatal(err)
@@ -93,7 +93,7 @@ func TestSynchronousWritesSurviveAKilledPrimaryAndAStoppedFollower(t *testing.T)
 			if err != nil {
 				t.Fatal(err)
 			}
-			adminFile, replicationFile, passwordFile := write("admin-hash", adminHash), write("replication-hash", replicationHash), write("password", replicationPassword+"\n")
+			adminFile, replicationFile, passwordFile := writeFile("admin-hash", adminHash), writeFile("replication-hash", replicationHash), writeFile("password", replicationPassword+"\n")
 			_, clientTLS := newCertificate(t, directory)
 			certificate := filepath.Join(directory, "certificate.pem")
 			primary, primaryAddress := runBinary(t, built, "-data-directory", filepath.Join(directory, "primary"), "-admin-password-hash", adminFile,
@@ -115,7 +115,7 @@ func TestSynchronousWritesSurviveAKilledPrimaryAndAStoppedFollower(t *testing.T)
 			outcomes := make([]map[string]reply, clients)
 			var running sync.WaitGroup
 			for i := range clients {
-				c, outcome := login(t, primaryAddress, clientTLS, "one", "one password"), map[string]reply{}
+				client, outcome := login(t, primaryAddress, clientTLS, "one", "one password"), map[string]reply{}
 				outcomes[i] = outcome
 				running.Add(1)
 				go func() {
@@ -123,7 +123,7 @@ func TestSynchronousWritesSurviveAKilledPrimaryAndAStoppedFollower(t *testing.T)
 					for n := 0; ; n++ {
 						key := fmt.Sprintf("client%d-write%d", i, n)
 						outcome[key] = reply{}
-						answer, err := c.call(putRequest(key, "value of "+key))
+						answer, err := client.call(putRequest(key, "value of "+key))
 						if err != nil {
 							return
 						}

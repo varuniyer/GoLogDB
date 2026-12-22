@@ -73,9 +73,9 @@ func TestTheBinaryServesTLSUnderAHashThatItPrinted(t *testing.T) {
 	_, clientTLS := newCertificate(t, directory)
 	_, address := runBinary(t, built, "-data-directory", filepath.Join(directory, "data"), "-admin-password-hash", hashFile,
 		"-certificate", filepath.Join(directory, "certificate.pem"), "-key", filepath.Join(directory, "key.pem"))
-	c := newProject(t, address, clientTLS, "one")
-	c.must(t, statusOK, putRequest("k", "v"))
-	if value, _, _ := c.get(t, "k"); value != "v" {
+	client := newProject(t, address, clientTLS, "one")
+	client.must(t, statusOK, putRequest("k", "v"))
+	if value, _, _ := client.get(t, "k"); value != "v" {
 		t.Fatalf("k holds %q", value)
 	}
 	// A client that trusts another certificate refuses the server's.
@@ -120,15 +120,15 @@ func TestKilledServerKeepsEachAcknowledgedWrite(t *testing.T) {
 			login(t, address, nil, adminName, adminPassword).must(t, statusOK, setCredentialRequest("one", "one password"))
 		}
 		check := login(t, address, nil, "one", "one password")
-		for client := range clients {
-			value, version, found := check.get(t, fmt.Sprint("client", client))
+		for clientNumber := range clients {
+			value, version, found := check.get(t, fmt.Sprint("client", clientNumber))
 			number, _ := strconv.ParseUint(value, 10, 64)
-			if number != acknowledged[client].Load() && number != sent[client].Load() || found != (number > 0) || number == acknowledged[client].Load() && version != versions[client].Load() {
+			if number != acknowledged[clientNumber].Load() && number != sent[clientNumber].Load() || found != (number > 0) || number == acknowledged[clientNumber].Load() && version != versions[clientNumber].Load() {
 				t.Fatalf("after the kill %d the key of the client %d holds %q at the version %d, and the server acknowledged the put %d with the version %d",
-					round, client, value, version, acknowledged[client].Load(), versions[client].Load())
+					round, clientNumber, value, version, acknowledged[clientNumber].Load(), versions[clientNumber].Load())
 			}
-			acknowledged[client].Store(number)
-			sent[client].Store(number)
+			acknowledged[clientNumber].Store(number)
+			sent[clientNumber].Store(number)
 			total += number
 		}
 		value, _, _ := check.get(t, "counter")
@@ -139,19 +139,19 @@ func TestKilledServerKeepsEachAcknowledgedWrite(t *testing.T) {
 		added.Store(counter)
 		addsSent.Store(counter)
 		var writing sync.WaitGroup
-		for client := range clients {
-			c := login(t, address, nil, "one", "one password")
+		for clientNumber := range clients {
+			client := login(t, address, nil, "one", "one password")
 			writing.Go(func() {
 				for {
-					number := sent[client].Add(1)
-					f, err := c.call(putRequest(fmt.Sprint("client", client), fmt.Sprint(number)))
-					if err != nil || len(f) != 9 || f[0] != statusOK {
+					number := sent[clientNumber].Add(1)
+					frame, err := client.call(putRequest(fmt.Sprint("client", clientNumber), fmt.Sprint(number)))
+					if err != nil || len(frame) != 9 || frame[0] != statusOK {
 						return
 					}
-					versions[client].Store(binary.BigEndian.Uint64(f[1:]))
-					acknowledged[client].Store(number)
+					versions[clientNumber].Store(binary.BigEndian.Uint64(frame[1:]))
+					acknowledged[clientNumber].Store(number)
 					addsSent.Add(1)
-					if f, err := c.call(transactionRequest(nil, []effect{{operation: effectAdd, key: []byte("counter"), amount: 1}})); err != nil || f[0] != statusOK {
+					if frame, err := client.call(transactionRequest(nil, []effect{{operation: effectAdd, key: []byte("counter"), amount: 1}})); err != nil || frame[0] != statusOK {
 						return
 					}
 					added.Add(1)

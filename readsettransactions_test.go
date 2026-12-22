@@ -40,13 +40,13 @@ type transactionOutput struct {
 
 // stillCurrent reports whether a read still holds in a state: a point read sees the version it read or the
 // absence it read, and a range read finds no change after its sequence number in the range.
-func (o observation) stillCurrent(held storeState) bool {
-	if !o.onRange {
-		s := held.states[o.account]
-		return s.found == o.found && (!o.found || s.changedAt == o.version)
+func (observed observation) stillCurrent(held storeState) bool {
+	if !observed.onRange {
+		state := held.states[observed.account]
+		return state.found == observed.found && (!observed.found || state.changedAt == observed.version)
 	}
-	for account := o.first; account < o.last; account++ {
-		if held.states[account].changedAt > o.since {
+	for account := observed.first; account < observed.last; account++ {
+		if held.states[account].changedAt > observed.since {
 			return false
 		}
 	}
@@ -55,25 +55,25 @@ func (o observation) stillCurrent(held storeState) bool {
 
 // consistent reports whether a read's result equals the state, which a still-current read does by its
 // construction when the server is right.
-func (o observation) consistent(held storeState) bool {
+func (observed observation) consistent(held storeState) bool {
 	switch {
-	case o.isCount:
+	case observed.isCount:
 		count := 0
-		for account := o.first; account < o.last; account++ {
+		for account := observed.first; account < observed.last; account++ {
 			if held.states[account].found {
 				count++
 			}
 		}
-		return count == o.count
-	case o.onRange:
-		for account := o.first; account < o.last; account++ {
-			if held.states[account].found != o.present[account] || o.present[account] && held.states[account].value != o.values[account] {
+		return count == observed.count
+	case observed.onRange:
+		for account := observed.first; account < observed.last; account++ {
+			if held.states[account].found != observed.present[account] || observed.present[account] && held.states[account].value != observed.values[account] {
 				return false
 			}
 		}
 		return true
 	}
-	return held.states[o.account].found == o.found && (!o.found || held.states[o.account].value == o.value)
+	return held.states[observed.account].found == observed.found && (!observed.found || held.states[observed.account].value == observed.value)
 }
 
 // readSetTransactionModel specifies read-set transactions. A transaction applies when each read is still current and consistent
@@ -82,39 +82,39 @@ func (o observation) consistent(held storeState) bool {
 var readSetTransactionModel = porcupine.Model{
 	Init: func() any { return storeState{} },
 	Step: func(state, called, answered any) (bool, any) {
-		held, c, o := state.(storeState), called.(transactionInput), answered.(transactionOutput)
-		if c.setup {
-			w := c.writes[0]
-			if o.sequence <= held.latest {
+		held, input, output := state.(storeState), called.(transactionInput), answered.(transactionOutput)
+		if input.setup {
+			balanceWrite := input.writes[0]
+			if output.sequence <= held.latest {
 				return false, held
 			}
-			held.states[w.account], held.latest = stateOfAccount{true, w.value, o.sequence}, o.sequence
+			held.states[balanceWrite.account], held.latest = stateOfAccount{true, balanceWrite.value, output.sequence}, output.sequence
 			return true, held
 		}
 		outdated := false
-		for _, read := range c.reads {
+		for _, read := range input.reads {
 			if !read.stillCurrent(held) {
 				outdated = true
-			} else if o.applied && !read.consistent(held) {
+			} else if output.applied && !read.consistent(held) {
 				return false, held
 			}
 		}
-		if !o.applied {
+		if !output.applied {
 			return outdated, held
 		}
 		if outdated {
 			return false, held
 		}
-		if len(c.writes) == 0 {
+		if len(input.writes) == 0 {
 			return true, held
 		}
-		if o.sequence <= held.latest {
+		if output.sequence <= held.latest {
 			return false, held
 		}
-		for _, w := range c.writes {
-			held.states[w.account] = stateOfAccount{!w.deleted, w.value, o.sequence}
+		for _, balanceWrite := range input.writes {
+			held.states[balanceWrite.account] = stateOfAccount{!balanceWrite.deleted, balanceWrite.value, output.sequence}
 		}
-		held.latest = o.sequence
+		held.latest = output.sequence
 		return true, held
 	},
 }
@@ -137,17 +137,17 @@ func runTransactions(t *testing.T, clients, attempts int) (history []porcupine.O
 	}
 	var recording sync.Mutex
 	var running sync.WaitGroup
-	for client := range clients {
-		c := login(t, address, nil, "one", "one password")
-		x := &transactionClient{t: t, c: c, random: rand.New(rand.NewPCG(uint64(client), 11)), started: started}
+	for clientNumber := range clients {
+		connection := login(t, address, nil, "one", "one password")
+		transactor := &transactionClient{t: t, c: connection, random: rand.New(rand.NewPCG(uint64(clientNumber), 11)), started: started}
 		running.Go(func() {
 			for range attempts {
-				done, ok := x.run(x.random.IntN(transactionTypes))
+				done, ok := transactor.run(transactor.random.IntN(transactionTypes))
 				if !ok {
 					return
 				}
 				recording.Lock()
-				history = append(history, porcupine.Operation{ClientId: client, Input: transactionInput{reads: done.reads, writes: done.writes},
+				history = append(history, porcupine.Operation{ClientId: clientNumber, Input: transactionInput{reads: done.reads, writes: done.writes},
 					Call: done.sent, Output: transactionOutput{applied: done.applied, sequence: done.sequence}, Return: done.returned})
 				recording.Unlock()
 			}

@@ -59,25 +59,25 @@ func startFollowerOf(t *testing.T, directory, primaryAddress, followCertificateA
 }
 
 // waitFor requires that a follower's store reaches the sequence number within ten seconds.
-func (r *runningFollower) waitFor(t *testing.T, sequence uint64) {
+func (followerRun *runningFollower) waitFor(t *testing.T, sequence uint64) {
 	t.Helper()
 	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
-		if position, err := r.store.LogPosition(); err == nil && position.Sequence >= sequence {
+		if position, err := followerRun.store.LogPosition(); err == nil && position.Sequence >= sequence {
 			return
 		}
 	}
-	position, _ := r.store.LogPosition()
+	position, _ := followerRun.store.LogPosition()
 	t.Fatalf("the follower is at sequence %d after ten seconds, and the test waits for %d", position.Sequence, sequence)
 }
 
 func TestAFollowerServesTheReadsOfItsPrimary(t *testing.T) {
 	_, address := startPrimary(t, nil, keepLimits)
-	c := newProject(t, address, nil, "one")
+	client := newProject(t, address, nil, "one")
 	for i := range 20 {
-		c.must(t, statusOK, putRequest(fmt.Sprint("k", i), fmt.Sprint("v", i)))
+		client.must(t, statusOK, putRequest(fmt.Sprint("k", i), fmt.Sprint("v", i)))
 	}
 	running := startFollower(t, t.TempDir(), address, "")
-	last := c.must(t, statusOK, putRequest("last", "value")).uint64()
+	last := client.must(t, statusOK, putRequest("last", "value")).uint64()
 	running.waitFor(t, last)
 	reader := login(t, running.address, nil, "one", "one password")
 	if listed := reader.scan(t, "", 0, "", everything); len(listed.keys) != 21 || listed.keys[0] != "k0" {
@@ -106,7 +106,7 @@ func TestAFollowerServesTheReadsOfItsPrimary(t *testing.T) {
 		t.Fatalf("a refused put left k0 as %q", value)
 	}
 	// A second write reaches the primary and then the follower.
-	again := c.must(t, statusOK, putRequest("k0", "again")).uint64()
+	again := client.must(t, statusOK, putRequest("k0", "again")).uint64()
 	running.waitFor(t, again)
 	if value, _, _ := reader.get(t, "k0"); value != "again" {
 		t.Fatalf("the follower reads k0 as %q", value)
@@ -115,20 +115,20 @@ func TestAFollowerServesTheReadsOfItsPrimary(t *testing.T) {
 
 func TestAFollowerFollowsACompactionOfItsPrimary(t *testing.T) {
 	primary, address := startPrimary(t, nil, keepLimits)
-	c := newProject(t, address, nil, "one")
+	client := newProject(t, address, nil, "one")
 	running := startFollower(t, t.TempDir(), address, "")
 	var last uint64
 	for round := range 5 {
 		for i := range 30 {
-			last = c.must(t, statusOK, putRequest(fmt.Sprint("k", i%7), strings.Repeat(fmt.Sprint(round), 100+i))).uint64()
+			last = client.must(t, statusOK, putRequest(fmt.Sprint("k", i%7), strings.Repeat(fmt.Sprint(round), 100+i))).uint64()
 		}
 		if err := primary.store.Compact(); err != nil {
 			t.Fatal(err)
 		}
-		last = c.must(t, statusOK, putRequest("after", fmt.Sprint(round))).uint64()
+		last = client.must(t, statusOK, putRequest("after", fmt.Sprint(round))).uint64()
 		running.waitFor(t, last)
 	}
-	want, got := c.scan(t, "", 0, "", everything), login(t, running.address, nil, "one", "one password").scan(t, "", 0, "", everything)
+	want, got := client.scan(t, "", 0, "", everything), login(t, running.address, nil, "one", "one password").scan(t, "", 0, "", everything)
 	if !slices.Equal(want.keys, got.keys) || !slices.Equal(want.values, got.values) || len(got.keys) != 8 {
 		t.Fatalf("the primary lists %q and the follower %q", want.keys, got.keys)
 	}
@@ -170,14 +170,14 @@ func TestAFollowerLoadsTheCredentialsThatItsPrimaryChanges(t *testing.T) {
 
 func TestAFollowerResumesAfterARestart(t *testing.T) {
 	_, address := startPrimary(t, nil, keepLimits)
-	c := newProject(t, address, nil, "one")
+	client := newProject(t, address, nil, "one")
 	directory := t.TempDir()
 	first := startFollower(t, directory, address, "")
-	last := c.must(t, statusOK, putRequest("a", "1")).uint64()
+	last := client.must(t, statusOK, putRequest("a", "1")).uint64()
 	first.waitFor(t, last)
 	first.stop()
 	first.store.Close()
-	last = c.must(t, statusOK, putRequest("b", "2")).uint64()
+	last = client.must(t, statusOK, putRequest("b", "2")).uint64()
 	second := startFollower(t, directory, address, "")
 	second.waitFor(t, last)
 	if listed := login(t, second.address, nil, "one", "one password").scan(t, "", 0, "", everything); !slices.Equal(listed.keys, []string{"a", "b"}) {
@@ -190,9 +190,9 @@ func TestAFollowerResumesAfterARestart(t *testing.T) {
 
 func TestAFollowerStopsWhereItsLogIsNotAPrefix(t *testing.T) {
 	_, address := startPrimary(t, nil, keepLimits)
-	c := newProject(t, address, nil, "one")
-	c.must(t, statusOK, putRequest("a", "1"))
-	c.must(t, statusOK, putRequest("b", "2"))
+	client := newProject(t, address, nil, "one")
+	client.must(t, statusOK, putRequest("a", "1"))
+	client.must(t, statusOK, putRequest("b", "2"))
 	directory := t.TempDir()
 	// The follower's own commit has the primary's sequence numbers and other bytes.
 	own, err := store.Open(directory)
@@ -236,8 +236,8 @@ func TestAFollowerLogsInOverTLSToTheCertificateItTrusts(t *testing.T) {
 	directory := t.TempDir()
 	serverTLS, clientTLS := newCertificate(t, directory)
 	_, address := startPrimary(t, serverTLS, keepLimits)
-	c := newProject(t, address, clientTLS, "one")
-	last := c.must(t, statusOK, putRequest("k", "v")).uint64()
+	client := newProject(t, address, clientTLS, "one")
+	last := client.must(t, statusOK, putRequest("k", "v")).uint64()
 	running := startFollower(t, t.TempDir(), address, filepath.Join(directory, "certificate.pem"))
 	running.waitFor(t, last)
 	// A follower that trusts another certificate fails its login.
@@ -291,7 +291,7 @@ func TestADirectoryTakesTheRoleOfItsFirstServer(t *testing.T) {
 
 func TestThePasswordFileOfAFollower(t *testing.T) {
 	directory := t.TempDir()
-	write := func(name string, mode os.FileMode, content string) string {
+	writeFile := func(name string, mode os.FileMode, content string) string {
 		path := filepath.Join(directory, name)
 		if err := os.WriteFile(path, []byte(content), mode); err != nil {
 			t.Fatal(err)
@@ -304,13 +304,13 @@ func TestThePasswordFileOfAFollower(t *testing.T) {
 		want string
 		fail bool
 	}{
-		"a line":                 {write("one", 0o600, "secret\n"), "secret", false},
-		"a line with a line end": {write("two", 0o400, "secret\r\nmore"), "secret", false},
-		"no line end":            {write("three", 0o600, "secret"), "secret", false},
-		"group access":           {write("four", 0o640, "secret\n"), "", true},
-		"access for others":      {write("five", 0o604, "secret\n"), "", true},
-		"an empty file":          {write("six", 0o600, ""), "", true},
-		"an empty first line":    {write("seven", 0o600, "\nsecret\n"), "", true},
+		"a line":                 {writeFile("one", 0o600, "secret\n"), "secret", false},
+		"a line with a line end": {writeFile("two", 0o400, "secret\r\nmore"), "secret", false},
+		"no line end":            {writeFile("three", 0o600, "secret"), "secret", false},
+		"group access":           {writeFile("four", 0o640, "secret\n"), "", true},
+		"access for others":      {writeFile("five", 0o604, "secret\n"), "", true},
+		"an empty file":          {writeFile("six", 0o600, ""), "", true},
+		"an empty first line":    {writeFile("seven", 0o600, "\nsecret\n"), "", true},
 		"a directory":            {directory, "", true},
 		"a missing file":         {filepath.Join(directory, "missing"), "", true},
 	} {
@@ -323,16 +323,16 @@ func TestThePasswordFileOfAFollower(t *testing.T) {
 
 func TestAFollowerUsesTLSBeyondTheLoopback(t *testing.T) {
 	for address, wantTLS := range map[string]bool{"127.0.0.1:7001": false, "[::1]:7001": false, "192.0.2.1:7001": true, "primary.example:7001": true} {
-		f, err := newFollower(nil, nil, address, replicationName, "x", "")
-		if err != nil || (f.encryption != nil) != wantTLS {
-			t.Errorf("%s: TLS is %v, %v", address, f != nil && f.encryption != nil, err)
-		} else if wantTLS && f.encryption.ServerName != strings.Split(strings.Trim(address, "[]"), ":")[0] {
-			t.Errorf("%s: the server name is %q", address, f.encryption.ServerName)
+		followerUnderTest, err := newFollower(nil, nil, address, replicationName, "x", "")
+		if err != nil || (followerUnderTest.encryption != nil) != wantTLS {
+			t.Errorf("%s: TLS is %v, %v", address, followerUnderTest != nil && followerUnderTest.encryption != nil, err)
+		} else if wantTLS && followerUnderTest.encryption.ServerName != strings.Split(strings.Trim(address, "[]"), ":")[0] {
+			t.Errorf("%s: the server name is %q", address, followerUnderTest.encryption.ServerName)
 		}
 	}
 	directory := t.TempDir()
 	newCertificate(t, directory)
-	if f, err := newFollower(nil, nil, "127.0.0.1:7001", replicationName, "x", filepath.Join(directory, "certificate.pem")); err != nil || f.encryption == nil || f.encryption.RootCAs == nil {
+	if followerUnderTest, err := newFollower(nil, nil, "127.0.0.1:7001", replicationName, "x", filepath.Join(directory, "certificate.pem")); err != nil || followerUnderTest.encryption == nil || followerUnderTest.encryption.RootCAs == nil {
 		t.Errorf("a certificate file at a loopback address: %v", err)
 	}
 	empty := filepath.Join(directory, "empty.pem")
@@ -347,16 +347,16 @@ func TestAFollowerUsesTLSBeyondTheLoopback(t *testing.T) {
 
 func TestTwoFollowersHoldTheSameBytes(t *testing.T) {
 	primary, address := startPrimary(t, nil, keepLimits)
-	c := newProject(t, address, nil, "one")
+	client := newProject(t, address, nil, "one")
 	for i := range 40 {
-		c.must(t, statusOK, putRequest(fmt.Sprint("k", i%9), fmt.Sprint(i)))
+		client.must(t, statusOK, putRequest(fmt.Sprint("k", i%9), fmt.Sprint(i)))
 	}
-	a, b := startFollower(t, t.TempDir(), address, ""), startFollower(t, t.TempDir(), address, "")
+	firstFollowerRun, secondFollowerRun := startFollower(t, t.TempDir(), address, ""), startFollower(t, t.TempDir(), address, "")
 	position, _ := primary.store.LogPosition()
-	a.waitFor(t, position.Sequence)
-	b.waitFor(t, position.Sequence)
+	firstFollowerRun.waitFor(t, position.Sequence)
+	secondFollowerRun.waitFor(t, position.Sequence)
 	var logs [][]byte
-	for _, running := range []*runningFollower{a, b} {
+	for _, running := range []*runningFollower{firstFollowerRun, secondFollowerRun} {
 		running.stop()
 		running.store.Close()
 		held, err := os.ReadFile(filepath.Join(running.directory, "00000000.log"))

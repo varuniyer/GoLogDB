@@ -23,36 +23,36 @@ func deleteEffect(key string) []effect { return []effect{{operation: effectDelet
 
 func TestValueConditionsOverTheWire(t *testing.T) {
 	_, address := startServer(t, nil, keepLimits)
-	c := newProject(t, address, nil, "one")
-	c.must(t, statusOK, putRequest("k", "abc"))
-	c.must(t, statusOK, putRequest("empty", ""))
-	c.must(t, statusRefused, transactionRequest([]condition{valueIs("k", "abd")}, putEffect("k", "next")))
-	c.must(t, statusRefused, transactionRequest([]condition{valueIs("k", "ab")}, putEffect("k", "next")))
-	c.must(t, statusRefused, transactionRequest([]condition{valueIs("absent", "")}, putEffect("k", "next")))
-	c.must(t, statusOK, transactionRequest([]condition{valueIs("empty", "")}, nil))
-	c.must(t, statusRefused, transactionRequest([]condition{valueIs("empty", "x")}, nil))
-	c.must(t, statusOK, transactionRequest([]condition{valueIs("k", "abc")}, putEffect("k", "next")))
-	if value, _, _ := c.get(t, "k"); value != "next" {
+	client := newProject(t, address, nil, "one")
+	client.must(t, statusOK, putRequest("k", "abc"))
+	client.must(t, statusOK, putRequest("empty", ""))
+	client.must(t, statusRefused, transactionRequest([]condition{valueIs("k", "abd")}, putEffect("k", "next")))
+	client.must(t, statusRefused, transactionRequest([]condition{valueIs("k", "ab")}, putEffect("k", "next")))
+	client.must(t, statusRefused, transactionRequest([]condition{valueIs("absent", "")}, putEffect("k", "next")))
+	client.must(t, statusOK, transactionRequest([]condition{valueIs("empty", "")}, nil))
+	client.must(t, statusRefused, transactionRequest([]condition{valueIs("empty", "x")}, nil))
+	client.must(t, statusOK, transactionRequest([]condition{valueIs("k", "abc")}, putEffect("k", "next")))
+	if value, _, _ := client.get(t, "k"); value != "next" {
 		t.Fatalf("k holds %q", value)
 	}
-	c.must(t, statusRefused, transactionRequest([]condition{valueIs("k", "abc")}, deleteEffect("k")))
-	c.must(t, statusOK, transactionRequest([]condition{valueIs("k", "next")}, deleteEffect("k")))
-	if _, _, found := c.get(t, "k"); found {
+	client.must(t, statusRefused, transactionRequest([]condition{valueIs("k", "abc")}, deleteEffect("k")))
+	client.must(t, statusOK, transactionRequest([]condition{valueIs("k", "next")}, deleteEffect("k")))
+	if _, _, found := client.get(t, "k"); found {
 		t.Fatal("a delete under a value condition left the key")
 	}
 	// A refused value condition leaves every effect out, and two conditions both have to hold.
-	c.must(t, statusOK, putRequest("a", "1"))
-	c.must(t, statusOK, putRequest("b", "2"))
-	c.must(t, statusRefused, transactionRequest([]condition{valueIs("a", "1"), valueIs("b", "3")}, putEffect("a", "changed")))
-	if value, _, _ := c.get(t, "a"); value != "1" {
+	client.must(t, statusOK, putRequest("a", "1"))
+	client.must(t, statusOK, putRequest("b", "2"))
+	client.must(t, statusRefused, transactionRequest([]condition{valueIs("a", "1"), valueIs("b", "3")}, putEffect("a", "changed")))
+	if value, _, _ := client.get(t, "a"); value != "1" {
 		t.Fatalf("a refused transaction left a as %q", value)
 	}
-	c.must(t, statusOK, transactionRequest([]condition{valueIs("a", "1"), valueIs("b", "2")}, putEffect("a", "changed")))
+	client.must(t, statusOK, transactionRequest([]condition{valueIs("a", "1"), valueIs("b", "2")}, putEffect("a", "changed")))
 }
 
 func TestAValueConditionSeesTheWritesOfItsOwnCommit(t *testing.T) {
 	_, address := startServer(t, nil, keepLimits)
-	c := newProject(t, address, nil, "one")
+	client := newProject(t, address, nil, "one")
 	for _, body := range [][]byte{
 		putRequest("seq", "1"),
 		transactionRequest([]condition{valueIs("seq", "1")}, putEffect("seq", "2")),
@@ -60,10 +60,10 @@ func TestAValueConditionSeesTheWritesOfItsOwnCommit(t *testing.T) {
 		transactionRequest([]condition{valueIs("seq", "2")}, deleteEffect("seq")),
 		transactionRequest([]condition{valueIs("seq", "")}, nil),
 	} {
-		c.send(body)
+		client.send(body)
 	}
 	for i, status := range []byte{statusOK, statusOK, statusRefused, statusOK, statusRefused} {
-		if reply, err := c.receive(); err != nil || reply[0] != status {
+		if reply, err := client.receive(); err != nil || reply[0] != status {
 			t.Fatalf("pipelined write %d answers %v, %v", i, reply, err)
 		}
 	}
@@ -71,21 +71,21 @@ func TestAValueConditionSeesTheWritesOfItsOwnCommit(t *testing.T) {
 
 func TestALeaseReleasesItselfByValue(t *testing.T) {
 	_, address := startServer(t, nil, keepLimits)
-	c := newProject(t, address, nil, "one")
-	held := string(binary.BigEndian.AppendUint64(nil, c.must(t, statusOK, leaseRequest("lock", "me", 60_000)).uint64()))
-	c.must(t, statusRefused, transactionRequest([]condition{valueIs("lock", held+"you")}, deleteEffect("lock")))
-	c.must(t, statusOK, transactionRequest([]condition{valueIs("lock", held+"me")}, deleteEffect("lock")))
+	client := newProject(t, address, nil, "one")
+	held := string(binary.BigEndian.AppendUint64(nil, client.must(t, statusOK, leaseRequest("lock", "me", 60_000)).uint64()))
+	client.must(t, statusRefused, transactionRequest([]condition{valueIs("lock", held+"you")}, deleteEffect("lock")))
+	client.must(t, statusOK, transactionRequest([]condition{valueIs("lock", held+"me")}, deleteEffect("lock")))
 }
 
 func TestValueConditionsStayInsideTheProject(t *testing.T) {
 	_, address := startServer(t, nil, keepLimits)
-	a, prefixProject := newProject(t, address, nil, "a"), newProject(t, address, nil, "ab")
-	a.must(t, statusOK, putRequest("k", "A"))
+	project, prefixProject := newProject(t, address, nil, "a"), newProject(t, address, nil, "ab")
+	project.must(t, statusOK, putRequest("k", "A"))
 	prefixProject.must(t, statusOK, putRequest("k", "AB"))
-	a.must(t, statusRefused, transactionRequest([]condition{valueIs("k", "AB")}, nil))
-	a.must(t, statusOK, transactionRequest([]condition{valueIs("k", "A")}, nil))
+	project.must(t, statusRefused, transactionRequest([]condition{valueIs("k", "AB")}, nil))
+	project.must(t, statusOK, transactionRequest([]condition{valueIs("k", "A")}, nil))
 	prefixProject.must(t, statusOK, transactionRequest([]condition{valueIs("k", "AB")}, deleteEffect("k")))
-	if value, _, _ := a.get(t, "k"); value != "A" {
+	if value, _, _ := project.get(t, "k"); value != "A" {
 		t.Fatalf("a holds %q", value)
 	}
 	login(t, address, nil, adminName, adminPassword).must(t, statusForbidden, transactionRequest([]condition{valueIs("k", "A")}, nil))
@@ -94,7 +94,7 @@ func TestValueConditionsStayInsideTheProject(t *testing.T) {
 // TestValueConditionsMatchAMap compares a sequential client with a map over random writes that name the key's value.
 func TestValueConditionsMatchAMap(t *testing.T) {
 	_, address := startServer(t, nil, keepLimits)
-	c := newProject(t, address, nil, "one")
+	client := newProject(t, address, nil, "one")
 	random := rand.New(rand.NewPCG(1, 2))
 	model := map[string]string{}
 	for step := range 1500 {
@@ -113,7 +113,7 @@ func TestValueConditionsMatchAMap(t *testing.T) {
 		if holds {
 			status = statusOK
 		}
-		c.must(t, status, transactionRequest([]condition{valueIs(key, want)}, effects))
+		client.must(t, status, transactionRequest([]condition{valueIs(key, want)}, effects))
 		if holds && effects[0].operation == effectDelete {
 			delete(model, key)
 		} else if holds {
@@ -121,10 +121,10 @@ func TestValueConditionsMatchAMap(t *testing.T) {
 		}
 		if random.IntN(3) == 0 {
 			value := strings.Repeat(string(rune('a'+random.IntN(3))), random.IntN(4))
-			c.must(t, statusOK, putRequest(key, value))
+			client.must(t, statusOK, putRequest(key, value))
 			model[key] = value
 		}
-		got, _, present := c.get(t, key)
+		got, _, present := client.get(t, key)
 		if modeled, ok := model[key]; present != ok || got != modeled {
 			t.Fatalf("step %d: %s holds %q (%v), the model holds %q (%v)", step, key, got, present, modeled, ok)
 		}
@@ -136,25 +136,25 @@ func TestValueConditionsMatchAMap(t *testing.T) {
 // for a different value than the client read, and a value condition refuses it.
 func TestAPromotedFollowerRefusesAVersionThatNamesAnotherValue(t *testing.T) {
 	_, address := startPrimary(t, nil, keepLimits)
-	c := newProject(t, address, nil, "one")
-	c.must(t, statusOK, putRequest("k", "first"))
+	client := newProject(t, address, nil, "one")
+	client.must(t, statusOK, putRequest("k", "first"))
 	running := startFollower(t, t.TempDir(), address, "")
 	running.waitFor(t, 1)
 	running.stop()
 	running.store.Close()
-	c.must(t, statusOK, putRequest("k", "read"))
-	_, readVersion, _ := c.get(t, "k")
+	client.must(t, statusOK, putRequest("k", "read"))
+	_, readVersion, _ := client.get(t, "k")
 	opened, err := store.Open(running.directory)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { opened.Close() })
 	_, promoted := serveStore(t, opened, nil, keepLimits)
-	p := login(t, promoted, nil, "one", "one password")
-	p.must(t, statusOK, putRequest("k", "other"))
-	if _, held, _ := p.get(t, "k"); held != readVersion {
+	promotedClient := login(t, promoted, nil, "one", "one password")
+	promotedClient.must(t, statusOK, putRequest("k", "other"))
+	if _, held, _ := promotedClient.get(t, "k"); held != readVersion {
 		t.Fatalf("the promoted server holds k at version %d, and the test needs %d", held, readVersion)
 	}
-	p.must(t, statusRefused, transactionRequest([]condition{valueIs("k", "read")}, putEffect("k", "mine")))
-	p.must(t, statusOK, transactionRequest([]condition{{key: []byte("k"), version: readVersion}}, putEffect("k", "mine")))
+	promotedClient.must(t, statusRefused, transactionRequest([]condition{valueIs("k", "read")}, putEffect("k", "mine")))
+	promotedClient.must(t, statusOK, transactionRequest([]condition{{key: []byte("k"), version: readVersion}}, putEffect("k", "mine")))
 }

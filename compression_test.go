@@ -30,19 +30,19 @@ func compressingStore(t *testing.T) (*store.Store, string) {
 func TestTheServerReturnsCompressedValuesWhole(t *testing.T) {
 	opened, directory := compressingStore(t)
 	_, address := serveStore(t, opened, nil, keepLimits)
-	c := newProject(t, address, nil, "one")
+	client := newProject(t, address, nil, "one")
 	values := map[string]string{}
 	for _, size := range []int{0, 1, 255, 256, 257, 5000, 600000} {
 		key := fmt.Sprint("k", size)
 		values[key] = strings.Repeat("compressible text ", size/18+1)[:size]
-		c.must(t, statusOK, putRequest(key, values[key]))
+		client.must(t, statusOK, putRequest(key, values[key]))
 	}
 	for key, value := range values {
-		if got, _, found := c.get(t, key); !found || got != value {
+		if got, _, found := client.get(t, key); !found || got != value {
 			t.Errorf("a get of %s returned %d bytes, found %v", key, len(got), found)
 		}
 	}
-	listed := c.scan(t, "k", 0, "", everything)
+	listed := client.scan(t, "k", 0, "", everything)
 	if len(listed.keys) != len(values) {
 		t.Fatalf("a scan lists %d keys", len(listed.keys))
 	}
@@ -51,8 +51,8 @@ func TestTheServerReturnsCompressedValuesWhole(t *testing.T) {
 			t.Errorf("a scan returned %d bytes for %s", len(listed.values[i]), key)
 		}
 	}
-	c.must(t, statusOK, transactionRequest([]condition{{key: []byte("k5000"), onValue: true, value: []byte(values["k5000"])}}, []effect{{operation: effectPut, key: []byte("flag"), value: []byte("held")}}))
-	if value, _, _ := c.get(t, "flag"); value != "held" {
+	client.must(t, statusOK, transactionRequest([]condition{{key: []byte("k5000"), onValue: true, value: []byte(values["k5000"])}}, []effect{{operation: effectPut, key: []byte("flag"), value: []byte("held")}}))
+	if value, _, _ := client.get(t, "flag"); value != "held" {
 		t.Errorf("a value condition on a compressed key did not hold, and flag reads %q", value)
 	}
 	if fileInformation, err := os.Stat(filepath.Join(directory, "00000000.log")); err != nil || fileInformation.Size() > 20000 {
@@ -82,11 +82,11 @@ func TestTheBinaryTakesTheCompressionFlags(t *testing.T) {
 	data := filepath.Join(directory, "data")
 	process, address := runBinary(t, built, "-data-directory", data, "-admin-password-hash", hashFile, "-compress-minimum-bytes", "100", "-compression-level", "9")
 	login(t, address, nil, adminName, adminPassword).must(t, statusOK, setCredentialRequest("one", "one password"))
-	c := login(t, address, nil, "one", "one password")
+	client := login(t, address, nil, "one", "one password")
 	value := strings.Repeat("0123456789", 20000)
-	c.must(t, statusOK, putRequest("big", value))
-	c.must(t, statusOK, putRequest("small", strings.Repeat("a", 99)))
-	if got, _, _ := c.get(t, "big"); got != value {
+	client.must(t, statusOK, putRequest("big", value))
+	client.must(t, statusOK, putRequest("small", strings.Repeat("a", 99)))
+	if got, _, _ := client.get(t, "big"); got != value {
 		t.Errorf("the server returned %d bytes for a value of %d", len(got), len(value))
 	}
 	process.Process.Kill()
@@ -121,12 +121,12 @@ func TestTheAdministrativeCredentialSetsTheCompressionDictionary(t *testing.T) {
 		if round == 1 {
 			admin.must(t, statusOK, setCompressionDictionaryRequest(1, []byte(jsonLikeRecord(0)+jsonLikeRecord(1))))
 		}
-		c := login(t, address, nil, "one", "one password")
+		client := login(t, address, nil, "one", "one password")
 		for i := range 200 {
-			c.must(t, statusOK, putRequest(fmt.Sprint("k", i), jsonLikeRecord(i+10)))
+			client.must(t, statusOK, putRequest(fmt.Sprint("k", i), jsonLikeRecord(i+10)))
 		}
 		for _, i := range []int{0, 99, 199} {
-			if value, _, _ := c.get(t, fmt.Sprint("k", i)); value != jsonLikeRecord(i+10) {
+			if value, _, _ := client.get(t, fmt.Sprint("k", i)); value != jsonLikeRecord(i+10) {
 				t.Errorf("round %d: k%d reads back as %d bytes", round, i, len(value))
 			}
 		}

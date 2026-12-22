@@ -15,66 +15,66 @@ func unchanged(start, end string, since uint64) []byte {
 
 func TestARangeConditionOverTheWire(t *testing.T) {
 	_, address := startServer(t, nil, keepLimits)
-	c, writer := newProject(t, address, nil, "one"), login(t, address, nil, "one", "one password")
+	client, writer := newProject(t, address, nil, "one"), login(t, address, nil, "one", "one password")
 	for _, key := range []string{"a/1", "a/2", "b/1"} {
-		c.must(t, statusOK, putRequest(key, "x"))
+		client.must(t, statusOK, putRequest(key, "x"))
 	}
-	_, since := c.rangeScan(t, "a/", "b", flagKeysOnly, "", everything)
-	c.must(t, statusOK, unchanged("a/", "b", since))
-	c.must(t, statusOK, unchanged("a/", "", since))
+	_, since := client.rangeScan(t, "a/", "b", flagKeysOnly, "", everything)
+	client.must(t, statusOK, unchanged("a/", "b", since))
+	client.must(t, statusOK, unchanged("a/", "", since))
 	// A write outside the range leaves the condition.
 	writer.must(t, statusOK, putRequest("b/2", "x"))
 	writer.must(t, statusOK, putRequest("a", "x"))
-	c.must(t, statusOK, unchanged("a/", "b", since))
-	c.must(t, statusRefused, unchanged("a/", "", since))
+	client.must(t, statusOK, unchanged("a/", "b", since))
+	client.must(t, statusRefused, unchanged("a/", "", since))
 	for name, change := range map[string][]byte{
 		"an insert":      putRequest("a/3", "x"),
 		"a put":          putRequest("a/1", "y"),
 		"a delete":       deleteRequest("a/2"),
 		"a range delete": rangeDeleteRequest("a/", "b", 10),
 	} {
-		_, since = c.rangeScan(t, "a/", "b", flagKeysOnly, "", everything)
-		c.must(t, statusOK, unchanged("a/", "b", since))
+		_, since = client.rangeScan(t, "a/", "b", flagKeysOnly, "", everything)
+		client.must(t, statusOK, unchanged("a/", "b", since))
 		writer.must(t, statusOK, putRequest("a/0", name))
-		c.must(t, statusRefused, unchanged("a/", "b", since))
-		_, since = c.rangeScan(t, "a/", "b", flagKeysOnly, "", everything)
+		client.must(t, statusRefused, unchanged("a/", "b", since))
+		_, since = client.rangeScan(t, "a/", "b", flagKeysOnly, "", everything)
 		writer.must(t, statusOK, change)
 		if name == "a delete" || name == "a range delete" {
-			c.must(t, statusRefused, unchanged("a/", "b", since))
+			client.must(t, statusRefused, unchanged("a/", "b", since))
 		}
-		if _, held := c.rangeScan(t, "a/", "b", flagKeysOnly, "", everything); held <= since {
+		if _, held := client.rangeScan(t, "a/", "b", flagKeysOnly, "", everything); held <= since {
 			t.Fatalf("%s left the sequence at %d", name, held)
 		}
 	}
 	// A key that another request of the same pipelined requests puts refuses the condition behind it.
-	_, since = c.rangeScan(t, "a/", "b", flagKeysOnly, "", everything)
-	if err := c.send(putRequest("a/9", "x")); err != nil {
+	_, since = client.rangeScan(t, "a/", "b", flagKeysOnly, "", everything)
+	if err := client.send(putRequest("a/9", "x")); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.send(unchanged("a/", "b", since)); err != nil {
+	if err := client.send(unchanged("a/", "b", since)); err != nil {
 		t.Fatal(err)
 	}
 	for _, status := range []byte{statusOK, statusRefused} {
-		if f, err := c.receive(); err != nil || f[0] != status {
-			t.Fatalf("a put and a condition behind it in one set of pipelined requests answered %v with %v, and %d is expected", f, err, status)
+		if reply, err := client.receive(); err != nil || reply[0] != status {
+			t.Fatalf("a put and a condition behind it in one set of pipelined requests answered %v with %v, and %d is expected", reply, err, status)
 		}
 	}
 }
 
 func TestADeletedKeyRefusesAConditionAtTheSequenceBefore(t *testing.T) {
 	_, address := startServer(t, nil, keepLimits)
-	c := newProject(t, address, nil, "one")
-	c.must(t, statusOK, putRequest("k", "x"))
-	_, before := c.rangeScan(t, "", "", flagKeysOnly, "", 0)
-	deleted := c.must(t, statusOK, deleteRequest("k")).uint64()
-	c.must(t, statusRefused, unchanged("", "", before))
-	c.must(t, statusOK, unchanged("", "", deleted))
+	client := newProject(t, address, nil, "one")
+	client.must(t, statusOK, putRequest("k", "x"))
+	_, before := client.rangeScan(t, "", "", flagKeysOnly, "", 0)
+	deleted := client.must(t, statusOK, deleteRequest("k")).uint64()
+	client.must(t, statusRefused, unchanged("", "", before))
+	client.must(t, statusOK, unchanged("", "", deleted))
 }
 
 func TestRangeConditionLimits(t *testing.T) {
-	s, address := startServer(t, nil, keepLimits)
-	c := newProject(t, address, nil, "one")
-	sequence := c.must(t, statusOK, putRequest("k", "x")).uint64()
+	runningServer, address := startServer(t, nil, keepLimits)
+	client := newProject(t, address, nil, "one")
+	sequence := client.must(t, statusOK, putRequest("k", "x")).uint64()
 	ranges := func(count int, since uint64) []byte {
 		conditions := make([]condition, count)
 		for i := range conditions {
@@ -82,9 +82,9 @@ func TestRangeConditionLimits(t *testing.T) {
 		}
 		return transactionRequest(conditions, nil)
 	}
-	c.must(t, statusOK, ranges(maxRangeConditions, sequence))
-	c.must(t, statusInvalid, ranges(maxRangeConditions+1, sequence))
-	c.must(t, statusInvalid, ranges(1, sequence+1))
+	client.must(t, statusOK, ranges(maxRangeConditions, sequence))
+	client.must(t, statusInvalid, ranges(maxRangeConditions+1, sequence))
+	client.must(t, statusInvalid, ranges(1, sequence+1))
 	keys := func(count int) []byte {
 		conditions := make([]condition, count)
 		for i := range conditions {
@@ -92,10 +92,10 @@ func TestRangeConditionLimits(t *testing.T) {
 		}
 		return transactionRequest(conditions, nil)
 	}
-	c.must(t, statusOK, keys(maxKeyConditions))
-	c.must(t, statusInvalid, keys(maxKeyConditions+1))
+	client.must(t, statusOK, keys(maxKeyConditions))
+	client.must(t, statusInvalid, keys(maxKeyConditions+1))
 	// A range that holds one key more than the 1,000,000 that docs/limits.md gives as the scan limit.
-	if err := s.store.Update(func(transaction *store.Transaction) error {
+	if err := runningServer.store.Update(func(transaction *store.Transaction) error {
 		for i := range 1_000_001 {
 			transaction.Put(fmt.Appendf(nil, "pone\x00big%07d", i), nil)
 		}
@@ -103,9 +103,9 @@ func TestRangeConditionLimits(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	_, sequence = c.rangeScan(t, "", "", flagKeysOnly, "", 0)
-	c.must(t, statusInvalid, unchanged("big", "bih", sequence))
-	c.must(t, statusOK, unchanged("big0000000", "big0000010", sequence))
+	_, sequence = client.rangeScan(t, "", "", flagKeysOnly, "", 0)
+	client.must(t, statusInvalid, unchanged("big", "bih", sequence))
+	client.must(t, statusOK, unchanged("big0000000", "big0000010", sequence))
 }
 
 // TestARangeConditionStaysInsideItsPrefix lets projects whose names share a prefix put and delete keys that hold

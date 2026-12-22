@@ -7,46 +7,46 @@ import (
 )
 
 // encodeRequest writes a decoded request as the protocol lays its fields out.
-func encodeRequest(r request) []byte {
-	switch r.operation {
+func encodeRequest(decodedRequest request) []byte {
+	switch decodedRequest.operation {
 	case operationGet:
-		body := getRequest(string(r.key))
-		body[len(body)-9] = r.flags
-		return binary.BigEndian.AppendUint64(body[:len(body)-8], r.version)
+		body := getRequest(string(decodedRequest.key))
+		body[len(body)-9] = decodedRequest.flags
+		return binary.BigEndian.AppendUint64(body[:len(body)-8], decodedRequest.version)
 	case operationMultiGet:
-		body := append([]byte{operationMultiGet}, uint32Bytes(uint32(len(r.keys)))...)
-		for _, key := range r.keys {
+		body := append([]byte{operationMultiGet}, uint32Bytes(uint32(len(decodedRequest.keys)))...)
+		for _, key := range decodedRequest.keys {
 			body = appendBytes(body, key)
 		}
 		return body
 	case operationScan:
-		return scanRequest(string(r.key), r.flags, string(r.after), r.limit)
+		return scanRequest(string(decodedRequest.key), decodedRequest.flags, string(decodedRequest.after), decodedRequest.limit)
 	case operationRangeScan:
-		return rangeScanRequest(string(r.key), string(r.end), r.flags, string(r.after), r.limit)
+		return rangeScanRequest(string(decodedRequest.key), string(decodedRequest.end), decodedRequest.flags, string(decodedRequest.after), decodedRequest.limit)
 	case operationRangeDelete:
-		return rangeDeleteRequest(string(r.key), string(r.end), r.limit)
+		return rangeDeleteRequest(string(decodedRequest.key), string(decodedRequest.end), decodedRequest.limit)
 	case operationCount:
-		return countRequest(string(r.key), r.grouping, r.parameter)
+		return countRequest(string(decodedRequest.key), decodedRequest.grouping, decodedRequest.parameter)
 	case operationPut:
-		return putRequest(string(r.key), string(r.value))
+		return putRequest(string(decodedRequest.key), string(decodedRequest.value))
 	case operationPutReturningPrevious:
-		return putReturningPreviousRequest(string(r.key), string(r.value))
+		return putReturningPreviousRequest(string(decodedRequest.key), string(decodedRequest.value))
 	case operationDelete, operationDeleteReturningPrevious, operationDeleteCredential, operationDeleteProjectKeys:
-		return appendBytes([]byte{r.operation}, r.key)
+		return appendBytes([]byte{decodedRequest.operation}, decodedRequest.key)
 	case operationTransaction:
-		return transactionRequest(r.conditions, r.effects)
+		return transactionRequest(decodedRequest.conditions, decodedRequest.effects)
 	case operationLease:
-		return leaseRequest(string(r.key), string(r.value), r.milliseconds)
+		return leaseRequest(string(decodedRequest.key), string(decodedRequest.value), decodedRequest.milliseconds)
 	case operationSetCredential:
-		return setCredentialRequest(string(r.key), string(r.value))
+		return setCredentialRequest(string(decodedRequest.key), string(decodedRequest.value))
 	case operationSetCompressionDictionary:
-		return setCompressionDictionaryRequest(r.number, r.dictionary)
+		return setCompressionDictionaryRequest(decodedRequest.number, decodedRequest.dictionary)
 	case operationStream:
-		return streamRequest(r.segment, r.offset, r.value)
+		return streamRequest(decodedRequest.segment, decodedRequest.offset, decodedRequest.value)
 	case operationStreamSynchronous:
-		return synchronousStreamRequest(r.segment, r.offset, r.value, r.identity, r.storedSequence)
+		return synchronousStreamRequest(decodedRequest.segment, decodedRequest.offset, decodedRequest.value, decodedRequest.identity, decodedRequest.storedSequence)
 	}
-	return []byte{r.operation}
+	return []byte{decodedRequest.operation}
 }
 
 var definedRequests = [][]byte{
@@ -162,14 +162,14 @@ func TestDecodeRequestAcceptsTheDefinedBodies(t *testing.T) {
 }
 
 // FuzzDecodeRequest requires that each body decodes to the fields that encode to it, or is refused.
-func FuzzDecodeRequest(f *testing.F) {
+func FuzzDecodeRequest(fuzzing *testing.F) {
 	for _, body := range definedRequests {
-		f.Add(body)
+		fuzzing.Add(body)
 	}
 	for _, body := range malformedRequests {
-		f.Add(body)
+		fuzzing.Add(body)
 	}
-	f.Fuzz(func(t *testing.T, body []byte) {
+	fuzzing.Fuzz(func(t *testing.T, body []byte) {
 		decoded, defined := decodeRequest(body)
 		if !defined {
 			return

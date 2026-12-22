@@ -26,7 +26,7 @@ const adminPassword = "the administrative password"
 
 // startServer serves a new store on a loopback port, over TLS when encryption is set, under the
 // limits that adjust leaves.
-func startServer(t *testing.T, encryption *tls.Config, adjust func(*limits)) (s *server, address string) {
+func startServer(t *testing.T, encryption *tls.Config, adjust func(*limits)) (runningServer *server, address string) {
 	t.Helper()
 	opened, err := store.Open(t.TempDir())
 	if err != nil {
@@ -36,7 +36,7 @@ func startServer(t *testing.T, encryption *tls.Config, adjust func(*limits)) (s 
 	return serveStore(t, opened, encryption, adjust)
 }
 
-func serveStore(t *testing.T, opened *store.Store, encryption *tls.Config, adjust func(*limits)) (s *server, address string) {
+func serveStore(t *testing.T, opened *store.Store, encryption *tls.Config, adjust func(*limits)) (runningServer *server, address string) {
 	t.Helper()
 	hash, err := hashPassword(adminPassword)
 	if err != nil {
@@ -46,7 +46,7 @@ func serveStore(t *testing.T, opened *store.Store, encryption *tls.Config, adjus
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s, err = newServer(opened, check, []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")}); err != nil {
+	if runningServer, err = newServer(opened, check, []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")}); err != nil {
 		t.Fatal(err)
 	}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -57,14 +57,14 @@ func serveStore(t *testing.T, opened *store.Store, encryption *tls.Config, adjus
 		listener = tls.NewListener(listener, encryption)
 	}
 	t.Cleanup(func() { listener.Close() })
-	adjust(&s.limits)
-	go s.serve(listener)
-	return s, listener.Addr().String()
+	adjust(&runningServer.limits)
+	go runningServer.serve(listener)
+	return runningServer, listener.Addr().String()
 }
 
 // newCertificate writes a self-signed certificate for 127.0.0.1 and its key into a directory, and
 // returns the server's configuration and the client's, which trusts that certificate alone.
-func newCertificate(t *testing.T, directory string) (server, client *tls.Config) {
+func newCertificate(t *testing.T, directory string) (serverConfiguration, client *tls.Config) {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -123,39 +123,39 @@ func connect(t testing.TB, address string, encryption *tls.Config) *testClient {
 // login opens a connection and requires that the server accepts the name and password.
 func login(t testing.TB, address string, encryption *tls.Config, name, password string) *testClient {
 	t.Helper()
-	c := connect(t, address, encryption)
-	if reply, err := c.call(helloFrame(name, password)); err != nil || len(reply) != 1 || reply[0] != statusOK {
+	client := connect(t, address, encryption)
+	if reply, err := client.call(helloFrame(name, password)); err != nil || len(reply) != 1 || reply[0] != statusOK {
 		t.Fatalf("the login of %s answered %v, %v", name, reply, err)
 	}
-	return c
+	return client
 }
 
-func (c *testClient) send(body []byte) error {
-	_, err := c.socket.Write(append(binary.BigEndian.AppendUint32(nil, uint32(len(body))), body...))
+func (client *testClient) send(body []byte) error {
+	_, err := client.socket.Write(append(binary.BigEndian.AppendUint32(nil, uint32(len(body))), body...))
 	return err
 }
 
-func (c *testClient) receive() ([]byte, error) {
+func (client *testClient) receive() ([]byte, error) {
 	var header [4]byte
-	if _, err := io.ReadFull(c.reader, header[:]); err != nil {
+	if _, err := io.ReadFull(client.reader, header[:]); err != nil {
 		return nil, err
 	}
 	reply := make([]byte, binary.BigEndian.Uint32(header[:]))
-	_, err := io.ReadFull(c.reader, reply)
+	_, err := io.ReadFull(client.reader, reply)
 	return reply, err
 }
 
-func (c *testClient) call(body []byte) ([]byte, error) {
-	if err := c.send(body); err != nil {
+func (client *testClient) call(body []byte) ([]byte, error) {
+	if err := client.send(body); err != nil {
 		return nil, err
 	}
-	return c.receive()
+	return client.receive()
 }
 
 // must sends a request and returns the fields of its reply after the status, which it requires.
-func (c *testClient) must(t testing.TB, status byte, body []byte) *fields {
+func (client *testClient) must(t testing.TB, status byte, body []byte) *fields {
 	t.Helper()
-	reply, err := c.call(body)
+	reply, err := client.call(body)
 	if err != nil || len(reply) == 0 || reply[0] != status {
 		t.Fatalf("the request %q answered %q, %v, and the test expects the status %d", body, reply, err, status)
 	}
@@ -163,15 +163,15 @@ func (c *testClient) must(t testing.TB, status byte, body []byte) *fields {
 }
 
 // get returns a key's value and version.
-func (c *testClient) get(t testing.TB, key string) (value string, version uint64, found bool) {
+func (client *testClient) get(t testing.TB, key string) (value string, version uint64, found bool) {
 	t.Helper()
-	f := c.must(t, statusOK, getRequest(key))
-	if f.byte() == 0 {
+	frameFields := client.must(t, statusOK, getRequest(key))
+	if frameFields.byte() == 0 {
 		return "", 0, false
 	}
-	version = f.uint64()
-	f.byte()
-	return string(f.bytes()), version, true
+	version = frameFields.uint64()
+	frameFields.byte()
+	return string(frameFields.bytes()), version, true
 }
 
 // A listing is a scan's reply.
@@ -180,31 +180,31 @@ type listing struct {
 	more         bool
 }
 
-func (c *testClient) scan(t testing.TB, prefix string, flags byte, after string, limit uint32) (listed listing) {
+func (client *testClient) scan(t testing.TB, prefix string, flags byte, after string, limit uint32) (listed listing) {
 	t.Helper()
-	return readListing(t, c.must(t, statusOK, scanRequest(prefix, flags, after, limit)), flags)
+	return readListing(t, client.must(t, statusOK, scanRequest(prefix, flags, after, limit)), flags)
 }
 
 // rangeScan returns a range scan's listing and the sequence number that its reply carries.
-func (c *testClient) rangeScan(t testing.TB, start, end string, flags byte, after string, limit uint32) (listed listing, sequence uint64) {
+func (client *testClient) rangeScan(t testing.TB, start, end string, flags byte, after string, limit uint32) (listed listing, sequence uint64) {
 	t.Helper()
-	f := c.must(t, statusOK, rangeScanRequest(start, end, flags, after, limit))
-	sequence = f.uint64()
-	return readListing(t, f, flags), sequence
+	frameFields := client.must(t, statusOK, rangeScanRequest(start, end, flags, after, limit))
+	sequence = frameFields.uint64()
+	return readListing(t, frameFields, flags), sequence
 }
 
 // readListing reads the more byte and the entries of a scan reply's fields.
-func readListing(t testing.TB, f *fields, flags byte) (listed listing) {
+func readListing(t testing.TB, frameFields *fields, flags byte) (listed listing) {
 	t.Helper()
-	listed.more = f.byte() == 1
-	for count := f.uint32(); count > 0; count-- {
-		listed.keys = append(listed.keys, string(f.bytes()))
-		f.uint64()
+	listed.more = frameFields.byte() == 1
+	for count := frameFields.uint32(); count > 0; count-- {
+		listed.keys = append(listed.keys, string(frameFields.bytes()))
+		frameFields.uint64()
 		if flags&flagKeysOnly == 0 {
-			listed.values = append(listed.values, string(f.bytes()))
+			listed.values = append(listed.values, string(frameFields.bytes()))
 		}
 	}
-	if !f.whole || len(f.rest) != 0 {
+	if !frameFields.whole || len(frameFields.rest) != 0 {
 		t.Fatalf("the scan's reply ends at another place than its last entry")
 	}
 	return listed
@@ -218,11 +218,11 @@ type deletion struct {
 }
 
 // deleteRange sends a range delete and returns its reply.
-func (c *testClient) deleteRange(t testing.TB, start, end string, limit uint32) (done deletion) {
+func (client *testClient) deleteRange(t testing.TB, start, end string, limit uint32) (done deletion) {
 	t.Helper()
-	f := c.must(t, statusOK, rangeDeleteRequest(start, end, limit))
-	done.sequence, done.deleted, done.more, done.last = f.uint64(), f.uint64(), f.byte() == 1, string(f.bytes())
-	if !f.whole || len(f.rest) != 0 {
+	frameFields := client.must(t, statusOK, rangeDeleteRequest(start, end, limit))
+	done.sequence, done.deleted, done.more, done.last = frameFields.uint64(), frameFields.uint64(), frameFields.byte() == 1, string(frameFields.bytes())
+	if !frameFields.whole || len(frameFields.rest) != 0 {
 		t.Fatal("the range delete's reply ends at another place than its last key")
 	}
 	return done

@@ -4,11 +4,11 @@ import (
 	"testing"
 )
 
-func (c *testClient) sequence(t testing.TB) uint64 {
+func (client *testClient) sequence(t testing.TB) uint64 {
 	t.Helper()
-	f := c.must(t, statusOK, []byte{operationSequence})
-	number := f.uint64()
-	if !f.whole || len(f.rest) != 0 {
+	frameFields := client.must(t, statusOK, []byte{operationSequence})
+	number := frameFields.uint64()
+	if !frameFields.whole || len(frameFields.rest) != 0 {
 		t.Fatal("the sequence reply ends at another place than its number")
 	}
 	return number
@@ -16,32 +16,32 @@ func (c *testClient) sequence(t testing.TB) uint64 {
 
 func TestSequenceReturnsTheLastCommit(t *testing.T) {
 	_, address := startServer(t, nil, keepLimits)
-	c := newProject(t, address, nil, "one")
+	client := newProject(t, address, nil, "one")
 	other := newProject(t, address, nil, "two")
 	// The two credentials' own commits come first, and the store counts every project's commits.
-	start := c.sequence(t)
+	start := client.sequence(t)
 	if start == 0 {
 		t.Fatal("a store with two credentials has the sequence 0")
 	}
-	if written := c.must(t, statusOK, putRequest("a", "x")).uint64(); written != start+1 || c.sequence(t) != written {
-		t.Fatalf("after a put at %d the sequence is %d, and it was %d", written, c.sequence(t), start)
+	if written := client.must(t, statusOK, putRequest("a", "x")).uint64(); written != start+1 || client.sequence(t) != written {
+		t.Fatalf("after a put at %d the sequence is %d, and it was %d", written, client.sequence(t), start)
 	}
-	c.must(t, statusOK, transactionRequest(nil, nil))
+	client.must(t, statusOK, transactionRequest(nil, nil))
 	deleted := other.must(t, statusOK, deleteRequest("a")).uint64()
-	if c.sequence(t) != deleted || other.sequence(t) != deleted {
-		t.Fatalf("after a delete at %d the sequences are %d and %d", deleted, c.sequence(t), other.sequence(t))
+	if client.sequence(t) != deleted || other.sequence(t) != deleted {
+		t.Fatalf("after a delete at %d the sequences are %d and %d", deleted, client.sequence(t), other.sequence(t))
 	}
 	for _, body := range [][]byte{{operationSequence}, putRequest("b", "x"), {operationSequence}} {
-		if err := c.send(body); err != nil {
+		if err := client.send(body); err != nil {
 			t.Fatal(err)
 		}
 	}
-	first, err := c.receive()
+	first, err := client.receive()
 	if err != nil || len(first) != 9 || first[0] != statusOK {
 		t.Fatalf("the first reply of the pipelined requests is %q, %v", first, err)
 	}
-	second, _ := c.receive()
-	third, _ := c.receive()
+	second, _ := client.receive()
+	third, _ := client.receive()
 	if before, after, written := fieldsOf(first[1:]).uint64(), fieldsOf(third[1:]).uint64(), fieldsOf(second[1:]).uint64(); before != deleted || after != written || written != deleted+1 {
 		t.Fatalf("the pipelined requests answer the sequences %d and %d around a put at %d, and the last commit was %d", before, after, written, deleted)
 	}
@@ -55,12 +55,12 @@ func fieldsOf(body []byte) *fields { return &fields{rest: body, whole: true} }
 // has stopped following, and requires the primary to apply the condition to the writes that the follower lacks.
 func TestAConditionAtAFollowersSequenceSeesThePrimarysLaterWrites(t *testing.T) {
 	_, address := startPrimary(t, nil, keepLimits)
-	c := newProject(t, address, nil, "one")
+	client := newProject(t, address, nil, "one")
 	running := startFollower(t, t.TempDir(), address, "")
 	for i := range 3 {
-		c.must(t, statusOK, putRequest("a/"+string(rune('0'+i)), "x"))
+		client.must(t, statusOK, putRequest("a/"+string(rune('0'+i)), "x"))
 	}
-	last := c.must(t, statusOK, putRequest("b/1", "x")).uint64()
+	last := client.must(t, statusOK, putRequest("b/1", "x")).uint64()
 	running.waitFor(t, last)
 	running.stop()
 	reader := login(t, running.address, nil, "one", "one password")
@@ -69,9 +69,9 @@ func TestAConditionAtAFollowersSequenceSeesThePrimarysLaterWrites(t *testing.T) 
 	if held != last {
 		t.Fatalf("the stopped follower holds the sequence %d, and the primary's last commit is %d", held, last)
 	}
-	c.must(t, statusOK, putRequest("b/2", "x"))
-	c.must(t, statusOK, unchanged("a/", "b", held))
-	c.must(t, statusRefused, unchanged("b", "c", held))
+	client.must(t, statusOK, putRequest("b/2", "x"))
+	client.must(t, statusOK, unchanged("a/", "b", held))
+	client.must(t, statusRefused, unchanged("b", "c", held))
 	if lagging := reader.sequence(t); lagging != held {
 		t.Fatalf("the stopped follower's sequence moved from %d to %d", held, lagging)
 	}

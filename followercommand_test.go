@@ -30,7 +30,7 @@ func waitForKey(t *testing.T, address, key, value string) {
 // to it as a primary.
 func TestTheBinaryFollowsRestartsAndPromotes(t *testing.T) {
 	built, directory := buildBinary(t), t.TempDir()
-	write := func(name string, content string) string {
+	writeFile := func(name string, content string) string {
 		path := filepath.Join(directory, name)
 		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 			t.Fatal(err)
@@ -45,13 +45,13 @@ func TestTheBinaryFollowsRestartsAndPromotes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	adminFile, replicationFile, passwordFile := write("admin-hash", adminHash), write("replication-hash", replicationHash), write("password", replicationPassword+"\n")
+	adminFile, replicationFile, passwordFile := writeFile("admin-hash", adminHash), writeFile("replication-hash", replicationHash), writeFile("password", replicationPassword+"\n")
 	_, clientTLS := newCertificate(t, directory)
 	certificate := filepath.Join(directory, "certificate.pem")
 	_, primaryAddress := runBinary(t, built, "-data-directory", filepath.Join(directory, "primary"), "-admin-password-hash", adminFile,
 		"-certificate", certificate, "-key", filepath.Join(directory, "key.pem"), "-replication-password-hash", replicationFile)
-	c := newProject(t, primaryAddress, clientTLS, "one")
-	c.must(t, statusOK, putRequest("first", "1"))
+	client := newProject(t, primaryAddress, clientTLS, "one")
+	client.must(t, statusOK, putRequest("first", "1"))
 	followerDirectory := filepath.Join(directory, "follower")
 	followerArguments := []string{"-data-directory", followerDirectory, "-admin-password-hash", adminFile, "-follow", primaryAddress, "-follow-password-file", passwordFile, "-follow-certificate-authority-file", certificate}
 	process, address := runBinary(t, built, followerArguments...)
@@ -64,11 +64,11 @@ func TestTheBinaryFollowsRestartsAndPromotes(t *testing.T) {
 	// The follower ends without a signal handler's help, and a restart resumes where its log ends.
 	process.Process.Kill()
 	process.Wait()
-	last := c.must(t, statusOK, putRequest("second", "2")).uint64()
+	last := client.must(t, statusOK, putRequest("second", "2")).uint64()
 	restarted, address := runBinary(t, built, followerArguments...)
 	waitForKey(t, address, "second", "2")
 	reader = login(t, address, nil, "one", "one password")
-	if want, got := c.scan(t, "", 0, "", everything), reader.scan(t, "", 0, "", everything); !slices.Equal(want.keys, got.keys) || !slices.Equal(want.values, got.values) {
+	if want, got := client.scan(t, "", 0, "", everything), reader.scan(t, "", 0, "", everything); !slices.Equal(want.keys, got.keys) || !slices.Equal(want.values, got.values) {
 		t.Fatalf("the primary lists %q and %q, and the follower %q and %q", want.keys, want.values, got.keys, got.values)
 	}
 	restarted.Process.Kill()
@@ -99,7 +99,7 @@ func TestTheBinaryFollowsRestartsAndPromotes(t *testing.T) {
 	if _, logged, status := run(t, built, append([]string{"-listen", "127.0.0.1:0"}, followerArguments...)...); status == 0 || !strings.Contains(logged, "holds files") {
 		t.Fatalf("-follow on a promoted directory ended with status %d and %q", status, logged)
 	}
-	readableByOthers := write("loose", replicationPassword)
+	readableByOthers := writeFile("loose", replicationPassword)
 	os.Chmod(readableByOthers, 0o644)
 	empty := filepath.Join(directory, "empty")
 	os.Mkdir(empty, 0o700)

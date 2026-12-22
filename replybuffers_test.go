@@ -13,14 +13,14 @@ import (
 // reused frame buffer, and requires each reply to equal the bytes that a model of the store gives.
 func TestRepliesMatchAModelAcrossValueSizes(t *testing.T) {
 	_, address := startServer(t, nil, keepLimits)
-	c := newProject(t, address, nil, "one")
+	client := newProject(t, address, nil, "one")
 	random := rand.New(rand.NewPCG(5, 5))
 	type held struct {
 		value   string
 		version uint64
 	}
 	model := map[string]held{}
-	sequence := c.must(t, statusOK, putRequest("warm", "up")).uint64()
+	sequence := client.must(t, statusOK, putRequest("warm", "up")).uint64()
 	sizes := []int{0, 1, 100, 5000, 70000, 600000}
 	for batch := 0; batch < 60; batch++ {
 		var expected [][]byte
@@ -33,7 +33,7 @@ func TestRepliesMatchAModelAcrossValueSizes(t *testing.T) {
 				sequence++
 				model[key] = held{value, sequence}
 				expected = append(expected, binary.BigEndian.AppendUint64([]byte{statusOK}, sequence))
-				if err := c.send(putRequest(key, value)); err != nil {
+				if err := client.send(putRequest(key, value)); err != nil {
 					t.Fatal(err)
 				}
 			case 1:
@@ -43,7 +43,7 @@ func TestRepliesMatchAModelAcrossValueSizes(t *testing.T) {
 					answer = appendBytes(append(binary.BigEndian.AppendUint64(answer, at.version), 1), []byte(at.value))
 				}
 				expected = append(expected, answer)
-				if err := c.send(getRequest(key)); err != nil {
+				if err := client.send(getRequest(key)); err != nil {
 					t.Fatal(err)
 				}
 			case 2:
@@ -53,7 +53,7 @@ func TestRepliesMatchAModelAcrossValueSizes(t *testing.T) {
 					answer = append(binary.BigEndian.AppendUint64(answer, at.version), 0)
 				}
 				expected = append(expected, answer)
-				if err := c.send(binary.BigEndian.AppendUint64(append(appendBytes([]byte{operationGet}, []byte(key)), 0), at.version)); err != nil {
+				if err := client.send(binary.BigEndian.AppendUint64(append(appendBytes([]byte{operationGet}, []byte(key)), 0), at.version)); err != nil {
 					t.Fatal(err)
 				}
 			case 3:
@@ -68,7 +68,7 @@ func TestRepliesMatchAModelAcrossValueSizes(t *testing.T) {
 					}
 				}
 				expected = append(expected, answer)
-				if err := c.send(encodeRequest(request{operation: operationMultiGet, keys: keys})); err != nil {
+				if err := client.send(encodeRequest(request{operation: operationMultiGet, keys: keys})); err != nil {
 					t.Fatal(err)
 				}
 			case 4:
@@ -87,13 +87,13 @@ func TestRepliesMatchAModelAcrossValueSizes(t *testing.T) {
 				}
 				answer := binary.BigEndian.AppendUint32([]byte{statusOK, asByte(total > int(limit))}, count)
 				expected = append(expected, append(answer, listed...))
-				if err := c.send(scanRequest("k", 0, "", limit)); err != nil {
+				if err := client.send(scanRequest("k", 0, "", limit)); err != nil {
 					t.Fatal(err)
 				}
 			}
 		}
 		for i, want := range expected {
-			reply, err := c.receive()
+			reply, err := client.receive()
 			if err != nil {
 				t.Fatal(err)
 			}

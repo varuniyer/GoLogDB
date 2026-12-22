@@ -12,7 +12,7 @@ import (
 func TestPromoteRefusalsFollowTheStateTheSequencesAndTheCount(t *testing.T) {
 	upToDate := synchronousState{state: store.UpToDate, required: 1, counted: 1}
 	five, nine := uint64(5), uint64(9)
-	for name, c := range map[string]struct {
+	for name, testCase := range map[string]struct {
 		state    synchronousState
 		found    bool
 		sequence uint64
@@ -31,7 +31,7 @@ func TestPromoteRefusalsFollowTheStateTheSequencesAndTheCount(t *testing.T) {
 		"another follower is above":          {synchronousState{state: store.UpToDate, required: 1, counted: 2}, true, 5, nil, []uint64{9}, 1},
 		"three counted for two":              {synchronousState{state: store.UpToDate, required: 2, counted: 3}, true, 5, nil, []uint64{5}, 0},
 	} {
-		if got := promoteRefusals(c.state, c.found, c.sequence, c.primary, c.others); len(got) != c.want {
+		if got := promoteRefusals(testCase.state, testCase.found, testCase.sequence, testCase.primary, testCase.others); len(got) != testCase.want {
 			t.Errorf("%s: %d reasons, %q", name, len(got), got)
 		}
 	}
@@ -41,7 +41,7 @@ func TestPromoteRefusalsFollowTheStateTheSequencesAndTheCount(t *testing.T) {
 // file, and no commits. Each refusal leaves the role file, and -accept-loss removes it.
 func TestPromoteTakesTheSequencesThatItIsGiven(t *testing.T) {
 	built := buildBinary(t)
-	follower := func(state string) string {
+	followerContent := func(state string) string {
 		directory := t.TempDir()
 		for name, content := range map[string]string{roleFile: roleText, synchronousStateFile: state} {
 			if content != "" {
@@ -66,7 +66,7 @@ func TestPromoteTakesTheSequencesThatItIsGiven(t *testing.T) {
 	if err := opened.Close(); err != nil {
 		t.Fatal(err)
 	}
-	for name, c := range map[string]struct {
+	for name, testCase := range map[string]struct {
 		state     string
 		arguments []string
 		promoted  bool
@@ -80,14 +80,14 @@ func TestPromoteTakesTheSequencesThatItIsGiven(t *testing.T) {
 		"another follower above":      {"2 1 2 0\n", []string{"-other-sequences", "4"}, false},
 		"the loss accepted":           {"1 1 1 0\n", []string{"-accept-loss"}, true},
 	} {
-		directory := follower(c.state)
-		_, logged, status := run(t, built, append([]string{"promote", "-data-directory", directory}, c.arguments...)...)
+		directory := followerContent(testCase.state)
+		_, logged, status := run(t, built, append([]string{"promote", "-data-directory", directory}, testCase.arguments...)...)
 		_, err := os.Stat(filepath.Join(directory, roleFile))
-		if promoted := status == 0 && err != nil; promoted != c.promoted || (!c.promoted && (status == 0 || !strings.Contains(logged, "-accept-loss"))) {
-			t.Errorf("%s: promoted %v, want %v, status %d, log %q", name, promoted, c.promoted, status, logged)
+		if promoted := status == 0 && err != nil; promoted != testCase.promoted || (!testCase.promoted && (status == 0 || !strings.Contains(logged, "-accept-loss"))) {
+			t.Errorf("%s: promoted %v, want %v, status %d, log %q", name, promoted, testCase.promoted, status, logged)
 		}
 	}
-	if _, logged, status := run(t, built, "promote", "-data-directory", follower("2 1 1 0\n"), "-primary-sequence", "1", "-primary-data", committed); status != 2 {
+	if _, logged, status := run(t, built, "promote", "-data-directory", followerContent("2 1 1 0\n"), "-primary-sequence", "1", "-primary-data", committed); status != 2 {
 		t.Errorf("both primary flags ended with status %d and %q", status, logged)
 	}
 }

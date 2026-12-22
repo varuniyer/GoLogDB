@@ -27,10 +27,10 @@ func attempt(t *testing.T, address string, frame []byte) []byte {
 }
 
 // requireEnd requires that the server ends the connection within a second.
-func (c *testClient) requireEnd(t *testing.T) {
+func (client *testClient) requireEnd(t *testing.T) {
 	t.Helper()
-	c.socket.SetReadDeadline(time.Now().Add(time.Second))
-	if reply, err := c.receive(); err != io.EOF && !strings.Contains(fmt.Sprint(err), "reset") {
+	client.socket.SetReadDeadline(time.Now().Add(time.Second))
+	if reply, err := client.receive(); err != io.EOF && !strings.Contains(fmt.Sprint(err), "reset") {
 		t.Fatalf("the connection stays open and answers %q, %v", reply, err)
 	}
 }
@@ -66,7 +66,7 @@ func TestCredentialsChangeWhileTheServerRuns(t *testing.T) {
 	if value, _, _ := one.get(t, "k"); value != "kept" {
 		t.Fatalf("after the segment copy k holds %q", value)
 	}
-	if f := admin.must(t, statusOK, []byte{operationListCredentials}); f.uint32() != 2 || string(f.bytes()) != "one" || string(f.bytes()) != "two" || len(f.rest) != 0 {
+	if frameFields := admin.must(t, statusOK, []byte{operationListCredentials}); frameFields.uint32() != 2 || string(frameFields.bytes()) != "one" || string(frameFields.bytes()) != "two" || len(frameFields.rest) != 0 {
 		t.Fatal("the list holds other names than one and two")
 	}
 	admin.must(t, statusInvalid, appendBytes([]byte{operationDeleteProjectKeys}, []byte("one")))
@@ -116,12 +116,12 @@ func TestCredentialsChangeWhileTheServerRuns(t *testing.T) {
 }
 
 func TestDeletingManyKeysOfAProject(t *testing.T) {
-	s, address := startServer(t, nil, keepLimits)
-	c := newProject(t, address, nil, "many")
+	runningServer, address := startServer(t, nil, keepLimits)
+	client := newProject(t, address, nil, "many")
 	other := newProject(t, address, nil, "many2")
 	other.must(t, statusOK, putRequest("k", "v"))
 	total := 2*deletedKeysPerCommit + 5
-	if err := s.store.Update(func(transaction *store.Transaction) error {
+	if err := runningServer.store.Update(func(transaction *store.Transaction) error {
 		for i := range total {
 			transaction.Put(fmt.Appendf(nil, "pmany\x00%d", i), nil)
 		}
@@ -129,7 +129,7 @@ func TestDeletingManyKeysOfAProject(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if count := c.must(t, statusOK, countRequest("", groupingNone, 0)).uint64(); count != uint64(total) {
+	if count := client.must(t, statusOK, countRequest("", groupingNone, 0)).uint64(); count != uint64(total) {
 		t.Fatalf("the project counts %d keys", count)
 	}
 	admin := login(t, address, nil, adminName, adminPassword)
@@ -137,7 +137,7 @@ func TestDeletingManyKeysOfAProject(t *testing.T) {
 	if deleted := admin.must(t, statusOK, appendBytes([]byte{operationDeleteProjectKeys}, []byte("many"))).uint64(); deleted != uint64(total) {
 		t.Fatalf("the deletion counts %d keys", deleted)
 	}
-	if outside := storedOutside(t, s, "many"); len(outside) != 2 || outside[1] != `"pmany2\x00k"="v"` {
+	if outside := storedOutside(t, runningServer, "many"); len(outside) != 2 || outside[1] != `"pmany2\x00k"="v"` {
 		t.Fatalf("after the deletion the store holds %q", outside)
 	}
 }
@@ -145,9 +145,9 @@ func TestDeletingManyKeysOfAProject(t *testing.T) {
 // TestTheAdministrativeAndReplicationCredentialsLogInFromTheirNetworksAlone checks the server's choice with
 // connections whose remote addresses the test sets.
 func TestTheAdministrativeAndReplicationCredentialsLogInFromTheirNetworksAlone(t *testing.T) {
-	s, _ := startPrimary(t, nil, keepLimits)
+	runningServer, _ := startPrimary(t, nil, keepLimits)
 	networks := []netip.Prefix{netip.MustParsePrefix("192.0.2.0/24"), netip.MustParsePrefix("2001:db8::/64")}
-	s.credentials.adminNetworks, s.credentials.replicationNetworks = networks, networks
+	runningServer.credentials.adminNetworks, runningServer.credentials.replicationNetworks = networks, networks
 	for _, name := range []string{adminName, replicationName} {
 		password := map[string]string{adminName: adminPassword, replicationName: replicationPassword}[name]
 		for remote, admitted := range map[string]bool{"192.0.2.9:40000": true, "[2001:db8::7]:40000": true, "[::ffff:192.0.2.9]:40000": true,
@@ -156,7 +156,7 @@ func TestTheAdministrativeAndReplicationCredentialsLogInFromTheirNetworksAlone(t
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, accepted := s.credentials.login(name, password, remoteConnection{address}); accepted != admitted {
+			if _, accepted := runningServer.credentials.login(name, password, remoteConnection{address}); accepted != admitted {
 				t.Errorf("the login of %s from %s is accepted as %v", name, remote, accepted)
 			}
 		}
@@ -166,14 +166,14 @@ func TestTheAdministrativeAndReplicationCredentialsLogInFromTheirNetworksAlone(t
 // A remoteConnection is a connection that only reports a remote address.
 type remoteConnection struct{ address net.Addr }
 
-func (c remoteConnection) RemoteAddr() net.Addr             { return c.address }
-func (c remoteConnection) Read([]byte) (int, error)         { return 0, net.ErrClosed }
-func (c remoteConnection) Write([]byte) (int, error)        { return 0, net.ErrClosed }
-func (c remoteConnection) Close() error                     { return nil }
-func (c remoteConnection) LocalAddr() net.Addr              { return c.address }
-func (c remoteConnection) SetDeadline(time.Time) error      { return nil }
-func (c remoteConnection) SetReadDeadline(time.Time) error  { return nil }
-func (c remoteConnection) SetWriteDeadline(time.Time) error { return nil }
+func (connection remoteConnection) RemoteAddr() net.Addr             { return connection.address }
+func (connection remoteConnection) Read([]byte) (int, error)         { return 0, net.ErrClosed }
+func (connection remoteConnection) Write([]byte) (int, error)        { return 0, net.ErrClosed }
+func (connection remoteConnection) Close() error                     { return nil }
+func (connection remoteConnection) LocalAddr() net.Addr              { return connection.address }
+func (connection remoteConnection) SetDeadline(time.Time) error      { return nil }
+func (connection remoteConnection) SetReadDeadline(time.Time) error  { return nil }
+func (connection remoteConnection) SetWriteDeadline(time.Time) error { return nil }
 
 // TestAnUnknownNameCostsAWrongPasswordsTime compares the median times of failed logins. A server that
 // skipped the key derivation for an unknown name would answer it in a fraction of the other's time.
@@ -183,13 +183,13 @@ func TestAnUnknownNameCostsAWrongPasswordsTime(t *testing.T) {
 	median := func(name string) time.Duration {
 		var times []time.Duration
 		for i := range 41 {
-			c := connect(t, address, nil)
+			client := connect(t, address, nil)
 			start := time.Now()
-			if reply, err := c.call(helloFrame(name, fmt.Sprint("wrong", i))); err != nil || !bytes.Equal(reply, []byte{statusAuthenticationFailed}) {
+			if reply, err := client.call(helloFrame(name, fmt.Sprint("wrong", i))); err != nil || !bytes.Equal(reply, []byte{statusAuthenticationFailed}) {
 				t.Fatalf("the login answers %q, %v", reply, err)
 			}
 			times = append(times, time.Since(start))
-			c.socket.Close()
+			client.socket.Close()
 		}
 		slices.Sort(times)
 		return times[20]
@@ -350,9 +350,9 @@ func TestAServerWithoutReplicationAdmitsNoFollower(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	s, _ := serveStore(t, opened, nil, keepLimits)
+	runningServer, _ := serveStore(t, opened, nil, keepLimits)
 	check, _ := readPasswordHash(hash)
-	if err := s.admitReplication(check, nil); err == nil {
+	if err := runningServer.admitReplication(check, nil); err == nil {
 		t.Fatal("a server with a project named replication admitted followers")
 	}
 }

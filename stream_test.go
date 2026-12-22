@@ -14,9 +14,9 @@ import (
 const replicationPassword = "the replication password"
 
 // startPrimary serves a new store, over TLS when encryption is set, that admits followers.
-func startPrimary(t *testing.T, encryption *tls.Config, adjust func(*limits)) (s *server, address string) {
+func startPrimary(t *testing.T, encryption *tls.Config, adjust func(*limits)) (runningServer *server, address string) {
 	t.Helper()
-	s, address = startServer(t, encryption, adjust)
+	runningServer, address = startServer(t, encryption, adjust)
 	hash, err := hashPassword(replicationPassword)
 	if err != nil {
 		t.Fatal(err)
@@ -25,18 +25,18 @@ func startPrimary(t *testing.T, encryption *tls.Config, adjust func(*limits)) (s
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.admitReplication(check, []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")}); err != nil {
+	if err := runningServer.admitReplication(check, []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")}); err != nil {
 		t.Fatal(err)
 	}
-	return s, address
+	return runningServer, address
 }
 
 // streamed sends a stream request and returns the reply's fields.
-func streamed(t *testing.T, c *testClient, segment uint32, offset uint64, tail []byte) (state byte, replySegment uint32, size, sequence uint64, data []byte) {
+func streamed(t *testing.T, client *testClient, segment uint32, offset uint64, tail []byte) (state byte, replySegment uint32, size, sequence uint64, data []byte) {
 	t.Helper()
-	f := c.must(t, statusOK, streamRequest(segment, offset, tail))
-	state, replySegment, size, sequence, data = f.byte(), f.uint32(), f.uint64(), f.uint64(), f.bytes()
-	if !f.whole || len(f.rest) != 0 {
+	frameFields := client.must(t, statusOK, streamRequest(segment, offset, tail))
+	state, replySegment, size, sequence, data = frameFields.byte(), frameFields.uint32(), frameFields.uint64(), frameFields.uint64(), frameFields.bytes()
+	if !frameFields.whole || len(frameFields.rest) != 0 {
 		t.Fatal("a stream reply has another shape than the protocol's")
 	}
 	return state, replySegment, size, sequence, data
@@ -44,12 +44,12 @@ func streamed(t *testing.T, c *testClient, segment uint32, offset uint64, tail [
 
 func TestStreamAnswersTheThreeStates(t *testing.T) {
 	primary, address := startPrimary(t, nil, keepLimits)
-	c := newProject(t, address, nil, "one")
+	client := newProject(t, address, nil, "one")
 	for i := range 5 {
-		c.must(t, statusOK, putRequest(fmt.Sprint("k", i), "v"))
+		client.must(t, statusOK, putRequest(fmt.Sprint("k", i), "v"))
 	}
-	follower := login(t, address, nil, replicationName, replicationPassword)
-	state, segment, size, sequence, data := streamed(t, follower, 0, 0, nil)
+	followerClient := login(t, address, nil, replicationName, replicationPassword)
+	state, segment, size, sequence, data := streamed(t, followerClient, 0, 0, nil)
 	position, _ := primary.store.LogPosition()
 	if state != store.LogData || segment != 0 || int64(size) != position.Size || sequence != position.Sequence || int64(len(data)) != position.Size {
 		t.Fatalf("the first request returned state %d, segment %d, size %d, sequence %d, and %d bytes", state, segment, size, sequence, len(data))
@@ -66,7 +66,7 @@ func TestStreamAnswersTheThreeStates(t *testing.T) {
 		"an offset above 2^63":   {0, 1 << 63, tail, store.LogDiverged},
 		"another segment":        {2, 0, nil, store.LogSegmentGone},
 	} {
-		if got, _, _, _, rest := streamed(t, follower, ask.segment, ask.offset, ask.tail); got != ask.state || len(rest) != 0 {
+		if got, _, _, _, rest := streamed(t, followerClient, ask.segment, ask.offset, ask.tail); got != ask.state || len(rest) != 0 {
 			t.Errorf("%s: state %d with %d bytes, and the test expects %d", name, got, len(rest), ask.state)
 		}
 	}
@@ -76,26 +76,26 @@ func TestStreamAnswersTheThreeStates(t *testing.T) {
 const headerBytes = 12
 
 func TestStreamWaitsForANewCommit(t *testing.T) {
-	_, address := startPrimary(t, nil, func(l *limits) { l.streamWait = 3 * time.Second })
-	c := newProject(t, address, nil, "one")
-	c.must(t, statusOK, putRequest("a", "1"))
-	follower := login(t, address, nil, replicationName, replicationPassword)
-	_, _, size, _, data := streamed(t, follower, 0, 0, nil)
+	_, address := startPrimary(t, nil, func(serverLimits *limits) { serverLimits.streamWait = 3 * time.Second })
+	client := newProject(t, address, nil, "one")
+	client.must(t, statusOK, putRequest("a", "1"))
+	followerClient := login(t, address, nil, replicationName, replicationPassword)
+	_, _, size, _, data := streamed(t, followerClient, 0, 0, nil)
 	tail := data[len(data)-headerBytes:]
 	// A request at the end of the log answers when a commit arrives, long before the wait ends.
 	go func() {
 		time.Sleep(200 * time.Millisecond)
-		c.must(t, statusOK, putRequest("b", "2"))
+		client.must(t, statusOK, putRequest("b", "2"))
 	}()
 	start := time.Now()
-	state, _, grown, _, more := streamed(t, follower, 0, size, tail)
+	state, _, grown, _, more := streamed(t, followerClient, 0, size, tail)
 	if waited := time.Since(start); state != store.LogData || len(more) == 0 || grown <= size || waited < 150*time.Millisecond || waited > 2*time.Second {
 		t.Fatalf("the request answered state %d with %d bytes after %v", state, len(more), waited)
 	}
 	// With no commit, the answer holds no bytes after the wait.
 	tail = more[len(more)-headerBytes:]
 	start = time.Now()
-	if state, _, _, _, empty := streamed(t, follower, 0, grown, tail); state != store.LogData || len(empty) != 0 || time.Since(start) < 2900*time.Millisecond {
+	if state, _, _, _, empty := streamed(t, followerClient, 0, grown, tail); state != store.LogData || len(empty) != 0 || time.Since(start) < 2900*time.Millisecond {
 		t.Fatalf("the idle request answered state %d with %d bytes after %v", state, len(empty), time.Since(start))
 	}
 }
@@ -104,11 +104,11 @@ func TestStreamWaitsForANewCommit(t *testing.T) {
 // operation 20 and then the follower's state, the count that writes wait for, and the count of followers.
 func TestASynchronousStreamRequestGetsTheStreamReplyAndThreeFields(t *testing.T) {
 	_, address := startPrimary(t, nil, keepLimits)
-	c := newProject(t, address, nil, "one")
-	c.must(t, statusOK, putRequest("k", "v"))
-	follower := login(t, address, nil, replicationName, replicationPassword)
-	plain := follower.must(t, statusOK, streamRequest(0, 0, nil))
-	synchronous := follower.must(t, statusOK, synchronousStreamRequest(0, 0, nil, bytes.Repeat([]byte{7}, identityBytes), 0))
+	client := newProject(t, address, nil, "one")
+	client.must(t, statusOK, putRequest("k", "v"))
+	followerClient := login(t, address, nil, replicationName, replicationPassword)
+	plain := followerClient.must(t, statusOK, streamRequest(0, 0, nil))
+	synchronous := followerClient.must(t, statusOK, synchronousStreamRequest(0, 0, nil, bytes.Repeat([]byte{7}, identityBytes), 0))
 	plainData := plain.rest
 	if !bytes.HasPrefix(synchronous.rest, plainData) || len(synchronous.rest) != len(plainData)+9 {
 		t.Fatalf("operation 20 returned %d bytes and operation 21 returned %d, which do not extend it by 9", len(plainData), len(synchronous.rest))
@@ -116,6 +116,6 @@ func TestASynchronousStreamRequestGetsTheStreamReplyAndThreeFields(t *testing.T)
 	if !bytes.Equal(synchronous.rest[len(plainData):], make([]byte, 9)) {
 		t.Fatalf("a primary without synchronous followers answered the fields %v", synchronous.rest[len(plainData):])
 	}
-	c.must(t, statusForbidden, synchronousStreamRequest(0, 0, nil, make([]byte, identityBytes), 0))
+	client.must(t, statusForbidden, synchronousStreamRequest(0, 0, nil, make([]byte, identityBytes), 0))
 	login(t, address, nil, adminName, adminPassword).must(t, statusForbidden, synchronousStreamRequest(0, 0, nil, make([]byte, identityBytes), 0))
 }
