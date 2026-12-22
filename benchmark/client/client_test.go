@@ -14,8 +14,8 @@ func TestGetPutScanDelete(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer connection.Close()
-	for _, storedKey := range []string{"a/1", "a/2", "a/3", "b/1"} {
-		if err := connection.Put([]byte(storedKey), []byte("value of "+storedKey)); err != nil {
+	for _, key := range []string{"a/1", "a/2", "a/3", "b/1"} {
+		if err := connection.Put([]byte(key), []byte("value of "+key)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -51,8 +51,8 @@ func TestMultiGetCountAndTransactionAndLeaseOperations(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer connection.Close()
-	for _, storedKey := range []string{"t/a/1", "t/a/2", "t/b/1", "t/b/2", "t/b/3"} {
-		if err := connection.Put([]byte(storedKey), []byte("v"+storedKey)); err != nil {
+	for _, key := range []string{"t/a/1", "t/a/2", "t/b/1", "t/b/2", "t/b/3"} {
+		if err := connection.Put([]byte(key), []byte("v"+key)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -129,8 +129,8 @@ func TestRangeOperationsAndConditions(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer connection.Close()
-	for _, storedKey := range []string{"a/1", "a/2", "a/3", "b/1"} {
-		if err := connection.Put([]byte(storedKey), []byte("v"+storedKey)); err != nil {
+	for _, key := range []string{"a/1", "a/2", "a/3", "b/1"} {
+		if err := connection.Put([]byte(key), []byte("v"+key)); err != nil {
 			t.Fatal(err)
 		}
 	}
