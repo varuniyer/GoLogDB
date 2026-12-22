@@ -1,4 +1,4 @@
-// ctl lets the load generator run the server instance's named actions and exchange files with it.
+// server-control-endpoint lets the load generator run the server instance's named actions and exchange files with it.
 package main
 
 import (

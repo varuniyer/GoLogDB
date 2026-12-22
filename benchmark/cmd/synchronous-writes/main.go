@@ -1,4 +1,4 @@
-// syncwrites puts 100-byte values from several connections for a fixed time and prints the rate and the latencies
+// synchronous-writes puts 100-byte values from several connections for a fixed time and prints the rate and the latencies
 // of each connection count, so one run measures a primary that waits for a follower beside one that does not.
 package main
 

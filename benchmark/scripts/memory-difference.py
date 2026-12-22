@@ -1,4 +1,4 @@
-# Usage: memdiff.py BEFORE AFTER PSSFILE SUMMARY, where SUMMARY holds go-ycsb's TOTAL:count:ops:p50:p99 field.
+# Usage: memory-difference.py BEFORE AFTER PSSFILE SUMMARY, where SUMMARY holds go-ycsb's TOTAL:count:ops:p50:p99 field.
 import json, sys
 before, after = (json.load(open(path)) for path in sys.argv[1:3])
 gc, user = after["GCCPU"] - before["GCCPU"], after["UserCPU"] - before["UserCPU"]

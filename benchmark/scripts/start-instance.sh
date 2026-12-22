@@ -1,16 +1,16 @@
 #!/bin/bash
-# boot.sh prepares one instance of the benchmark and runs from the clone of this repository that user data made.
-# boot.sh loadgen, or boot.sh server LOADGEN_IP NAME TAG PLAN STORE [FOLLOWER_IP].
+# start-instance.sh prepares one instance of the benchmark and runs from the clone of this repository that user data made.
+# start-instance.sh loadgen, or start-instance.sh server LOADGEN_IP NAME TAG PLAN STORE [FOLLOWER_IP].
 set -eEuo pipefail
 ROLE=$1
-. /opt/gologdb/benchmark/scripts/common.sh
+. /opt/gologdb/benchmark/scripts/shared-functions.sh
 export BIG TTY HOME=/root
 note() { echo "YB $ROLE $*" > $TTY; }
 trap 'note "FAILED at line $LINENO: $(tail -c 300 /var/log/bench-boot.log | tr "\n" " ")"' ERR
 exec >> /var/log/bench-boot.log 2>&1
 ip=$(ip -4 -o addr show scope global | awk '{print $4}' | cut -d/ -f1 | head -1)
 mkdir -p $B/bin $B/pub $B/out $B/run $BIG
-cp $REPO/benchmark/scripts/*.sh $REPO/benchmark/scripts/memory-endpoint.go.txt $REPO/benchmark/scripts/memdiff.py $B/
+cp $REPO/benchmark/scripts/*.sh $REPO/benchmark/scripts/memory-endpoint.go.txt $REPO/benchmark/scripts/memory-difference.py $B/
 chmod +x $B/*.sh
 note "The instance began booting."
 if [ $ROLE = server ]; then
@@ -45,7 +45,7 @@ git -C src-ycsb checkout -q f030f9942393a8febbf4365c2d582711723159f5
 git -C src-ycsb apply $REPO/benchmark/go-ycsb.patch
 cp -r src-ycsb/workloads $B/workloads
 (cd src-ycsb && go mod edit -require=gologdb/benchmark@v0.0.0 -replace=gologdb/benchmark=$REPO/benchmark -require=gologdb@v0.0.0 -replace=gologdb=$REPO && go build -o $B/bin/ ./cmd/go-ycsb)
-(cd $REPO/benchmark && go build -o $B/bin/ ./cmd/ctl ./cmd/extended ./cmd/gladmin ./cmd/syncwrites)
+(cd $REPO/benchmark && go build -o $B/bin/ ./cmd/server-control-endpoint ./cmd/operation-benchmark ./cmd/create-project-credential ./cmd/synchronous-writes)
 if [ $ROLE = server ]; then
 LOADGEN=$2 NAME=$3 TAG=$4 PLAN=$5 STORE=$6 FOLLOWER=${7:-}
 (cd $REPO && go build -o $B/bin/gologdb .)
@@ -85,7 +85,7 @@ nft "add rule inet bench in iifname != \"lo\" tcp dport { $PORTS } counter name 
 nft "add rule inet bench out oifname != \"lo\" tcp sport { $PORTS } counter name cout"
 fi
 touch $B/pub/ready
-systemd-run --unit=bench-ctl -p LimitNOFILE=65536 --setenv=BIG=$BIG --setenv=HOME=/root $B/bin/ctl $B
+systemd-run --unit=bench-server-control-endpoint -p LimitNOFILE=65536 --setenv=BIG=$BIG --setenv=HOME=/root $B/bin/server-control-endpoint $B
 note "The instance is ready at $ip."
 [ $ROLE = loadgen ] && exit 0
 case $PLAN in
@@ -95,5 +95,5 @@ embedded | syncinprocess | readbuffers)
 	exit 0 ;;
 follower) exit 0 ;;
 esac
-until curl -sf --max-time 10 "http://$LOADGEN:8000/do?a=driver&a=$NAME&a=$TAG&a=$ip&a=$PLAN&a=$STORE${FOLLOWER:+&a=$FOLLOWER}"; do sleep 10; done
-note "The driver is started."
+until curl -sf --max-time 10 "http://$LOADGEN:8000/do?a=run-plan&a=$NAME&a=$TAG&a=$ip&a=$PLAN&a=$STORE${FOLLOWER:+&a=$FOLLOWER}"; do sleep 10; done
+note "The run-plan script is started."

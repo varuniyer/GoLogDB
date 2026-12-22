@@ -1,4 +1,4 @@
-# common.sh holds what driver.sh and server.sh share.
+# shared-functions.sh holds what run-plan.sh and server.sh share.
 B=/opt/bench
 REPO=${REPO:-/opt/gologdb}
 BIG=${BIG:-/opt/big}
@@ -66,11 +66,11 @@ runwl() {
 	rm -f $out
 }
 
-ctl() { local q="" a; for a in "$@"; do q="$q&a=$a"; done; curl -s --fail-with-body --max-time 600 "$CTL/do?${q#&}"; }
+server_control_endpoint() { local q="" a; for a in "$@"; do q="$q&a=$a"; done; curl -s --fail-with-body --max-time 600 "$CONTROL_ADDRESS/do?${q#&}"; }
 
 statline() {
 	echo "du=$(du -sb $D | cut -f1) cpu=$(cpu | tr ' ' /) $(nft list counters table inet bench 2>/dev/null | awk '/counter/{n=$2} /packets/{printf "%s=%s/%s ", n, $2, $4}')"
 }
 
-# sstat reads the server's statistics through the control endpoint, or on the server itself when CTL is empty.
-sstat() { if [ -n "${CTL:-}" ]; then ctl stat; else statline; fi; }
+# sstat reads the server's statistics through the control endpoint, or on the server itself when CONTROL_ADDRESS is empty.
+sstat() { if [ -n "${CONTROL_ADDRESS:-}" ]; then server_control_endpoint counters; else statline; fi; }

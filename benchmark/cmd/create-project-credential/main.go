@@ -1,4 +1,4 @@
-// gladmin sets one project's credential through gologdb's administrative credential.
+// create-project-credential sets one project's credential through gologdb's administrative credential.
 package main
 
 import (

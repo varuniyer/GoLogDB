@@ -1,6 +1,6 @@
 #!/bin/bash
 set -uo pipefail
-. /opt/bench/common.sh
+. /opt/bench/shared-functions.sh
 OUT=$B/out
 STORE_DIR=$B/store
 mkdir -p $OUT $STORE_DIR
@@ -23,7 +23,7 @@ start)
 	gologdb-tls)
 		launch $B/bin/gologdb -data-directory $D -admin-password-hash $B/adminhash -listen 0.0.0.0:7001 -certificate $B/server.pem -key $B/server.key
 		waitport 7001 || exit 1
-		$B/bin/gladmin -address 127.0.0.1:7001 -certificate-authority-file $B/pub/ca.pem -admin-password-file $B/adminpw -password-file $B/pub/projpw || exit 1 ;;
+		$B/bin/create-project-credential -address 127.0.0.1:7001 -certificate-authority-file $B/pub/ca.pem -admin-password-file $B/adminpw -password-file $B/pub/projpw || exit 1 ;;
 	gologdb-sync)
 		# The primary answers no write before the follower is up to date, so the follower starts before the project's credential is set.
 		launch $B/bin/gologdb -data-directory $D -admin-password-hash $B/adminhash -listen 0.0.0.0:7001 -certificate $B/server.pem -key $B/server.key -replication-password-hash $B/replhash -replication-networks 172.31.0.0/16 -synchronous-followers 1
@@ -32,7 +32,7 @@ start)
 		curl -sf --max-time 60 "http://$3:8000/do?a=follow&a=$(cat $B/ip)" || { echo "The follower did not start."; exit 1; }
 		ok=0
 		for _ in $(seq 120); do
-			if $B/bin/gladmin -address 127.0.0.1:7001 -certificate-authority-file $B/pub/ca.pem -admin-password-file $B/adminpw -password-file $B/pub/projpw > /dev/null 2>&1; then ok=1; break; fi
+			if $B/bin/create-project-credential -address 127.0.0.1:7001 -certificate-authority-file $B/pub/ca.pem -admin-password-file $B/adminpw -password-file $B/pub/projpw > /dev/null 2>&1; then ok=1; break; fi
 			sleep 1
 		done
 		[ $ok = 1 ] || { echo "The follower never became up to date."; exit 1; } ;;
@@ -45,7 +45,7 @@ start)
 	*) echo "The store $store is unknown."; exit 1 ;;
 	esac
 	echo "The store $store started." ;;
-stat) statline ;;
+counters) statline ;;
 info) echo "kernel=$(uname -r) nproc=$(nproc) mem_kb=$(awk '/MemTotal/{print $2}' /proc/meminfo) fs=$(findmnt -no FSTYPE,OPTIONS -T $BIG | tr ' ' :) $($B/bin/valkey-server --version | cut -c1-40 | tr ' ' _) $($B/bin/etcd --version | head -1 | tr ' ' _) $($BIG/go/bin/go version | tr ' ' _) gologdb=$(git -C $REPO rev-parse --short HEAD) selinux=$(getenforce 2>/dev/null)" ;;
 follow)
 	rm -rf $D; mkdir -p $D
@@ -65,7 +65,7 @@ stop)
 	: > $STORE_DIR/store.pid
 	rm -rf $D
 	echo "$line" ;;
-driver) shift; setsid $B/driver.sh "$@" > /dev/null 2>&1 < /dev/null & echo "The job started." ;;
+run-plan) shift; setsid $B/run-plan.sh "$@" > /dev/null 2>&1 < /dev/null & echo "The job started." ;;
 badger) setsid $0 badger-run $2 > $OUT/badger.log 2>&1 < /dev/null & echo "The job started." ;;
 badger-run)
 	TAG=$2

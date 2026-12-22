@@ -1,6 +1,6 @@
 #!/bin/bash
-# fleet.sh creates, lists, and removes the EC2 resources of the benchmark. It takes its AWS credentials from the environment.
-# fleet.sh sg | loadgen COMMIT | server COMMIT LOADGEN_IP TYPE NAME TAG PLAN STORE [FOLLOWER_IP] | list | console ID | clean
+# ec2-instances.sh creates, lists, and removes the EC2 resources of the benchmark. It takes its AWS credentials from the environment.
+# ec2-instances.sh sg | loadgen COMMIT | server COMMIT LOADGEN_IP TYPE NAME TAG PLAN STORE [FOLLOWER_IP] | list | console ID | clean
 set -euo pipefail
 # One subnet holds every instance of a run, so the stores see one network path.
 : "${SUBNET:?SUBNET names the subnet of every instance.}"
@@ -9,7 +9,7 @@ set -euo pipefail
 export AWS_DEFAULT_REGION=${AWS_DEFAULT_REGION:-us-east-2}
 AMI=${AMI:-ami-0995cb1f3be3dc6b0}
 PREFIX=${PREFIX:-gologdb-ycsb2}
-STATE=${STATE:-$PWD/fleet}
+STATE=${STATE:-$PWD/instances}
 mkdir -p $STATE
 
 tags() { echo "ResourceType=$1,Tags=[{Key=Name,Value=$PREFIX-$2}]"; }
@@ -36,7 +36,7 @@ runcmd:
   dnf -y -q install git-core
   git clone -q https://github.com/varuniyer/gologdb /opt/gologdb
   git -C /opt/gologdb checkout -q $commit
-  bash /opt/gologdb/benchmark/scripts/boot.sh $args
+  bash /opt/gologdb/benchmark/scripts/start-instance.sh $args
 EOT
 	} > $STATE/userdata-$name.yaml
 	id=$(aws ec2 run-instances --image-id $AMI --instance-type $type --security-group-ids $(cat $STATE/sg.id) \

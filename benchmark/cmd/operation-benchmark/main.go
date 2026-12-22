@@ -1,4 +1,4 @@
-// extended loads 500,000 records of 1 KB under the keys tenant/<n>/item/<id> and measures each operation of gologdb
+// operation-benchmark loads 500,000 records of 1 KB under the keys tenant/<n>/item/<id> and measures each operation of gologdb
 // beside the same task on gologdb's plain operations. Each line holds the rate, the latencies, and the bytes
 // that a client sent and received for each operation.
 package main
@@ -250,7 +250,7 @@ func (e *benchmarkRun) networkCounters() (in, out int64) {
 	if e.controlAddress == "" {
 		return 0, 0
 	}
-	line := e.callControlEndpoint("stat")
+	line := e.callControlEndpoint("counters")
 	for _, m := range wireCounter.FindAllStringSubmatch(line, -1) {
 		n, _ := strconv.ParseInt(m[3], 10, 64)
 		if m[1] == "cin" {
