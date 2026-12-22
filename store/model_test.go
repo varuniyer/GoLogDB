@@ -27,14 +27,21 @@ var modelBackups, modelPulls atomic.Int64
 // runModel applies random operations to the store and to a map, reopens the store, cuts the power,
 // backs the store up, and compares the full contents after each. With onDisk it runs on the real disk,
 // where an open while the earlier store's files stay open takes the place of a power cut.
-func runModel(seed uint64, operations int, directory string, onDisk bool) (restarts int, err error) {
+func runModel(seed uint64, operations int, directory string, onDisk, compress bool) (restarts int, err error) {
 	random := rand.New(rand.NewPCG(seed, 99))
 	memory := newMemFS(nil)
 	open := func() (*Store, error) {
+		var s *Store
+		var err error
 		if onDisk {
-			return openGuarded(disk{}, directory)
+			s, err = openGuarded(disk{}, directory)
+		} else {
+			s, err = openGuarded(memory, directory)
 		}
-		return openGuarded(memory, directory)
+		if err == nil && compress {
+			err = s.SetCompression(16, 1+int(seed%9))
+		}
+		return s, err
 	}
 	s, err := open()
 	if err != nil {
@@ -318,7 +325,7 @@ func runModel(seed uint64, operations int, directory string, onDisk bool) (resta
 func TestModel(t *testing.T) {
 	restarts, violations := 0, 0
 	run := func(seed uint64) {
-		n, err := runModel(seed, 400, "d", false)
+		n, err := runModel(seed, 400, "d", false, false)
 		restarts += n
 		if err != nil {
 			if violations++; violations <= 5 {
@@ -343,10 +350,29 @@ func TestModel(t *testing.T) {
 func TestModelOnDisk(t *testing.T) {
 	restarts := 0
 	for seed := uint64(1); seed <= 5; seed++ {
-		n, err := runModel(seed, 300, t.TempDir(), true)
+		n, err := runModel(seed, 300, t.TempDir(), true, false)
 		if restarts += n; err != nil {
 			t.Error(err)
 		}
 	}
 	t.Logf("5 seeds of 300 operations ran on the real disk with %d restarts.", restarts)
+}
+
+// TestModelCompressed runs the model's operations on a store that compresses values of 16 bytes and more at each level, so
+// the log holds compressed puts beside raw ones, and the model's follower and backups read them.
+func TestModelCompressed(t *testing.T) {
+	restarts := 0
+	for seed := uint64(1); seed <= 60; seed++ {
+		n, err := runModel(seed, 400, "d", false, true)
+		if restarts += n; err != nil {
+			t.Error(err)
+		}
+	}
+	for seed := uint64(1); seed <= 3; seed++ {
+		n, err := runModel(seed, 300, t.TempDir(), true, true)
+		if restarts += n; err != nil {
+			t.Error(err)
+		}
+	}
+	t.Logf("60 seeds in memory and 3 on the real disk ran with %d restarts.", restarts)
 }
