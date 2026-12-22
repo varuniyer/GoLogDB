@@ -123,6 +123,9 @@ func main() {
 	followSynchronous := flag.Bool("follow-synchronous", false, "The follower tells the primary which sequence number it has synced, so the primary counts it for the writes that wait for followers.")
 	compressMinimum := flag.Int("compress-minimum-bytes", 256, "The server compresses each value of at least this many bytes when it commits it.")
 	compressionLevel := flag.Int("compression-level", 5, "The server compresses values with deflate at this level, from 1 to 9.")
+	indexSyncBytes := flag.Int64("index-sync-bytes", store.DefaultIndexSyncBytes, "The sync bytes of the trigger that writes an index snapshot, at least 1.")
+	indexRewriteRatio := flag.Float64("index-rewrite-ratio", store.DefaultIndexRewriteRatio, "The rewrite ratio of that trigger, at least 0.")
+	noIndexLog := flag.Bool("no-index-log", false, "The server replays the whole segment at its start and ignores every index snapshot.")
 	flag.Parse()
 	following := *follow != ""
 	waiting, timeoutSet := false, false
@@ -184,8 +187,15 @@ func main() {
 	if err := checkDirectoryRole(*data, following); err != nil {
 		log.Fatal(err)
 	}
-	opened, err := store.Open(*data)
+	open := store.Open
+	if *noIndexLog {
+		open = store.OpenWithoutIndexSnapshot
+	}
+	opened, err := open(*data)
 	if err != nil {
+		log.Fatal(err)
+	}
+	if err := opened.SetIndexSnapshot(*indexSyncBytes, *indexRewriteRatio); err != nil {
 		log.Fatal(err)
 	}
 	if err := opened.SetCompression(*compressMinimum, *compressionLevel); err != nil {

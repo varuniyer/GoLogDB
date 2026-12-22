@@ -326,6 +326,9 @@ func (f *follower) connect(ctx context.Context) error {
 			if err := f.store.AppendLog(received.data); err != nil {
 				return fatalError{err}
 			}
+			if err := f.store.WriteIndexIfDue(); err != nil {
+				log.Print("An index snapshot failed: ", err)
+			}
 			if err := f.server.reloadCredentials(); err != nil {
 				return fatalError{err}
 			}

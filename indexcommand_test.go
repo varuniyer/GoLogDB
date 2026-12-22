@@ -3,12 +3,72 @@ package main
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"gologdb/store"
 )
+
+// TestTheBinaryTakesTheIndexFlags runs the server with low sync bytes and a rewrite ratio of 0 until it writes an index snapshot,
+// stops it with SIGTERM, which writes a final one, and checks the directory with gologdb verify -index. A second server
+// that takes -no-index-log leaves no snapshot, and the server refuses 0 sync bytes and a negative ratio.
+func TestTheBinaryTakesTheIndexFlags(t *testing.T) {
+	built, directory := buildBinary(t), t.TempDir()
+	hash, err := hashPassword(adminPassword)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hashFile := filepath.Join(directory, "hash")
+	if err := os.WriteFile(hashFile, []byte(hash), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, ignoring := range []bool{false, true} {
+		data := filepath.Join(directory, fmt.Sprint("data", ignoring))
+		flags := []string{"-data", data, "-admin-password-hash", hashFile, "-index-sync-bytes", "500", "-index-rewrite-ratio", "0"}
+		if ignoring {
+			flags = append(flags, "-no-index-log")
+		}
+		process, address := runBinary(t, built, flags...)
+		login(t, address, nil, adminName, adminPassword).must(t, statusOK, setCredentialRequest("one", "one password"))
+		c := login(t, address, nil, "one", "one password")
+		for i := range 40 {
+			c.must(t, statusOK, putRequest(fmt.Sprint("key", i), strings.Repeat("v", 50)))
+		}
+		snapshot := filepath.Join(data, "00000000.index-log")
+		if !ignoring {
+			deadline := time.Now().Add(10 * time.Second)
+			for _, err := os.Stat(snapshot); err != nil && time.Now().Before(deadline); _, err = os.Stat(snapshot) {
+				time.Sleep(10 * time.Millisecond)
+			}
+		}
+		if err := process.Process.Signal(syscall.SIGTERM); err != nil {
+			t.Fatal(err)
+		}
+		if err := process.Wait(); err != nil {
+			t.Fatalf("the server ended with %v after SIGTERM", err)
+		}
+		_, statErr := os.Stat(snapshot)
+		if (statErr == nil) == ignoring {
+			t.Errorf("with -no-index-log %v the snapshot file's stat gave %v", ignoring, statErr)
+		}
+		if !ignoring {
+			printed, logged, status := run(t, built, "verify", "-index", data)
+			if status != 0 || logged != "" || strings.Count(printed, "\n") != 2 || !strings.Contains(printed, "equals a replay of the data log") {
+				t.Errorf("verify -index exited with %d, printed %q, and logged %q", status, printed, logged)
+			}
+		}
+	}
+	for _, flags := range [][]string{{"-index-sync-bytes", "0"}, {"-index-rewrite-ratio", "-1"}} {
+		refused, err := exec.Command(built, append([]string{"-data", directory, "-admin-password-hash", hashFile}, flags...)...).CombinedOutput()
+		if err == nil || !strings.Contains(string(refused), "the index snapshot takes") {
+			t.Errorf("the server with %v ended with %v and printed %q", flags, err, refused)
+		}
+	}
+}
 
 // TestRebuildIndexAndVerifyIndexCommands writes a snapshot with gologdb rebuild-index, verifies it, and requires
 // verify -index to fail on a torn snapshot and on a missing one, and rebuild-index to fail while a store holds the directory.
