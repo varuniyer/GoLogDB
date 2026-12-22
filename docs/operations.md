@@ -52,4 +52,4 @@ The minimum accepted sequence is the lowest `Since` for which the table's answer
 
 ## Backup
 
-`Backup` writes the backup of a store and `Verify` checks one (see [Backup](backup.md)).
+`Backup` writes the backup of a store and `Verify` checks one (see [Backup](backup.md)). `VerifyIndex` also loads the segment's index snapshot and requires its state to equal a replay's, and `RebuildIndex` replays a stopped store's segment and writes a new snapshot.

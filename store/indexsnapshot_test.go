@@ -5,8 +5,10 @@ import (
 	"encoding/binary"
 	"fmt"
 	"maps"
+	"os"
 	"slices"
 	"sort"
+	"strings"
 	"testing"
 )
 
@@ -22,18 +24,8 @@ func openedBothWays(t *testing.T, files map[string][]byte) bool {
 	if err != nil {
 		t.Fatalf("the replay fails: %v", err)
 	}
-	switch {
-	case indexed.size != replayed.size || indexed.chain != replayed.chain || indexed.sequence != replayed.sequence || indexed.firstSequence != replayed.firstSequence:
-		t.Fatal("the open with the index and the replay differ in the size, chain, or sequence number")
-	case indexed.keys.count != replayed.keys.count || indexed.keys.liveBytes != replayed.keys.liveBytes:
-		t.Fatal("the open with the index and the replay differ in the number or size of the keys")
-	case indexed.deleted.minimum != replayed.deleted.minimum || !slices.Equal(indexed.deleted.queue[indexed.deleted.head:], replayed.deleted.queue[replayed.deleted.head:]):
-		t.Fatal("the open with the index and the replay differ in the deleted-key table")
-	}
-	for x, y := indexed.keys.head.next[0], replayed.keys.head.next[0]; x != nil && y != nil; x, y = x.next[0], y.next[0] {
-		if x.key != y.key || x.offset != y.offset || x.length != y.length || x.version != y.version || x.isCompressed != y.isCompressed || x.previous.key != y.previous.key {
-			t.Fatalf("the open with the index and the replay differ in the key %q", x.key)
-		}
+	if difference := compareStores(indexed, replayed); difference != "" {
+		t.Fatalf("the open with the index and the replay differ in %s", difference)
 	}
 	if err := checkDeletedKeys(indexed); err != nil {
 		t.Fatal(err)
@@ -45,7 +37,21 @@ func openedBothWays(t *testing.T, files map[string][]byte) bool {
 	if expected, err := contents(replayed); err != nil || !maps.Equal(found, expected) {
 		t.Fatalf("the open with the index holds %s and the replay %s (%v)", short(found), short(expected), err)
 	}
-	return indexed.hasSnapshot
+	return indexed.covered > 0
+}
+
+// closedCopy opens a copy of files, closes it so that it writes its index snapshot, and returns the files that result.
+func closedCopy(t *testing.T, files map[string][]byte) map[string][]byte {
+	t.Helper()
+	memory := newMemFS(files)
+	s, err := openOn(memory, "d")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return memory.volatile()
 }
 
 // smallStore returns the files of a store that holds puts, overwrites, deletes, and a compressed value.
@@ -91,15 +97,7 @@ func TestIndexSnapshotOpenEqualsReplay(t *testing.T) {
 			if s, err = runStep(s, memory, st); err != nil && err != errCondition {
 				t.Fatalf("workload %d step %d: %v", seed, i, err)
 			}
-			closing := newMemFS(memory.volatile())
-			closed, err := openOn(closing, "d")
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := closed.Close(); err != nil {
-				t.Fatal(err)
-			}
-			for _, files := range []map[string][]byte{memory.volatile(), closing.volatile()} {
+			for _, files := range []map[string][]byte{memory.volatile(), closedCopy(t, memory.volatile())} {
 				opens++
 				if openedBothWays(t, files) {
 					used++
@@ -365,7 +363,7 @@ func TestStoreWithoutIndexSnapshotReadsAndWritesNoSnapshot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s.hasSnapshot {
+	if s.covered != 0 {
 		t.Fatal("the store read the snapshot")
 	}
 	putKeys(t, s, "later")
@@ -378,6 +376,67 @@ func TestStoreWithoutIndexSnapshotReadsAndWritesNoSnapshot(t *testing.T) {
 	// The older snapshot still covers a prefix of the longer log, so a later open takes it and reads the rest.
 	if !openedBothWays(t, memory.volatile()) {
 		t.Error("the older snapshot was not used")
+	}
+}
+
+// TestVerifyIndexOnDisk verifies a directory's snapshot, then changes a version in it and tears it, and rebuilds it.
+func TestVerifyIndexOnDisk(t *testing.T) {
+	directory := t.TempDir()
+	s, err := Open(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range 50 {
+		putKeys(t, s, fmt.Sprintf("key%03d", i))
+	}
+	deleteKeys(t, s, "key007")
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	summary, indexSummary, err := VerifyIndex(directory)
+	if err != nil || indexSummary.Keys != 49 || indexSummary.Covered != summary.Size || !strings.Contains(indexSummary.String(), "49 keys") {
+		t.Fatalf("VerifyIndex gave %v, %v, %v", summary, indexSummary, err)
+	}
+	if err := RebuildIndex(directory); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := VerifyIndex(directory); err != nil {
+		t.Fatal(err)
+	}
+	// A snapshot whose records are whole but state another version for a key.
+	index, err := os.ReadFile(indexPath(directory, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	records := recordsOf(t, index)
+	payloads := make([][]byte, len(records))
+	for i, record := range records {
+		payloads[i] = bytes.Clone(record[headerBytes:])
+	}
+	d := decoder{payload: payloads[1], at: 1}
+	d.uvarint()
+	d.uvarint()
+	d.bytes(5)
+	d.varint()
+	d.uvarint()
+	payloads[1][d.at] ^= 1
+	if err := os.WriteFile(indexPath(directory, 0), rechained(0, payloads), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := VerifyIndex(directory); err == nil || !strings.Contains(err.Error(), "differ") {
+		t.Errorf("a snapshot with a wrong version verified: %v", err)
+	}
+	if err := os.WriteFile(indexPath(directory, 0), index[:len(index)/2], 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := VerifyIndex(directory); err == nil {
+		t.Error("a torn snapshot verified")
+	}
+	if err := RebuildIndex(directory); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := VerifyIndex(directory); err != nil {
+		t.Fatal(err)
 	}
 }
 

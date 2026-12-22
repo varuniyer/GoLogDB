@@ -8,6 +8,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -154,4 +155,36 @@ func (s *Store) WriteIndexIfDue() error {
 	s.writing.Lock()
 	defer s.writing.Unlock()
 	return s.writeIndexIfDue()
+}
+
+// RebuildIndex replays the data log of a directory and writes a new index snapshot of it.
+func RebuildIndex(directory string) error {
+	s, err := openDirectory(directory, false)
+	if err != nil {
+		return err
+	}
+	s.writing.Lock()
+	s.files.Remove(indexPath(directory, s.segment))
+	err = s.writeIndexSnapshot()
+	s.writing.Unlock()
+	return errors.Join(err, s.Close())
+}
+
+// compareStores returns what two stores of one segment hold differently, or the empty string when their
+// keys, places, versions, sizes, chains, sequence numbers, and deleted-key tables are equal.
+func compareStores(a, b *Store) string {
+	switch {
+	case a.size != b.size || a.chain != b.chain || a.sequence != b.sequence || a.firstSequence != b.firstSequence:
+		return "the size, chain, or sequence number"
+	case a.keys.count != b.keys.count || a.keys.liveBytes != b.keys.liveBytes:
+		return "the number or size of the keys"
+	case a.deleted.minimum != b.deleted.minimum || !slices.Equal(a.deleted.queue[a.deleted.head:], b.deleted.queue[b.deleted.head:]):
+		return "the deleted-key table"
+	}
+	for x, y := a.keys.head.next[0], b.keys.head.next[0]; x != nil && y != nil; x, y = x.next[0], y.next[0] {
+		if x.key != y.key || x.offset != y.offset || x.length != y.length || x.version != y.version || x.isCompressed != y.isCompressed || x.previous.key != y.previous.key {
+			return fmt.Sprintf("the key %q", x.key)
+		}
+	}
+	return ""
 }
