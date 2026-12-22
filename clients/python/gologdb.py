@@ -16,6 +16,7 @@ _GET, _MULTI_GET, _SCAN, _COUNT, _PUT, _DELETE, _TRANSACTION, _LEASE, _RANGE_SCA
 )
 _PUT_RETURNING_PREVIOUS, _DELETE_RETURNING_PREVIOUS = 12, 13
 _SET_CREDENTIAL, _DELETE_CREDENTIAL, _LIST_CREDENTIALS, _DELETE_PROJECT_KEYS = range(16, 20)
+_SET_COMPRESSION_DICTIONARY = 22
 _OK, _REFUSED = 0, 1
 _TOO_FEW_FOLLOWERS, _UNCONFIRMED = 10, 11
 _KEYS_ONLY, _REVERSE, _RESUME = 1, 2, 4
@@ -504,6 +505,11 @@ class Client:
         """Returns the names of the projects that have a credential, in order."""
         f = self._call(bytes([_LIST_CREDENTIALS]))
         return [f.bytes().decode() for _ in range(f.uint32())]
+
+    def set_compression_dictionary(self, number: int, dictionary: bytes) -> None:
+        """Stores a compression dictionary that the server's later commits use (see docs/format.md). The administrative
+        credential alone may call this."""
+        _ = self._call(bytes([_SET_COMPRESSION_DICTIONARY]) + struct.pack(">I", number) + _bytes(dictionary))
 
     def delete_project_keys(self, name: str) -> int:
         """Deletes every key of a project whose credential is deleted, and returns their number."""

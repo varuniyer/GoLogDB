@@ -322,6 +322,21 @@ class ClientTest(unittest.TestCase):
             self.assertEqual(admin.list_credentials(), ["one", "two"])
         self.assertEqual(c.get(b"k"), gologdb.Entry(b"k", b"of one", version_of_one))
 
+    def test_compression_dictionary(self) -> None:
+        sample = b'{"id":1,"status":"active","labels":["alpha","beta"]},' * 20
+        with self.connect("admin", ADMIN_PASSWORD) as admin:
+            admin.set_compression_dictionary(1, sample)
+            for number, dictionary in ((1, sample), (0, sample), (2, b""), (2, bytes(32 * 1024 + 1))):
+                with self.assertRaises(gologdb.ServerError) as raised:
+                    admin.set_compression_dictionary(number, dictionary)
+                self.assertEqual(raised.exception.status, 7)
+        with self.assertRaises(gologdb.ServerError) as raised:
+            self.client.set_compression_dictionary(2, sample)
+        self.assertEqual(raised.exception.status, 3)
+        value = sample.replace(b"alpha", b"gamma") * 3
+        version = self.client.put(b"shaped", value)
+        self.assertEqual(self.client.get(b"shaped"), gologdb.Entry(b"shaped", value, version))
+
     def test_certificate_checks(self) -> None:
         with self.assertRaises(ssl.SSLCertVerificationError):
             _ = gologdb.Client("127.0.0.1", self.port, "one", "the password of one", ca_file=self.other_ca_file)
