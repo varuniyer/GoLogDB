@@ -197,10 +197,19 @@ func TestConcurrentTransactionsAreSerializable(t *testing.T) {
 	}) {
 		t.Fatal("the model accepts a history in which an applied transaction read a value that the store did not hold")
 	}
+	// An applied transaction with writes that no other applied transaction with writes overlaps in time commits in a
+	// state that no order of the history changes, so the model must find its reads fresh and refuse its refusal.
 	if flipped(func(entry *porcupine.Operation) bool {
 		reply := entry.Output.(transactionOutput)
 		if !reply.applied || len(entry.Input.(transactionInput).writes) == 0 || entry.Input.(transactionInput).setup {
 			return false
+		}
+		for i := range history {
+			other := history[i]
+			if (other.ClientId != entry.ClientId || other.Call != entry.Call) && other.Output.(transactionOutput).applied &&
+				len(other.Input.(transactionInput).writes) > 0 && other.Call < entry.Return && other.Return > entry.Call {
+				return false
+			}
 		}
 		entry.Output = transactionOutput{}
 		return true
@@ -216,5 +225,21 @@ func TestConcurrentTransactionsAreSerializable(t *testing.T) {
 		return true
 	}) {
 		t.Fatal("the model accepts a history in which the last refused transaction with writes was applied")
+	}
+}
+
+// TestTransactionModelRefusesAnUnnecessaryRefusal checks the model on a history of one setup and one
+// refused transaction whose read is fresh, which no order of the history justifies.
+func TestTransactionModelRefusesAnUnnecessaryRefusal(t *testing.T) {
+	setup := porcupine.Operation{Input: transactionInput{setup: true, writes: []slotWrite{{slot: 0, value: "1"}}},
+		Call: 0, Output: transactionOutput{applied: true, sequence: 1}, Return: 1}
+	refused := porcupine.Operation{ClientId: 1, Input: transactionInput{reads: []observation{{slot: 0, found: true, value: "1", version: 1}}, writes: []slotWrite{{slot: 0, value: "2"}}},
+		Call: 2, Output: transactionOutput{}, Return: 3}
+	if porcupine.CheckOperations(readSetTransactionModel, []porcupine.Operation{setup, refused}) {
+		t.Fatal("the model accepts a refusal of a transaction whose reads were fresh")
+	}
+	refused.Output = transactionOutput{applied: true, sequence: 2}
+	if !porcupine.CheckOperations(readSetTransactionModel, []porcupine.Operation{setup, refused}) {
+		t.Fatal("the model refuses an applied transaction whose reads were fresh")
 	}
 }
