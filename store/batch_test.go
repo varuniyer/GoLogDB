@@ -16,7 +16,7 @@ import (
 // values and versions by the rules of Batch. Some counters hold text, and some sums overflow.
 func TestBatchMatchesAMap(t *testing.T) {
 	memory := newMemoryFileSystem(nil)
-	s, err := openOn(memory, "d")
+	store, err := openOn(memory, "d")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -26,8 +26,8 @@ func TestBatchMatchesAMap(t *testing.T) {
 	applications, refusals, failures := 0, 0, 0
 	for range 600 {
 		// A commit without a change leaves the sequence number, so the next version is the store's.
-		sequence := s.sequence + 1
-		if err := s.Update(func(transaction *Transaction) error {
+		sequence := store.sequence + 1
+		if err := store.Update(func(transaction *Transaction) error {
 			for range 1 + random.IntN(3) {
 				var conditions []Condition
 				expected := true
@@ -129,8 +129,8 @@ func TestBatchMatchesAMap(t *testing.T) {
 			t.Fatal(err)
 		}
 		found := map[string]Entry{}
-		s.View(func(r Reader) error {
-			entries, _, err := r.Scan(Range{}, false, math.MaxInt)
+		store.View(func(reader Reader) error {
+			entries, _, err := reader.Scan(Range{}, false, math.MaxInt)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -139,7 +139,9 @@ func TestBatchMatchesAMap(t *testing.T) {
 			}
 			return nil
 		})
-		if !maps.EqualFunc(found, model, func(a, b Entry) bool { return string(a.Value) == string(b.Value) && a.Version == b.Version }) {
+		if !maps.EqualFunc(found, model, func(entry, otherEntry Entry) bool {
+			return string(entry.Value) == string(otherEntry.Value) && entry.Version == otherEntry.Version
+		}) {
 			t.Fatalf("after commit %d the store holds %v and the model holds %v", sequence, found, model)
 		}
 	}
@@ -150,11 +152,11 @@ func TestBatchMatchesAMap(t *testing.T) {
 // follow the size of the value.
 func TestVersionConditionReadsNoValue(t *testing.T) {
 	memory := newMemoryFileSystem(nil)
-	s, err := openOn(memory, "d")
+	store, err := openOn(memory, "d")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := commitStep(s, step{changes: []change{{key: "big", value: make([]byte, 1<<20)}}}); err != nil {
+	if err := commitStep(store, step{changes: []change{{key: "big", value: make([]byte, 1<<20)}}}); err != nil {
 		t.Fatal(err)
 	}
 	reads := func() int {
@@ -163,7 +165,7 @@ func TestVersionConditionReadsNoValue(t *testing.T) {
 		return memory.counts["readat"]
 	}
 	before := reads()
-	for _, c := range []struct {
+	for _, testCase := range []struct {
 		condition Condition
 		applied   bool
 	}{
@@ -173,10 +175,10 @@ func TestVersionConditionReadsNoValue(t *testing.T) {
 		{Condition{Key: []byte("none"), Absent: true}, true},
 		{Condition{Key: []byte("none"), Version: 1}, false},
 	} {
-		if err := s.Update(func(transaction *Transaction) error {
-			applied, err := transaction.Batch([]Condition{c.condition}, func() error { return nil })
-			if applied != c.applied {
-				t.Errorf("the condition %+v applied is %v, want %v", c.condition, applied, c.applied)
+		if err := store.Update(func(transaction *Transaction) error {
+			applied, err := transaction.Batch([]Condition{testCase.condition}, func() error { return nil })
+			if applied != testCase.applied {
+				t.Errorf("the condition %+v applied is %v, want %v", testCase.condition, applied, testCase.applied)
 			}
 			return err
 		}); err != nil {
@@ -192,11 +194,11 @@ func TestVersionConditionReadsNoValue(t *testing.T) {
 // key's length differs from the condition's, and the one value when the lengths match.
 func TestValueConditionReadsOnlyEqualLengths(t *testing.T) {
 	memory := newMemoryFileSystem(nil)
-	s, err := openOn(memory, "d")
+	store, err := openOn(memory, "d")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := commitStep(s, step{changes: []change{{key: "big", value: make([]byte, 1<<20)}, {key: "empty", value: nil}}}); err != nil {
+	if err := commitStep(store, step{changes: []change{{key: "big", value: make([]byte, 1<<20)}, {key: "empty", value: nil}}}); err != nil {
 		t.Fatal(err)
 	}
 	reads := func() int {
@@ -204,7 +206,7 @@ func TestValueConditionReadsOnlyEqualLengths(t *testing.T) {
 		defer memory.mutex.Unlock()
 		return memory.counts["readat"]
 	}
-	for _, c := range []struct {
+	for _, testCase := range []struct {
 		key, value string
 		applied    bool
 		read       bool
@@ -217,28 +219,28 @@ func TestValueConditionReadsOnlyEqualLengths(t *testing.T) {
 		{"empty", "x", false, false},
 	} {
 		before := reads()
-		if err := s.Update(func(transaction *Transaction) error {
-			applied, err := transaction.Batch([]Condition{{Key: []byte(c.key), OnValue: true, Value: []byte(c.value)}}, func() error { return nil })
-			if applied != c.applied {
-				t.Errorf("the value condition on %q of %d bytes applied is %v, want %v", c.key, len(c.value), applied, c.applied)
+		if err := store.Update(func(transaction *Transaction) error {
+			applied, err := transaction.Batch([]Condition{{Key: []byte(testCase.key), OnValue: true, Value: []byte(testCase.value)}}, func() error { return nil })
+			if applied != testCase.applied {
+				t.Errorf("the value condition on %q of %d bytes applied is %v, want %v", testCase.key, len(testCase.value), applied, testCase.applied)
 			}
 			return err
 		}); err != nil {
 			t.Fatal(err)
 		}
-		if read := reads() > before; read != c.read {
-			t.Errorf("the value condition on %q of %d bytes read the log is %v, want %v", c.key, len(c.value), read, c.read)
+		if read := reads() > before; read != testCase.read {
+			t.Errorf("the value condition on %q of %d bytes read the log is %v, want %v", testCase.key, len(testCase.value), read, testCase.read)
 		}
 	}
 }
 
 // TestValueConditionSeesTheCommitsOwnChanges checks that a value condition reads a put and a delete of the same commit.
 func TestValueConditionSeesTheCommitsOwnChanges(t *testing.T) {
-	s, err := openOn(newMemoryFileSystem(nil), "d")
+	store, err := openOn(newMemoryFileSystem(nil), "d")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Update(func(transaction *Transaction) error {
+	if err := store.Update(func(transaction *Transaction) error {
 		holds := func(key, value string) bool {
 			applied, err := transaction.Batch([]Condition{{Key: []byte(key), OnValue: true, Value: []byte(value)}}, func() error { return nil })
 			if err != nil {

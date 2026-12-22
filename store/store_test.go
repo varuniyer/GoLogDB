@@ -25,14 +25,14 @@ func openLog(t *testing.T, log []byte) (*Store, string, error) {
 	if err := os.WriteFile(path, log, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	s, err := Open(filepath.Dir(path))
-	return s, path, err
+	store, err := Open(filepath.Dir(path))
+	return store, path, err
 }
 
-func requireGet(t *testing.T, s *Store, key, value string, version uint64) {
+func requireGet(t *testing.T, store *Store, key, value string, version uint64) {
 	t.Helper()
-	s.View(func(r Reader) error {
-		got, gotVersion, found, err := r.Get([]byte(key))
+	store.View(func(reader Reader) error {
+		got, gotVersion, found, err := reader.Get([]byte(key))
 		if err != nil || !found || string(got) != value || gotVersion != version {
 			t.Errorf("get(%q) = %q, version %d, found %v, error %v", key, got, gotVersion, found, err)
 		}
@@ -40,10 +40,10 @@ func requireGet(t *testing.T, s *Store, key, value string, version uint64) {
 	})
 }
 
-func requireAbsent(t *testing.T, s *Store, key string) {
+func requireAbsent(t *testing.T, store *Store, key string) {
 	t.Helper()
-	s.View(func(r Reader) error {
-		if got, _, found, err := r.Get([]byte(key)); err != nil || found {
+	store.View(func(reader Reader) error {
+		if got, _, found, err := reader.Get([]byte(key)); err != nil || found {
 			t.Errorf("get(%q) = %q, found %v, error %v", key, got, found, err)
 		}
 		return nil
@@ -52,28 +52,28 @@ func requireAbsent(t *testing.T, s *Store, key string) {
 
 func TestOpenStartsAnEmptyLog(t *testing.T) {
 	directory := t.TempDir()
-	s, err := Open(directory)
+	store, err := Open(directory)
 	if err != nil {
 		t.Fatal(err)
 	}
-	requireAbsent(t, s, "a")
+	requireAbsent(t, store, "a")
 	if fileInformation, err := os.Stat(filepath.Join(directory, "00000000.log")); err != nil || fileInformation.Size() != 0 {
 		t.Errorf("the new log: %v, %v", fileInformation, err)
 	}
-	if err := s.Close(); err != nil {
+	if err := store.Close(); err != nil {
 		t.Error(err)
 	}
 }
 
 func TestOpenReplaysTheLog(t *testing.T) {
 	log, _ := twoRecords()
-	s, path, err := openLog(t, log)
+	store, path, err := openLog(t, log)
 	if err != nil {
 		t.Fatal(err)
 	}
-	requireAbsent(t, s, "a")
-	requireGet(t, s, "b", "two", 1)
-	requireGet(t, s, "c", "three", 2)
+	requireAbsent(t, store, "a")
+	requireGet(t, store, "b", "two", 1)
+	requireGet(t, store, "c", "three", 2)
 	if after, _ := os.ReadFile(path); len(after) != len(log) {
 		t.Errorf("the open changed the log's size from %d to %d", len(log), len(after))
 	}
@@ -84,12 +84,12 @@ func TestOpenReplaysTheLog(t *testing.T) {
 func TestOpenTruncatesACommitThatACrashCutShort(t *testing.T) {
 	log, second := twoRecords()
 	for cut := second; cut < len(log)-headerBytes; cut++ {
-		s, path, err := openLog(t, log[:cut])
+		store, path, err := openLog(t, log[:cut])
 		if err != nil {
 			t.Fatalf("a log cut at %d of %d bytes: %v", cut, len(log), err)
 		}
-		requireGet(t, s, "a", "one", 1)
-		requireAbsent(t, s, "c")
+		requireGet(t, store, "a", "one", 1)
+		requireAbsent(t, store, "c")
 		if after, _ := os.ReadFile(path); len(after) != second {
 			t.Errorf("a log cut at %d bytes is %d bytes after the open, and the first commit ends at %d", cut, len(after), second)
 		}
@@ -98,11 +98,11 @@ func TestOpenTruncatesACommitThatACrashCutShort(t *testing.T) {
 
 func TestOpenWritesTheMarkerOfAWholeLastRecord(t *testing.T) {
 	log, _ := twoRecords()
-	s, path, err := openLog(t, log[:len(log)-headerBytes])
+	store, path, err := openLog(t, log[:len(log)-headerBytes])
 	if err != nil {
 		t.Fatal(err)
 	}
-	requireGet(t, s, "c", "three", 2)
+	requireGet(t, store, "c", "three", 2)
 	if after, _ := os.ReadFile(path); string(after) != string(log) {
 		t.Errorf("the log is %d bytes after the open, and the log with the marker is %d", len(after), len(log))
 	}
@@ -115,7 +115,7 @@ func TestOpenRefusesADamagedRecord(t *testing.T) {
 	for place := range log {
 		damaged := append([]byte(nil), log...)
 		damaged[place] ^= 4
-		s, _, err := openLog(t, damaged)
+		store, _, err := openLog(t, damaged)
 		if place < len(log)-headerBytes {
 			if err == nil {
 				t.Errorf("a log with a flipped bit in byte %d of %d opens", place, len(log))
@@ -123,7 +123,7 @@ func TestOpenRefusesADamagedRecord(t *testing.T) {
 		} else if err != nil {
 			t.Errorf("a log with a flipped bit in its last marker: %v", err)
 		} else {
-			requireGet(t, s, "c", "three", 2)
+			requireGet(t, store, "c", "three", 2)
 		}
 	}
 }
@@ -143,11 +143,11 @@ func TestOpenKeepsTheSegmentWithTheHighestNumber(t *testing.T) {
 	older, _ := encodeRecord(1, []change{{key: "k", value: []byte("old"), version: 1}}, 2)
 	newer, _ := encodeRecord(1, []change{{key: "k", value: []byte("new"), version: 1}}, 10)
 	memory := newMemoryFileSystem(map[string][]byte{"00000002.log": older, "00000010.log": newer})
-	s, err := openOn(memory, "d")
+	store, err := openOn(memory, "d")
 	if err != nil {
 		t.Fatal(err)
 	}
-	requireGet(t, s, "k", "new", 1)
+	requireGet(t, store, "k", "new", 1)
 	if files := memory.volatile(); len(files) != 1 || files["00000010.log"] == nil {
 		t.Errorf("the directory holds %d files after the open", len(files))
 	}

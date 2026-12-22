@@ -9,13 +9,13 @@ import (
 
 func TestUpdateCommitsUnderTheNextSequenceNumber(t *testing.T) {
 	directory := t.TempDir()
-	s, err := Open(directory)
+	store, err := Open(directory)
 	if err != nil {
 		t.Fatal(err)
 	}
 	commit := func(write func(*Transaction)) {
 		t.Helper()
-		if err := s.Update(func(transaction *Transaction) error { write(transaction); return nil }); err != nil {
+		if err := store.Update(func(transaction *Transaction) error { write(transaction); return nil }); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -36,7 +36,7 @@ func TestUpdateCommitsUnderTheNextSequenceNumber(t *testing.T) {
 	}
 	before := size()
 	refused := errors.New("refused")
-	if err := s.Update(func(transaction *Transaction) error { transaction.Put([]byte("d"), []byte("four")); return refused }); err != refused {
+	if err := store.Update(func(transaction *Transaction) error { transaction.Put([]byte("d"), []byte("four")); return refused }); err != refused {
 		t.Errorf("an update whose function fails returned %v", err)
 	}
 	commit(func(transaction *Transaction) {})
@@ -45,25 +45,25 @@ func TestUpdateCommitsUnderTheNextSequenceNumber(t *testing.T) {
 	}
 	commit(func(transaction *Transaction) { transaction.Put([]byte("b"), []byte("again")) })
 	for range 2 {
-		requireAbsent(t, s, "a")
-		requireGet(t, s, "b", "again", 3)
-		requireGet(t, s, "c", "three", 2)
-		requireAbsent(t, s, "d")
-		if err := s.Close(); err != nil {
+		requireAbsent(t, store, "a")
+		requireGet(t, store, "b", "again", 3)
+		requireGet(t, store, "c", "three", 2)
+		requireAbsent(t, store, "d")
+		if err := store.Close(); err != nil {
 			t.Fatal(err)
 		}
-		if s, err = Open(directory); err != nil {
+		if store, err = Open(directory); err != nil {
 			t.Fatal(err)
 		}
 	}
 }
 
 func TestTransactionReadsItsOwnChanges(t *testing.T) {
-	s, err := Open(t.TempDir())
+	store, err := Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Update(func(transaction *Transaction) error { transaction.Put([]byte("a"), []byte("one")); return nil }); err != nil {
+	if err := store.Update(func(transaction *Transaction) error { transaction.Put([]byte("a"), []byte("one")); return nil }); err != nil {
 		t.Fatal(err)
 	}
 	require := func(transaction *Transaction, key, value string, version uint64) {
@@ -73,7 +73,7 @@ func TestTransactionReadsItsOwnChanges(t *testing.T) {
 			t.Errorf("get(%q) in the transaction = %q, version %d, found %v, error %v", key, got, gotVersion, found, err)
 		}
 	}
-	s.Update(func(transaction *Transaction) error {
+	store.Update(func(transaction *Transaction) error {
 		require(transaction, "a", "one", 1)
 		transaction.Put([]byte("a"), []byte("changed"))
 		require(transaction, "a", "changed", 2)
@@ -85,30 +85,30 @@ func TestTransactionReadsItsOwnChanges(t *testing.T) {
 		require(transaction, "b", "new", 2)
 		return nil
 	})
-	requireAbsent(t, s, "a")
-	requireGet(t, s, "b", "new", 2)
+	requireAbsent(t, store, "a")
+	requireGet(t, store, "b", "new", 2)
 }
 
 func TestClosedStoreRefusesACommit(t *testing.T) {
-	s, err := Open(t.TempDir())
+	store, err := Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Close(); err != nil {
+	if err := store.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Update(func(transaction *Transaction) error { transaction.Put([]byte("a"), nil); return nil }); err == nil {
+	if err := store.Update(func(transaction *Transaction) error { transaction.Put([]byte("a"), nil); return nil }); err == nil {
 		t.Error("a closed store acknowledged a commit")
 	}
 }
 
 func TestSequenceIsTheVersionOfTheCommitsPuts(t *testing.T) {
-	s, err := openOn(newMemoryFileSystem(nil), "d")
+	store, err := openOn(newMemoryFileSystem(nil), "d")
 	if err != nil {
 		t.Fatal(err)
 	}
 	for expected := uint64(1); expected <= 3; expected++ {
-		if err := s.Update(func(transaction *Transaction) error {
+		if err := store.Update(func(transaction *Transaction) error {
 			if transaction.Sequence() != expected {
 				t.Errorf("commit %d has the sequence number %d", expected, transaction.Sequence())
 			}
@@ -117,17 +117,17 @@ func TestSequenceIsTheVersionOfTheCommitsPuts(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		requireGet(t, s, "k", "", expected)
+		requireGet(t, store, "k", "", expected)
 	}
 }
 
 func TestAdvanceGivesLaterPutsTheNextVersion(t *testing.T) {
 	memory := newMemoryFileSystem(nil)
-	s, err := openOn(memory, "d")
+	store, err := openOn(memory, "d")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Update(func(transaction *Transaction) error {
+	if err := store.Update(func(transaction *Transaction) error {
 		transaction.Put([]byte("a"), []byte("first"))
 		transaction.Put([]byte("b"), nil)
 		transaction.Advance()
@@ -146,10 +146,10 @@ func TestAdvanceGivesLaterPutsTheNextVersion(t *testing.T) {
 		t.Fatal(err)
 	}
 	for range 2 {
-		requireGet(t, s, "a", "second", 2)
-		requireGet(t, s, "b", "", 1)
-		requireGet(t, s, "c", "", 4)
-		if err := s.Update(func(transaction *Transaction) error {
+		requireGet(t, store, "a", "second", 2)
+		requireGet(t, store, "b", "", 1)
+		requireGet(t, store, "c", "", 4)
+		if err := store.Update(func(transaction *Transaction) error {
 			if transaction.Sequence() != 5 {
 				t.Errorf("the commit after the sequence number 4 starts at %d", transaction.Sequence())
 			}
@@ -157,7 +157,7 @@ func TestAdvanceGivesLaterPutsTheNextVersion(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		if s, err = openOn(newMemoryFileSystem(memory.volatile()), "d"); err != nil {
+		if store, err = openOn(newMemoryFileSystem(memory.volatile()), "d"); err != nil {
 			t.Fatal(err)
 		}
 	}

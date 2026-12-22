@@ -28,7 +28,7 @@ type keyValueState struct {
 
 // linearizable requires an order of the clients' calls that a map explains, with each call placed
 // between its start and its return. Compactions run beside the clients.
-func linearizable(t *testing.T, s *Store, clients, each int) {
+func linearizable(t *testing.T, store *Store, clients, each int) {
 	var mutex sync.Mutex
 	var history []porcupine.Operation
 	var group sync.WaitGroup
@@ -42,7 +42,7 @@ func linearizable(t *testing.T, s *Store, clients, each int) {
 			case <-stop:
 				return
 			case <-time.After(200 * time.Microsecond):
-				if err := s.Compact(); err != nil {
+				if err := store.Compact(); err != nil {
 					t.Error(err)
 					return
 				}
@@ -50,11 +50,11 @@ func linearizable(t *testing.T, s *Store, clients, each int) {
 			}
 		}
 	}()
-	for client := range clients {
+	for clientNumber := range clients {
 		group.Add(1)
 		go func() {
 			defer group.Done()
-			random := rand.New(rand.NewPCG(uint64(client), 5))
+			random := rand.New(rand.NewPCG(uint64(clientNumber), 5))
 			for range each {
 				request := keyValueInput{key: fmt.Sprintf("key%d", random.IntN(4)), value: fmt.Sprint(random.IntN(5)), conditionValue: fmt.Sprint(random.IntN(5))}
 				request.operation = []string{"get", "get", "put", "delete", "conditional put"}[random.IntN(5)]
@@ -63,17 +63,17 @@ func linearizable(t *testing.T, s *Store, clients, each int) {
 				called := time.Since(started).Nanoseconds()
 				switch request.operation {
 				case "get":
-					err = s.View(func(r Reader) error {
-						value, _, found, err := r.Get([]byte(request.key))
+					err = store.View(func(reader Reader) error {
+						value, _, found, err := reader.Get([]byte(request.key))
 						reply.value, reply.found = string(value), found
 						return err
 					})
 				case "put":
-					err = commitStep(s, step{changes: []change{{key: request.key, value: []byte(request.value)}}})
+					err = commitStep(store, step{changes: []change{{key: request.key, value: []byte(request.value)}}})
 				case "delete":
-					err = commitStep(s, step{changes: []change{{key: request.key, isDelete: true}}})
+					err = commitStep(store, step{changes: []change{{key: request.key, isDelete: true}}})
 				default:
-					err = commitStep(s, step{changes: []change{{key: request.key, value: []byte(request.value)}}, condition: &valueCondition{key: request.key, value: request.conditionValue}})
+					err = commitStep(store, step{changes: []change{{key: request.key, value: []byte(request.value)}}, condition: &valueCondition{key: request.key, value: request.conditionValue}})
 					if reply.applied = err == nil; err == errCondition {
 						err = nil
 					}
@@ -84,7 +84,7 @@ func linearizable(t *testing.T, s *Store, clients, each int) {
 					return
 				}
 				mutex.Lock()
-				history = append(history, porcupine.Operation{ClientId: client, Input: request, Call: called, Output: reply, Return: returned})
+				history = append(history, porcupine.Operation{ClientId: clientNumber, Input: request, Call: called, Output: reply, Return: returned})
 				mutex.Unlock()
 			}
 		}()
@@ -95,9 +95,9 @@ func linearizable(t *testing.T, s *Store, clients, each int) {
 	result := porcupine.CheckOperationsTimeout(porcupine.Model{
 		Partition: func(history []porcupine.Operation) [][]porcupine.Operation {
 			byKey := map[string][]porcupine.Operation{}
-			for _, o := range history {
-				key := o.Input.(keyValueInput).key
-				byKey[key] = append(byKey[key], o)
+			for _, recorded := range history {
+				key := recorded.Input.(keyValueInput).key
+				byKey[key] = append(byKey[key], recorded)
 			}
 			var parts [][]porcupine.Operation
 			for _, part := range byKey {
@@ -130,19 +130,19 @@ func linearizable(t *testing.T, s *Store, clients, each int) {
 }
 
 func TestLinearizable(t *testing.T) {
-	s, err := openGuarded(newMemoryFileSystem(nil), "d")
+	store, err := openGuarded(newMemoryFileSystem(nil), "d")
 	if err != nil {
 		t.Fatal(err)
 	}
-	linearizable(t, s, 8, 400)
+	linearizable(t, store, 8, 400)
 }
 
 func TestLinearizableOnDisk(t *testing.T) {
-	s, err := openGuarded(disk{}, t.TempDir())
+	store, err := openGuarded(disk{}, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	linearizable(t, s, 8, 150)
+	linearizable(t, store, 8, 150)
 }
 
 // A rangeInput is a request over the keys key0 to key7: a get, a put, a delete, a scan of a range,
@@ -166,16 +166,16 @@ type rangeState [8]keyValueState
 
 // rangeLinearizable requires an order of the clients' calls that a map of eight keys explains, where
 // the calls include scans of ranges and range deletes, with every key's state in the model.
-func rangeLinearizable(t *testing.T, s *Store, clients, each int) {
+func rangeLinearizable(t *testing.T, store *Store, clients, each int) {
 	var mutex sync.Mutex
 	var history []porcupine.Operation
 	var group sync.WaitGroup
 	started := time.Now()
-	for client := range clients {
+	for clientNumber := range clients {
 		group.Add(1)
 		go func() {
 			defer group.Done()
-			random := rand.New(rand.NewPCG(uint64(client), 9))
+			random := rand.New(rand.NewPCG(uint64(clientNumber), 9))
 			for range each {
 				request := rangeInput{key: fmt.Sprint("key", random.IntN(8)), value: fmt.Sprint(random.IntN(5)), end: fmt.Sprint("key", random.IntN(9)), hasEnd: random.IntN(3) > 0,
 					reverse: random.IntN(2) == 0, limit: []int{1, 2, 3, 100}[random.IntN(4)]}
@@ -185,18 +185,18 @@ func rangeLinearizable(t *testing.T, s *Store, clients, each int) {
 				called := time.Since(started).Nanoseconds()
 				switch request.operation {
 				case "get":
-					err = s.View(func(r Reader) error {
-						value, _, found, err := r.Get([]byte(request.key))
+					err = store.View(func(reader Reader) error {
+						value, _, found, err := reader.Get([]byte(request.key))
 						reply.value, reply.found = string(value), found
 						return err
 					})
 				case "put":
-					err = commitStep(s, step{changes: []change{{key: request.key, value: []byte(request.value)}}})
+					err = commitStep(store, step{changes: []change{{key: request.key, value: []byte(request.value)}}})
 				case "delete":
-					err = commitStep(s, step{changes: []change{{key: request.key, isDelete: true}}})
+					err = commitStep(store, step{changes: []change{{key: request.key, isDelete: true}}})
 				case "scan":
-					err = s.View(func(r Reader) error {
-						entries, more, err := r.Scan(Range{Start: []byte(request.key), End: []byte(request.end), HasEnd: request.hasEnd, Reverse: request.reverse}, false, request.limit)
+					err = store.View(func(reader Reader) error {
+						entries, more, err := reader.Scan(Range{Start: []byte(request.key), End: []byte(request.end), HasEnd: request.hasEnd, Reverse: request.reverse}, false, request.limit)
 						for _, entry := range entries {
 							reply.entries += fmt.Sprintf("%s=%s ", entry.Key, entry.Value)
 						}
@@ -204,7 +204,7 @@ func rangeLinearizable(t *testing.T, s *Store, clients, each int) {
 						return err
 					})
 				default:
-					err = s.Update(func(transaction *Transaction) error {
+					err = store.Update(func(transaction *Transaction) error {
 						var last []byte
 						reply.deleted, last, reply.more = transaction.DeleteRange(Range{Start: []byte(request.key), End: []byte(request.end), HasEnd: request.hasEnd}, request.limit)
 						reply.last = string(last)
@@ -217,7 +217,7 @@ func rangeLinearizable(t *testing.T, s *Store, clients, each int) {
 					return
 				}
 				mutex.Lock()
-				history = append(history, porcupine.Operation{ClientId: client, Input: request, Call: called, Output: reply, Return: returned})
+				history = append(history, porcupine.Operation{ClientId: clientNumber, Input: request, Call: called, Output: reply, Return: returned})
 				mutex.Unlock()
 			}
 		}()
@@ -285,17 +285,17 @@ func rangeLinearizable(t *testing.T, s *Store, clients, each int) {
 }
 
 func TestRangeLinearizable(t *testing.T) {
-	s, err := openGuarded(newMemoryFileSystem(nil), "d")
+	store, err := openGuarded(newMemoryFileSystem(nil), "d")
 	if err != nil {
 		t.Fatal(err)
 	}
-	rangeLinearizable(t, s, 8, 250)
+	rangeLinearizable(t, store, 8, 250)
 }
 
 func TestRangeLinearizableOnDisk(t *testing.T) {
-	s, err := openGuarded(disk{}, t.TempDir())
+	store, err := openGuarded(disk{}, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	rangeLinearizable(t, s, 8, 100)
+	rangeLinearizable(t, store, 8, 100)
 }

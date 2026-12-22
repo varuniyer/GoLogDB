@@ -16,7 +16,7 @@ import (
 // checked against the map, also after a reopen.
 func TestDeleteRangeMatchesAMap(t *testing.T) {
 	memory := newMemoryFileSystem(nil)
-	s, err := openOn(memory, "d")
+	store, err := openOn(memory, "d")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -25,7 +25,7 @@ func TestDeleteRangeMatchesAMap(t *testing.T) {
 	bounds := []string{"", "k", "k00", "k01", "k0", "k15", "k29", "k3", "z", "j"}
 	deletedInTotal := 0
 	for commit := range 400 {
-		err := s.Update(func(transaction *Transaction) error {
+		err := store.Update(func(transaction *Transaction) error {
 			for range 1 + random.IntN(8) {
 				key := fmt.Sprintf("k%02d", random.IntN(30))
 				switch random.IntN(5) {
@@ -60,12 +60,12 @@ func TestDeleteRangeMatchesAMap(t *testing.T) {
 			t.Fatal(err)
 		}
 		if commit%50 == 49 {
-			s.Close()
-			if s, err = openOn(memory, "d"); err != nil {
+			store.Close()
+			if store, err = openOn(memory, "d"); err != nil {
 				t.Fatal(err)
 			}
 		}
-		if found, err := contents(s); err != nil || !maps.Equal(found, model) {
+		if found, err := contents(store); err != nil || !maps.Equal(found, model) {
 			t.Fatalf("after commit %d the store holds %s and the model %s (%v)", commit, short(found), short(model), err)
 		}
 	}
@@ -77,11 +77,11 @@ func TestDeleteRangeMatchesAMap(t *testing.T) {
 // TestDeleteRangeSeesTheCommitsEarlierChanges puts keys into a range before the range delete in one
 // commit, and deletes one key of the range before it. The put keys go, and the deleted key leaves the count.
 func TestDeleteRangeSeesTheCommitsEarlierChanges(t *testing.T) {
-	s, err := openOn(newMemoryFileSystem(nil), "d")
+	store, err := openOn(newMemoryFileSystem(nil), "d")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Update(func(transaction *Transaction) error {
+	if err := store.Update(func(transaction *Transaction) error {
 		for _, key := range []string{"a", "b", "c"} {
 			transaction.Put([]byte(key), nil)
 		}
@@ -89,7 +89,7 @@ func TestDeleteRangeSeesTheCommitsEarlierChanges(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Update(func(transaction *Transaction) error {
+	if err := store.Update(func(transaction *Transaction) error {
 		transaction.Put([]byte("b0"), nil)
 		transaction.Put([]byte("d"), nil)
 		transaction.Delete([]byte("b"))
@@ -101,7 +101,7 @@ func TestDeleteRangeSeesTheCommitsEarlierChanges(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if found, _ := contents(s); !maps.Equal(found, map[string]string{"d": ""}) {
+	if found, _ := contents(store); !maps.Equal(found, map[string]string{"d": ""}) {
 		t.Fatalf("the store holds %s", short(found))
 	}
 }
@@ -109,11 +109,11 @@ func TestDeleteRangeSeesTheCommitsEarlierChanges(t *testing.T) {
 // TestDeleteRangeLimitAndResume deletes 25 keys in calls of at most 10 that each start after the
 // last deleted key, and requires the counts 10, 10, and 5 with more on the first two.
 func TestDeleteRangeLimitAndResume(t *testing.T) {
-	s, err := openOn(newMemoryFileSystem(nil), "d")
+	store, err := openOn(newMemoryFileSystem(nil), "d")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Update(func(transaction *Transaction) error {
+	if err := store.Update(func(transaction *Transaction) error {
 		for i := range 30 {
 			transaction.Put(fmt.Appendf(nil, "k%02d", i), nil)
 		}
@@ -129,7 +129,7 @@ func TestDeleteRangeLimitAndResume(t *testing.T) {
 		var deleted int
 		var last []byte
 		var more bool
-		if err := s.Update(func(transaction *Transaction) error {
+		if err := store.Update(func(transaction *Transaction) error {
 			deleted, last, more = transaction.DeleteRange(Range{Start: start, End: []byte("k25"), HasEnd: true}, 10)
 			return nil
 		}); err != nil {
@@ -143,7 +143,7 @@ func TestDeleteRangeLimitAndResume(t *testing.T) {
 		}
 		start = append(last, 0)
 	}
-	if found, _ := contents(s); len(found) != 5 {
+	if found, _ := contents(store); len(found) != 5 {
 		t.Fatalf("the store holds %s", short(found))
 	}
 }
@@ -151,11 +151,11 @@ func TestDeleteRangeLimitAndResume(t *testing.T) {
 // TestDeleteRangeInABatchThatFails deletes a range inside a batch whose write returns an error, and
 // requires that the keys stay and that a range delete before the batch stays.
 func TestDeleteRangeInABatchThatFails(t *testing.T) {
-	s, err := openOn(newMemoryFileSystem(nil), "d")
+	store, err := openOn(newMemoryFileSystem(nil), "d")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Update(func(transaction *Transaction) error {
+	if err := store.Update(func(transaction *Transaction) error {
 		for _, key := range []string{"a", "b", "c"} {
 			transaction.Put([]byte(key), nil)
 		}
@@ -164,7 +164,7 @@ func TestDeleteRangeInABatchThatFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	failure := errors.New("the write fails")
-	if err := s.Update(func(transaction *Transaction) error {
+	if err := store.Update(func(transaction *Transaction) error {
 		transaction.DeleteRange(Range{Start: []byte("a"), End: []byte("b"), HasEnd: true}, 10)
 		applied, err := transaction.Batch(nil, func() error {
 			transaction.DeleteRange(Range{Start: []byte("b"), End: []byte("d"), HasEnd: true}, 10)
@@ -177,7 +177,7 @@ func TestDeleteRangeInABatchThatFails(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if found, _ := contents(s); !maps.Equal(found, map[string]string{"b": "", "c": ""}) {
+	if found, _ := contents(store); !maps.Equal(found, map[string]string{"b": "", "c": ""}) {
 		t.Fatalf("the store holds %s", short(found))
 	}
 }
@@ -185,12 +185,12 @@ func TestDeleteRangeInABatchThatFails(t *testing.T) {
 // TestDeleteRangeRemovesLeasesAndRaisesVersions deletes a held lease, which the next owner then takes,
 // and puts a deleted key again at a version above its earlier one.
 func TestDeleteRangeRemovesLeasesAndRaisesVersions(t *testing.T) {
-	s, err := openOn(newMemoryFileSystem(nil), "d")
+	store, err := openOn(newMemoryFileSystem(nil), "d")
 	if err != nil {
 		t.Fatal(err)
 	}
 	now := time.Unix(1_800_000_000, 0)
-	if err := s.Update(func(transaction *Transaction) error {
+	if err := store.Update(func(transaction *Transaction) error {
 		if _, taken, err := transaction.Lease([]byte("lease"), []byte("first"), time.Hour, now); err != nil || !taken {
 			t.Fatalf("the first lease returned %v, %v", taken, err)
 		}
@@ -199,8 +199,8 @@ func TestDeleteRangeRemovesLeasesAndRaisesVersions(t *testing.T) {
 		t.Fatal(err)
 	}
 	var earlier uint64
-	s.View(func(r Reader) error { _, earlier, _, _ = r.Get([]byte("lease")); return nil })
-	if err := s.Update(func(transaction *Transaction) error {
+	store.View(func(reader Reader) error { _, earlier, _, _ = reader.Get([]byte("lease")); return nil })
+	if err := store.Update(func(transaction *Transaction) error {
 		if deleted, _, _ := transaction.DeleteRange(Range{Prefix: []byte("lease")}, 10); deleted != 1 {
 			t.Errorf("the range delete counts %d keys", deleted)
 		}
@@ -211,8 +211,8 @@ func TestDeleteRangeRemovesLeasesAndRaisesVersions(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	s.View(func(r Reader) error {
-		if _, later, found, _ := r.Get([]byte("lease")); !found || later <= earlier {
+	store.View(func(reader Reader) error {
+		if _, later, found, _ := reader.Get([]byte("lease")); !found || later <= earlier {
 			t.Errorf("the lease key holds the version %d after %d", later, earlier)
 		}
 		return nil
@@ -222,11 +222,11 @@ func TestDeleteRangeRemovesLeasesAndRaisesVersions(t *testing.T) {
 // TestDeleteRangeHoldsToItsPrefix deletes the range of a prefix of 0xff bytes and the keys
 // outside it stay.
 func TestDeleteRangeHoldsToItsPrefix(t *testing.T) {
-	s, err := openOn(newMemoryFileSystem(nil), "d")
+	store, err := openOn(newMemoryFileSystem(nil), "d")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Update(func(transaction *Transaction) error {
+	if err := store.Update(func(transaction *Transaction) error {
 		for _, key := range []string{"a", "\xff", "\xff\xff", "\xfe\xff", "b"} {
 			transaction.Put([]byte(key), nil)
 		}
@@ -238,7 +238,7 @@ func TestDeleteRangeHoldsToItsPrefix(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	found, _ := contents(s)
+	found, _ := contents(store)
 	if names := strings.Join(slices.Sorted(maps.Keys(found)), "|"); names != "a|b|\xfe\xff" {
 		t.Fatalf("the store holds %q", names)
 	}

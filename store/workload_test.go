@@ -37,48 +37,48 @@ type valueCondition struct {
 }
 
 // holds reports whether a condition holds for what the store or the model has under its key.
-func (c *valueCondition) holds(value string, found bool) bool {
-	return found != c.absent && (!found || value == c.value)
+func (conditionToCheck *valueCondition) holds(value string, found bool) bool {
+	return found != conditionToCheck.absent && (!found || value == conditionToCheck.value)
 }
 
 var errCondition = errors.New("the condition fails")
 
-func commitStep(s *Store, workloadStep step) error {
-	defer s.CompactIfDue()
-	return s.Update(func(transaction *Transaction) error {
-		if c := workloadStep.condition; c != nil {
-			value, _, found, err := transaction.Get([]byte(c.key))
+func commitStep(store *Store, workloadStep step) error {
+	defer store.CompactIfDue()
+	return store.Update(func(transaction *Transaction) error {
+		if conditionToCheck := workloadStep.condition; conditionToCheck != nil {
+			value, _, found, err := transaction.Get([]byte(conditionToCheck.key))
 			if err != nil {
 				return err
 			}
-			if !c.holds(string(value), found) {
+			if !conditionToCheck.holds(string(value), found) {
 				return errCondition
 			}
 		}
-		for _, c := range workloadStep.changes {
-			if c.isDelete {
-				transaction.Delete([]byte(c.key))
+		for _, currentChange := range workloadStep.changes {
+			if currentChange.isDelete {
+				transaction.Delete([]byte(currentChange.key))
 			} else {
-				transaction.Put([]byte(c.key), c.value)
+				transaction.Put([]byte(currentChange.key), currentChange.value)
 			}
 		}
-		if d := workloadStep.deletion; d != nil {
-			transaction.DeleteRange(Range{Start: []byte(d.start), End: []byte(d.end), HasEnd: d.hasEnd}, d.limit)
+		if rangeDelete := workloadStep.deletion; rangeDelete != nil {
+			transaction.DeleteRange(Range{Start: []byte(rangeDelete.start), End: []byte(rangeDelete.end), HasEnd: rangeDelete.hasEnd}, rangeDelete.limit)
 		}
 		return nil
 	})
 }
 
 // runStep runs a step on a store and returns the store that the step leaves open.
-func runStep(s *Store, files fileSystem, workloadStep step) (*Store, error) {
+func runStep(store *Store, files fileSystem, workloadStep step) (*Store, error) {
 	switch workloadStep.name {
 	case "compact":
-		return s, s.Compact()
+		return store, store.Compact()
 	case "reopen":
-		s.Close()
+		store.Close()
 		return openOn(files, "d")
 	}
-	return s, commitStep(s, workloadStep)
+	return store, commitStep(store, workloadStep)
 }
 
 // equalTo returns the test of whether a model equals the contents that a store holds.
@@ -88,20 +88,20 @@ func equalTo(found map[string]string) func(map[string]string) bool {
 
 // applyStep applies a commit to the model and reports whether its condition held.
 func applyStep(model map[string]string, workloadStep step) bool {
-	if c := workloadStep.condition; c != nil {
-		if value, found := model[c.key]; !c.holds(value, found) {
+	if conditionToCheck := workloadStep.condition; conditionToCheck != nil {
+		if value, found := model[conditionToCheck.key]; !conditionToCheck.holds(value, found) {
 			return false
 		}
 	}
-	for _, c := range workloadStep.changes {
-		if c.isDelete {
-			delete(model, c.key)
+	for _, currentChange := range workloadStep.changes {
+		if currentChange.isDelete {
+			delete(model, currentChange.key)
 		} else {
-			model[c.key] = string(c.value)
+			model[currentChange.key] = string(currentChange.value)
 		}
 	}
-	if d := workloadStep.deletion; d != nil {
-		for _, key := range firstKeysInRange(model, d.start, d.end, d.hasEnd, d.limit) {
+	if rangeDelete := workloadStep.deletion; rangeDelete != nil {
+		for _, key := range firstKeysInRange(model, rangeDelete.start, rangeDelete.end, rangeDelete.hasEnd, rangeDelete.limit) {
 			delete(model, key)
 		}
 	}
@@ -115,15 +115,15 @@ func firstKeysInRange(model map[string]string, start, end string, hasEnd bool, l
 }
 
 // contents reads every key through a scan and checks each against a get.
-func contents(s *Store) (map[string]string, error) {
+func contents(store *Store) (map[string]string, error) {
 	stored := map[string]string{}
-	err := s.View(func(r Reader) error {
-		entries, _, err := r.Scan(Range{}, false, math.MaxInt)
+	err := store.View(func(reader Reader) error {
+		entries, _, err := reader.Scan(Range{}, false, math.MaxInt)
 		if err != nil {
 			return err
 		}
 		for _, entry := range entries {
-			got, version, found, err := r.Get(entry.Key)
+			got, version, found, err := reader.Get(entry.Key)
 			if err != nil {
 				return err
 			}
@@ -138,26 +138,26 @@ func contents(s *Store) (map[string]string, error) {
 }
 
 // openGuarded opens a store and turns a panic of the open into an error.
-func openGuarded(files fileSystem, directory string) (s *Store, err error) {
+func openGuarded(files fileSystem, directory string) (store *Store, err error) {
 	defer func() {
 		if panicValue := recover(); panicValue != nil {
 			err = fmt.Errorf("open panicked: %v", panicValue)
 		}
 	}()
-	if s, err = openOn(files, directory); err == nil {
-		err = checkDeletedKeys(s)
+	if store, err = openOn(files, directory); err == nil {
+		err = checkDeletedKeys(store)
 	}
-	return s, err
+	return store, err
 }
 
 // replayOf opens a copy of files by replaying the whole data log and returns an error when the copy holds a state
-// other than s's.
-func replayOf(s *Store, files map[string][]byte) (*Store, error) {
+// other than store's.
+func replayOf(store *Store, files map[string][]byte) (*Store, error) {
 	replayed, err := openWith(newMemoryFileSystem(files), "d", false)
 	if err != nil {
 		return nil, fmt.Errorf("the replay of the data log fails: %w", err)
 	}
-	if difference := compareStores(s, replayed); difference != "" {
+	if difference := compareStores(store, replayed); difference != "" {
 		return nil, fmt.Errorf("the open and a replay of the data log differ in %s", difference)
 	}
 	return replayed, nil
@@ -169,15 +169,15 @@ func short(model map[string]string) string {
 		keys = append(keys, key)
 	}
 	sort.Strings(keys)
-	var b strings.Builder
+	var builder strings.Builder
 	for _, key := range keys {
 		value := model[key]
 		if len(value) > 12 {
 			value = fmt.Sprintf("%s...(%d)", value[:12], len(value))
 		}
-		fmt.Fprintf(&b, "%s=%s ", key, value)
+		fmt.Fprintf(&builder, "%s=%s ", key, value)
 	}
-	return b.String()
+	return builder.String()
 }
 
 // workload returns a fixed sequence with puts, deletes, overwrites, conditional batches that hold and
@@ -187,11 +187,11 @@ func workload(seed uint64) []step {
 	random := rand.New(rand.NewPCG(seed, 1))
 	var steps []step
 	value := func(n int) []byte {
-		b := make([]byte, n)
-		for i := range b {
-			b[i] = byte('a' + random.IntN(26))
+		buffer := make([]byte, n)
+		for i := range buffer {
+			buffer[i] = byte('a' + random.IntN(26))
 		}
-		return b
+		return buffer
 	}
 	put := func(key string, n int) change { return change{key: key, value: value(n)} }
 	commit := func(changes ...change) { steps = append(steps, step{name: "commit", changes: changes}) }
@@ -272,7 +272,7 @@ type acknowledgement struct {
 // runClean runs a workload without faults, compares the store with the model after each step, and
 // returns the commits that changed the store.
 func runClean(t *testing.T, memory *memoryFileSystem, files fileSystem, steps []step) []acknowledgement {
-	s, err := openOn(files, "d")
+	store, err := openOn(files, "d")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -280,7 +280,7 @@ func runClean(t *testing.T, memory *memoryFileSystem, files fileSystem, steps []
 	var commits []acknowledgement
 	for i, workloadStep := range steps {
 		start := memory.operationCount()
-		s, err = runStep(s, files, workloadStep)
+		store, err = runStep(store, files, workloadStep)
 		if workloadStep.name == "commit" {
 			if applyStep(model, workloadStep) {
 				if memory.operationCount() > start {
@@ -295,7 +295,7 @@ func runClean(t *testing.T, memory *memoryFileSystem, files fileSystem, steps []
 		if err != nil {
 			t.Fatalf("step %d (%s): %v", i, workloadStep.name, err)
 		}
-		found, err := contents(s)
+		found, err := contents(store)
 		if err != nil || !maps.Equal(found, model) {
 			t.Fatalf("step %d: the store holds %s and the model %s (%v)", i, short(found), short(model), err)
 		}
