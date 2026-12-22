@@ -37,6 +37,14 @@ A delete is the byte 1, the key's length in 4 bytes, and the key.
 
 The checksum after a value lets a read verify one value with one positioned read of the file, without the rest of its record. The checksum covers the key and the version, so a read returns a value only for the key and the version that the index holds for it.
 
+## How a Read Works
+
+The index is a skip list ordered by key. It holds one node per key, and a node holds the key, the key's version, and the place of the key's latest value in the segment (see [Limits](limits.md) for its memory). `Open` builds the index from the segment (see [Replay](#replay)).
+
+A get walks the index to the key's node and then makes the positioned read of the previous section. `AppendValue` makes that read straight into the reply buffer that the server passes it. A key that the store lacks or has deleted leaves the index without a node, so the index answers a get for it.
+
+A scan and a count walk the index in key order from the start of the range. A scan reads the segment for the values of the entries it returns, and [Operations](operations.md#reads) lists the reads that the index answers.
+
 ## Commits
 
 A commit appends its record and syncs the file, then appends a marker and syncs the file again. The store acknowledges the commit after the second sync. The marker is what separates two cases at the next open. A bad record that a marker precedes and only zero bytes or the file's end follow is a commit that a power cut interrupted, and the store truncates it. A write that a power cut tore leaves zero bytes after its written ones. A bad record with other bytes after it is damage, because a synced marker follows every acknowledged record.
