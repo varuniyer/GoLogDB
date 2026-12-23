@@ -112,7 +112,8 @@ lazyfs_tests() {
     done
 }
 
-trap 'umount --lazy /mnt/lazyfs 2>/dev/null || true; rm -rf "$work"' EXIT
+# A failed control leaves its file system mounted under $work, so the trap unmounts each before it removes $work.
+trap 'umount --lazy /mnt/lazyfs 2>/dev/null || true; awk -v work="$work/" "index(\$2, work) == 1 { print \$2 }" /proc/mounts | xargs -r umount --lazy; rm -rf "$work"' EXIT
 commands=(lazyfs_tests)
 for file_system in ext4 xfs; do
     commands+=("flakey $file_system TestPowerCutFlakey" "flakey $file_system TestPowerCutFlakey -powerrecovery")
