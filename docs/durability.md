@@ -1,6 +1,6 @@
 # Durability
 
-The store makes one claim: an acknowledged commit is present after a power cut or an I/O error, or the store refuses to open. A commit is acknowledged when `Update` returns nil. The claim rests on the two syncs of each commit and on the checksums of every record and value (see [Log Format and Replay](format.md)). `go test ./store` runs the tests, except the two that need a prepared file system, and runs each fuzz target on its seed inputs. The workflow runs the rest.
+The store makes one claim: an acknowledged commit is present after a power cut or an I/O error, or the store refuses to open. A commit is acknowledged when `Update` returns nil. The claim rests on the two syncs of each commit and on the checksums of every record and value (see [Log Format and Replay](format.md)). `go test ./store` runs the tests, except the two that need a prepared file system, and runs each fuzz target on its seed inputs. [Running the checks](#running-the-checks) covers the rest.
 
 ## Tests on a model of the disk
 
@@ -37,21 +37,27 @@ The tests replace the file system with one in memory that records every operatio
 
 ## Fuzz targets
 
-A second reading of the format, written apart from the store's replay and inflating compressed puts with its own call, says for any bytes whether they are a valid log, a log with an interrupted commit at its end, or a damaged log, and what a valid log holds. `FuzzReplay` gives the store arbitrary bytes, `FuzzReplayArbitraryPayloads` gives it arbitrary payloads under valid headers, and `FuzzMutatedLog` flips bits of a valid log, truncates it, and copies, exchanges, and removes its records. `FuzzVerify` gives `Verify` arbitrary bytes, and it must accept exactly the logs that the second reading finds whole and ending at a marker. `FuzzBackupMutatedLog` gives a backup the mutated logs that `FuzzMutatedLog` makes. `FuzzChunk` gives a replica that holds the first three commits of a valid log an arbitrary chunk. The replica must accept the chunk exactly when the second reading finds the log and the chunk whole. A refused chunk leaves the replica's disk and contents as they were. `FuzzIndexFile` cuts, changes, and extends the bytes of an index file, or replaces them, and requires an open from the file to equal a replay. The store must agree with the second reading on every input, and it must allocate memory in proportion to the log's size. The workflow runs each target for 60 seconds.
+A second reading of the format, written apart from the store's replay and inflating compressed puts with its own call, says for any bytes whether they are a valid log, a log with an interrupted commit at its end, or a damaged log, and what a valid log holds. `FuzzReplay` gives the store arbitrary bytes, `FuzzReplayArbitraryPayloads` gives it arbitrary payloads under valid headers, and `FuzzMutatedLog` flips bits of a valid log, truncates it, and copies, exchanges, and removes its records. `FuzzVerify` gives `Verify` arbitrary bytes, and it must accept exactly the logs that the second reading finds whole and ending at a marker. `FuzzBackupMutatedLog` gives a backup the mutated logs that `FuzzMutatedLog` makes. `FuzzChunk` gives a replica that holds the first three commits of a valid log an arbitrary chunk. The replica must accept the chunk exactly when the second reading finds the log and the chunk whole. A refused chunk leaves the replica's disk and contents as they were. `FuzzIndexFile` cuts, changes, and extends the bytes of an index file, or replaces them, and requires an open from the file to equal a replay. The store must agree with the second reading on every input, and it must allocate memory in proportion to the log's size. A run of 60 seconds for each target is the usual check.
 
 ## Tests on real file systems
 
 A second process, the writer, commits without end and prints each commit's number after the store acknowledges it. A test stops the writer, cuts the power, restores it, and opens the store, which must hold the commits up to the last printed number or the one after it. Every second round cuts the power just after a compaction starts. The writer also backs the store up every 20 to 120 ms and prints each backup that has returned. Its sequence number must lie between the last commit that the writer acknowledged before the backup started and the one after the last that it acknowledged when the backup ended. After the cut, each printed backup must verify with the summary that the writer printed and must open as the store after that many commits (see [Backup](backup.md)).
 
 - `TestKillOnDisk` kills the writer and leaves the power on.
-- `TestPowerCutFlakey` puts an ext4 or XFS file system on a loop device under the kernel's dm-flakey target. Its cut makes the device report every write as done and discard it, and the unmount that follows writes the page cache into that device. The workflow runs it as root on both file systems, and runs it again with a second cut in each round, which in half of the rounds falls while the store opens.
+- `TestPowerCutFlakey` puts an ext4 or XFS file system on a loop device under the kernel's dm-flakey target. Its cut makes the device report every write as done and discard it, and the unmount that follows writes the page cache into that device. Run it as root on both file systems, and run it again with a second cut in each round, which in half of the rounds falls while the store opens.
 - `TestPowerCutLazyFS` writes through a [LazyFS](https://github.com/dsrhaslab/lazyfs) mount, whose cut drops the data that only its cache holds. The test first checks that the mount loses an unsynced write and keeps a synced one.
 
-After each of the last two tests, the workflow runs it again with a writer whose sync does nothing. That run must fail on a lost commit or a lost backup, which shows that the test can see one. A third run keeps the store's syncs and makes the sync of every backup do nothing. It must fail on a lost backup. The ext4 and LazyFS jobs run it. The workflow also requires each test's line of success, so a skipped test fails the job.
+`power-cut-tests/run.sh` runs each of the last two tests and then runs it again with a writer whose sync does nothing. That run must fail on a lost commit or a lost backup, which shows that the test can see one. A third run keeps the store's syncs and makes the sync of every backup do nothing. It must fail on a lost backup. The script runs it on ext4 and LazyFS. It also requires each test's line of success, so a skipped test fails the run.
+
+## Running the checks
+
+The image build of [bootc-sealed-vm](https://github.com/varuniyer/bootc-sealed-vm) runs [`check.sh`](../check.sh) and publishes the image only when it passes. The script holds the commands of the unit, race, fuzz, power-cut, and Python client checks, and compares the [system call lists](system-calls.md). It takes a checkout of [confined](https://github.com/varuniyer/confined) as its argument.
+
+The dm-flakey tests run once on ext4 and once on XFS, and the LazyFS tests run on a LazyFS that the script builds from its pinned commit.
 
 ## Scope
 
-The tests cut the power of a model of the disk, and of ext4 and XFS on the workflow's runner under dm-flakey and LazyFS.
+The tests cut the power of a model of the disk, and of ext4 and XFS under dm-flakey and LazyFS.
 
 A primary that runs with `-synchronous-replicas` extends the claim to its replicas. A write that it answered with OK is durable on that many replicas (see [Synchronous Mode](replication.md#synchronous-mode)). A failover that follows the selection rule keeps the write (see [Choosing a Replica](replication.md#choosing-a-replica-after-the-primary-fails)).
 
