@@ -8,10 +8,10 @@ import (
 	"time"
 )
 
-// TestTheBinariesAcknowledgeAWriteOnlyOnceTheFollowerHoldsIt runs a primary with -synchronous-followers 1 and a
-// follower with -follow-synchronous as processes. After the primary answers OK, the primary is killed, the follower
+// TestTheBinariesAcknowledgeAWriteOnlyOnceTheReplicaHoldsIt runs a primary with -synchronous-replicas 1 and a
+// replica with -replica-synchronous as processes. After the primary answers OK, the primary is killed, the replica
 // is promoted, and the promoted server holds the write.
-func TestTheBinariesAcknowledgeAWriteOnlyOnceTheFollowerHoldsIt(t *testing.T) {
+func TestTheBinariesAcknowledgeAWriteOnlyOnceTheReplicaHoldsIt(t *testing.T) {
 	built, directory := buildBinary(t), t.TempDir()
 	writeFile := func(name, content string) string {
 		path := filepath.Join(directory, name)
@@ -32,12 +32,12 @@ func TestTheBinariesAcknowledgeAWriteOnlyOnceTheFollowerHoldsIt(t *testing.T) {
 	_, clientTLS := newCertificate(t, directory)
 	certificate := filepath.Join(directory, "certificate.pem")
 	primary, primaryAddress := runBinary(t, built, "-data-directory", filepath.Join(directory, "primary"), "-admin-password-hash", adminFile,
-		"-certificate", certificate, "-key", filepath.Join(directory, "key.pem"), "-replication-password-hash", replicationFile, "-synchronous-followers", "1")
+		"-certificate", certificate, "-key", filepath.Join(directory, "key.pem"), "-replication-password-hash", replicationFile, "-synchronous-replicas", "1")
 	admin := login(t, primaryAddress, clientTLS, adminName, adminPassword)
-	admin.must(t, statusTooFewFollowers, setCredentialRequest("one", "one password"))
-	followerDirectory := filepath.Join(directory, "follower")
-	following, _ := runBinary(t, built, "-data-directory", followerDirectory, "-admin-password-hash", adminFile, "-follow", primaryAddress,
-		"-follow-password-file", passwordFile, "-follow-certificate-authority-file", certificate, "-follow-synchronous")
+	admin.must(t, statusTooFewReplicas, setCredentialRequest("one", "one password"))
+	replicaDirectory := filepath.Join(directory, "replica")
+	replicaProcess, _ := runBinary(t, built, "-data-directory", replicaDirectory, "-admin-password-hash", adminFile, "-replica-of", primaryAddress,
+		"-replica-password-file", passwordFile, "-replica-certificate-authority-file", certificate, "-replica-synchronous")
 	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(50 * time.Millisecond) {
 		if reply, err := admin.call(setCredentialRequest("one", "one password")); err == nil && reply[0] == statusOK {
 			break
@@ -54,19 +54,19 @@ func TestTheBinariesAcknowledgeAWriteOnlyOnceTheFollowerHoldsIt(t *testing.T) {
 		}
 		last = binary.BigEndian.Uint64(reply[1:])
 	}
-	// The follower recorded the state that the primary reported, and the primary's reply came after the follower's sync.
-	state, found, err := readSynchronousState(followerDirectory)
+	// The replica recorded the state that the primary reported, and the primary's reply came after the replica's sync.
+	state, found, err := readSynchronousState(replicaDirectory)
 	if err != nil || !found || state.state != 2 || state.required != 1 || state.counted != 1 {
-		t.Fatalf("the follower's state file holds %v, %v, %v", state, found, err)
+		t.Fatalf("the replica's state file holds %v, %v, %v", state, found, err)
 	}
 	primary.Process.Kill()
 	primary.Wait()
-	following.Process.Kill()
-	following.Wait()
-	if printed, logged, status := run(t, built, "promote", "-data-directory", followerDirectory); status != 0 {
+	replicaProcess.Process.Kill()
+	replicaProcess.Wait()
+	if printed, logged, status := run(t, built, "promote", "-data-directory", replicaDirectory); status != 0 {
 		t.Fatalf("promote printed %q and logged %q with status %d", printed, logged, status)
 	}
-	_, promoted := runBinary(t, built, "-data-directory", followerDirectory, "-admin-password-hash", adminFile)
+	_, promoted := runBinary(t, built, "-data-directory", replicaDirectory, "-admin-password-hash", adminFile)
 	reader := login(t, promoted, nil, "one", "one password")
 	if value, version, found := reader.get(t, "c"); !found || value != "value of c" || version != last {
 		t.Fatalf("the promoted server holds c as %q at %d, %v, and the last acknowledged write is %d", value, version, found, last)

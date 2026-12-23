@@ -4,7 +4,7 @@ import (
 	"testing"
 )
 
-// The put makes each call a write, so the primary checks the read set and the follower refuses it.
+// The put makes each call a write, so the primary checks the read set and the replica refuses it.
 func commitReadSet(t *testing.T, client *testClient, conditions []condition) byte {
 	t.Helper()
 	reply, err := client.call(transactionRequest(conditions, []effect{{operation: effectPut, key: []byte("result"), value: []byte("done")}}))
@@ -14,26 +14,26 @@ func commitReadSet(t *testing.T, client *testClient, conditions []condition) byt
 	return reply[0]
 }
 
-// TestAReadSetFromAFollowerIsCheckedAtThePrimary reads from a follower that holds the history up to one
+// TestAReadSetFromAReplicaIsCheckedAtThePrimary reads from a replica that holds the history up to one
 // sequence number, changes keys on the primary after that number, and requires the primary to refuse
-// exactly the conditions that name a change after the follower's sequence.
-func TestAReadSetFromAFollowerIsCheckedAtThePrimary(t *testing.T) {
+// exactly the conditions that name a change after the replica's sequence.
+func TestAReadSetFromAReplicaIsCheckedAtThePrimary(t *testing.T) {
 	_, address := startPrimary(t, nil, keepLimits)
 	client := newProject(t, address, nil, "one")
 	for _, key := range []string{"a", "b", "c", "d"} {
 		client.must(t, statusOK, putRequest(key, "first"))
 	}
 	client.must(t, statusOK, deleteRequest("d"))
-	running := startFollower(t, t.TempDir(), address, "")
+	running := startReplica(t, t.TempDir(), address, "")
 	last := client.must(t, statusOK, putRequest("e", "first")).uint64()
 	running.waitFor(t, last)
 	reader := login(t, running.address, nil, "one", "one password")
 	_, versionOfA, _ := reader.get(t, "a")
 	_, sequence := reader.rangeScan(t, "a", "e", 0, "", everything)
-	if followerSequence := reader.sequence(t); followerSequence != sequence || sequence != last {
-		t.Fatalf("the follower's sequence is %d, its range scan carries %d, and the primary's last commit is %d", followerSequence, sequence, last)
+	if replicaSequence := reader.sequence(t); replicaSequence != sequence || sequence != last {
+		t.Fatalf("the replica's sequence is %d, its range scan carries %d, and the primary's last commit is %d", replicaSequence, sequence, last)
 	}
-	// The follower stops following, so it serves its state while the primary moves on.
+	// The replica stops replicating, so it serves its state while the primary moves on.
 	running.stop()
 	client.must(t, statusOK, putRequest("a", "second"))
 	client.must(t, statusOK, deleteRequest("c"))
@@ -54,8 +54,8 @@ func TestAReadSetFromAFollowerIsCheckedAtThePrimary(t *testing.T) {
 			t.Errorf("%s: the primary answered %d and the test expects %d", test.name, status, test.status)
 		}
 	}
-	// The follower refuses every write, a transaction with a read set included.
-	if status := commitReadSet(t, reader, []condition{{key: []byte("b"), end: []byte("c"), onRange: true, since: sequence}}); status != statusFollower {
-		t.Errorf("the follower answered a transaction with %d", status)
+	// The replica refuses every write, a transaction with a read set included.
+	if status := commitReadSet(t, reader, []condition{{key: []byte("b"), end: []byte("c"), onRange: true, since: sequence}}); status != statusReplica {
+		t.Errorf("the replica answered a transaction with %d", status)
 	}
 }

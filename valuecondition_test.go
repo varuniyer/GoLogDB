@@ -131,14 +131,14 @@ func TestValueConditionsMatchAMap(t *testing.T) {
 	}
 }
 
-// TestAPromotedFollowerRefusesAVersionThatNamesAnotherValue promotes a follower that is behind its primary. The
-// follower then gives the sequence number of a commit that it lacks to another write, so a version condition holds
+// TestAPromotedReplicaRefusesAVersionThatNamesAnotherValue promotes a replica that is behind its primary. The
+// replica then gives the sequence number of a commit that it lacks to another write, so a version condition holds
 // for a different value than the client read, and a value condition refuses it.
-func TestAPromotedFollowerRefusesAVersionThatNamesAnotherValue(t *testing.T) {
+func TestAPromotedReplicaRefusesAVersionThatNamesAnotherValue(t *testing.T) {
 	_, address := startPrimary(t, nil, keepLimits)
 	client := newProject(t, address, nil, "one")
 	client.must(t, statusOK, putRequest("k", "first"))
-	running := startFollower(t, t.TempDir(), address, "")
+	running := startReplica(t, t.TempDir(), address, "")
 	running.waitFor(t, 1)
 	running.stop()
 	running.store.Close()

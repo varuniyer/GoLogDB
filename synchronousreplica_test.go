@@ -22,7 +22,7 @@ func waitForRequests(t *testing.T, primary *scriptedPrimary, count int) []reques
 	return nil
 }
 
-func TestASynchronousFollowerSendsItsIdentityAndRecordsTheReportedState(t *testing.T) {
+func TestASynchronousReplicaSendsItsIdentityAndRecordsTheReportedState(t *testing.T) {
 	reported := []byte{store.UpToDate, 0, 0, 0, 1, 0, 0, 0, 1}
 	var mutex sync.Mutex
 	primary := startScriptedPrimary(t, func(request) []byte {
@@ -31,9 +31,9 @@ func TestASynchronousFollowerSendsItsIdentityAndRecordsTheReportedState(t *testi
 		return streamAnswer(0, reported...)
 	})
 	directory := t.TempDir()
-	followerUnderTest := startFollowerOf(t, directory, primary.address, "", true).follower
+	replicaUnderTest := startReplicaOf(t, directory, primary.address, "", true).replica
 	got := waitForRequests(t, primary, 2)
-	if got[0].operation != operationStreamSynchronous || !bytes.Equal(got[0].identity, followerUnderTest.identity) || got[0].storedSequence != 0 {
+	if got[0].operation != operationStreamSynchronous || !bytes.Equal(got[0].identity, replicaUnderTest.identity) || got[0].storedSequence != 0 {
 		t.Fatalf("the first request is operation %d with identity %x and sequence %d", got[0].operation, got[0].identity, got[0].storedSequence)
 	}
 	state, found, err := readSynchronousState(directory)
@@ -55,13 +55,13 @@ func TestASynchronousFollowerSendsItsIdentityAndRecordsTheReportedState(t *testi
 	t.Fatal("the state file kept the first state after the primary reported another")
 }
 
-func TestAFollowerOutsideTheModeSendsOperation20AndWritesTheFilesNowhere(t *testing.T) {
+func TestAReplicaOutsideTheModeSendsOperation20AndWritesTheFilesNowhere(t *testing.T) {
 	primary := startScriptedPrimary(t, func(request) []byte { return streamAnswer(0) })
 	directory := t.TempDir()
-	startFollowerOf(t, directory, primary.address, "", false)
+	startReplicaOf(t, directory, primary.address, "", false)
 	for _, decodedRequest := range waitForRequests(t, primary, 2) {
 		if decodedRequest.operation != operationStream {
-			t.Fatalf("the follower sent operation %d", decodedRequest.operation)
+			t.Fatalf("the replica sent operation %d", decodedRequest.operation)
 		}
 	}
 	for _, name := range []string{identityFile, synchronousStateFile} {
@@ -71,28 +71,28 @@ func TestAFollowerOutsideTheModeSendsOperation20AndWritesTheFilesNowhere(t *test
 	}
 }
 
-func TestASynchronousFollowerRefusesAReplyThatLacksTheThreeFields(t *testing.T) {
+func TestASynchronousReplicaRefusesAReplyThatLacksTheThreeFields(t *testing.T) {
 	primary := startScriptedPrimary(t, func(request) []byte { return streamAnswer(0) })
 	directory := t.TempDir()
-	startFollowerOf(t, directory, primary.address, "", true)
+	startReplicaOf(t, directory, primary.address, "", true)
 	waitForRequests(t, primary, 1)
 	time.Sleep(200 * time.Millisecond)
 	if _, found, _ := readSynchronousState(directory); found {
-		t.Fatal("the follower recorded a state from a reply that lacks the fields")
+		t.Fatal("the replica recorded a state from a reply that lacks the fields")
 	}
-	// The follower reconnects after one second, so it sends a second request only after that.
+	// The replica reconnects after one second, so it sends a second request only after that.
 	if got := primary.received(); len(got) != 1 {
-		t.Fatalf("the follower sent %d requests within 200 ms of a refused reply", len(got))
+		t.Fatalf("the replica sent %d requests within 200 ms of a refused reply", len(got))
 	}
 }
 
-func TestASynchronousFollowerRefusesAStateAboveUpToDate(t *testing.T) {
+func TestASynchronousReplicaRefusesAStateAboveUpToDate(t *testing.T) {
 	primary := startScriptedPrimary(t, func(request) []byte { return streamAnswer(0, 3, 0, 0, 0, 1, 0, 0, 0, 1) })
 	directory := t.TempDir()
-	startFollowerOf(t, directory, primary.address, "", true)
+	startReplicaOf(t, directory, primary.address, "", true)
 	waitForRequests(t, primary, 1)
 	time.Sleep(200 * time.Millisecond)
 	if _, found, _ := readSynchronousState(directory); found {
-		t.Fatal("the follower recorded the state 3")
+		t.Fatal("the replica recorded the state 3")
 	}
 }

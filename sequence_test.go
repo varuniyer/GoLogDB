@@ -51,12 +51,12 @@ func TestSequenceReturnsTheLastCommit(t *testing.T) {
 
 func fieldsOf(body []byte) *fields { return &fields{rest: body, whole: true} }
 
-// TestAConditionAtAFollowersSequenceSeesThePrimarysLaterWrites reads a range's sequence from a follower that
-// has stopped following, and requires the primary to apply the condition to the writes that the follower lacks.
-func TestAConditionAtAFollowersSequenceSeesThePrimarysLaterWrites(t *testing.T) {
+// TestAConditionAtAReplicasSequenceSeesThePrimarysLaterWrites reads a range's sequence from a replica that
+// has stopped replicating, and requires the primary to apply the condition to the writes that the replica lacks.
+func TestAConditionAtAReplicasSequenceSeesThePrimarysLaterWrites(t *testing.T) {
 	_, address := startPrimary(t, nil, keepLimits)
 	client := newProject(t, address, nil, "one")
-	running := startFollower(t, t.TempDir(), address, "")
+	running := startReplica(t, t.TempDir(), address, "")
 	for i := range 3 {
 		client.must(t, statusOK, putRequest("a/"+string(rune('0'+i)), "x"))
 	}
@@ -64,15 +64,15 @@ func TestAConditionAtAFollowersSequenceSeesThePrimarysLaterWrites(t *testing.T) 
 	running.waitFor(t, last)
 	running.stop()
 	reader := login(t, running.address, nil, "one", "one password")
-	reader.must(t, statusFollower, unchanged("a/", "b", last))
+	reader.must(t, statusReplica, unchanged("a/", "b", last))
 	held := reader.sequence(t)
 	if held != last {
-		t.Fatalf("the stopped follower holds the sequence %d, and the primary's last commit is %d", held, last)
+		t.Fatalf("the stopped replica holds the sequence %d, and the primary's last commit is %d", held, last)
 	}
 	client.must(t, statusOK, putRequest("b/2", "x"))
 	client.must(t, statusOK, unchanged("a/", "b", held))
 	client.must(t, statusRefused, unchanged("b", "c", held))
 	if lagging := reader.sequence(t); lagging != held {
-		t.Fatalf("the stopped follower's sequence moved from %d to %d", held, lagging)
+		t.Fatalf("the stopped replica's sequence moved from %d to %d", held, lagging)
 	}
 }

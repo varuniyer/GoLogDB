@@ -331,9 +331,9 @@ func TestTheReplicationCredentialSendsTheStreamAlone(t *testing.T) {
 	admin.must(t, statusInvalid, appendBytes([]byte{operationDeleteProjectKeys}, []byte(replicationName)))
 }
 
-// TestAServerWithoutReplicationAdmitsNoFollower requires the name to fail as an unknown name does, and
-// requires a project of that name to stop a server that admits followers.
-func TestAServerWithoutReplicationAdmitsNoFollower(t *testing.T) {
+// TestAServerWithoutReplicationAdmitsNoReplica requires the name to fail as an unknown name does, and
+// requires a project of that name to stop a server that admits replicas.
+func TestAServerWithoutReplicationAdmitsNoReplica(t *testing.T) {
 	_, address := startServer(t, nil, keepLimits)
 	if reply := attempt(t, address, helloFrame(replicationName, replicationPassword)); !bytes.Equal(reply, []byte{statusAuthenticationFailed}) {
 		t.Fatalf("the replication login on a server without the credential answers %q", reply)
@@ -353,6 +353,6 @@ func TestAServerWithoutReplicationAdmitsNoFollower(t *testing.T) {
 	runningServer, _ := serveStore(t, opened, nil, keepLimits)
 	check, _ := readPasswordHash(hash)
 	if err := runningServer.admitReplication(check, nil); err == nil {
-		t.Fatal("a server with a project named replication admitted followers")
+		t.Fatal("a server with a project named replication admitted replicas")
 	}
 }

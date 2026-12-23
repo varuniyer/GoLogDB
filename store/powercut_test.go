@@ -107,11 +107,11 @@ func (base *powerCutBase) advance(performed operation) {
 // An uncertainChange is one independent choice: whether a name operation reached the disk, or what a data
 // operation left there.
 type uncertainChange struct {
-	name          *operation
-	inode         int
-	data          *operation
-	options       int
-	partlyWritten []int
+	name             *operation
+	inode            int
+	data             *operation
+	options          int
+	partiallyWritten []int
 }
 
 func (base *powerCutBase) uncertainChanges(random *rand.Rand) []uncertainChange {
@@ -152,8 +152,8 @@ func (base *powerCutBase) uncertainChanges(random *rand.Rand) []uncertainChange 
 					points = append(points, 1+random.IntN(length-1), 1+random.IntN(length-1))
 				}
 				slices.Sort(points)
-				uncertain.partlyWritten = slices.DeleteFunc(slices.Compact(points), func(position int) bool { return position < 1 || position >= length })
-				uncertain.options = 3 + 2*len(uncertain.partlyWritten)
+				uncertain.partiallyWritten = slices.DeleteFunc(slices.Compact(points), func(position int) bool { return position < 1 || position >= length })
+				uncertain.options = 3 + 2*len(uncertain.partiallyWritten)
 			}
 			uncertainChanges = append(uncertainChanges, uncertain)
 		}
@@ -196,12 +196,12 @@ func (base *powerCutBase) filesAfterChoice(uncertainChanges []uncertainChange, c
 			data, outcome = writeAt(data, performed.offset, performed.data), "kept"
 		case option == 2:
 			data, outcome = resize(data, end), "length without bytes"
-		case option-3 < len(uncertain.partlyWritten):
-			partlyWritten := uncertain.partlyWritten[option-3]
-			data, outcome = writeAt(data, performed.offset, performed.data[:partlyWritten]), fmt.Sprintf("first %d bytes", partlyWritten)
+		case option-3 < len(uncertain.partiallyWritten):
+			partiallyWritten := uncertain.partiallyWritten[option-3]
+			data, outcome = writeAt(data, performed.offset, performed.data[:partiallyWritten]), fmt.Sprintf("first %d bytes", partiallyWritten)
 		default:
-			partlyWritten := uncertain.partlyWritten[option-3-len(uncertain.partlyWritten)]
-			data, outcome = resize(writeAt(data, performed.offset, performed.data[:partlyWritten]), end), fmt.Sprintf("first %d bytes and the full length", partlyWritten)
+			partiallyWritten := uncertain.partiallyWritten[option-3-len(uncertain.partiallyWritten)]
+			data, outcome = resize(writeAt(data, performed.offset, performed.data[:partiallyWritten]), end), fmt.Sprintf("first %d bytes and the full length", partiallyWritten)
 		}
 		inodeData[uncertain.inode] = data
 		outcomes = append(outcomes, fmt.Sprintf("%v=%s", *uncertain.data, outcome))

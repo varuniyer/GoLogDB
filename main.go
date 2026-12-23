@@ -1,6 +1,6 @@
-// Command gologdb serves a store's keys and values over TCP, or with -follow serves a copy of another server's
+// Command gologdb serves a store's keys and values over TCP, or with -replica-of serves a copy of another server's
 // store. Its commands are "hash", which prints a password's hash, "backup", "verify", and "rebuild-index", and "promote",
-// which makes a follower's directory a primary's.
+// which makes a replica's directory a primary's.
 package main
 
 import (
@@ -112,29 +112,29 @@ func main() {
 	keyFile := flag.String("key", "", "This file holds the certificate's private key in PEM.")
 	adminHashFile := flag.String("admin-password-hash", "", "This file holds the line that \"gologdb hash\" printed for the administrative password.")
 	adminNetworkList := flag.String("admin-networks", "127.0.0.0/8,::1/128", "The administrative credential logs in from these networks, which commas separate.")
-	replicationHashFile := flag.String("replication-password-hash", "", "This file holds the line that \"gologdb hash\" printed for the password of the replication credential, which followers log in with.")
+	replicationHashFile := flag.String("replication-password-hash", "", "This file holds the line that \"gologdb hash\" printed for the password of the replication credential, which replicas log in with.")
 	replicationNetworkList := flag.String("replication-networks", "127.0.0.0/8,::1/128", "The replication credential logs in from these networks, which commas separate.")
-	follow := flag.String("follow", "", "The server follows the primary at this host and port, and answers every write with the status Follower.")
-	followName := flag.String("follow-name", replicationName, "The follower logs in to the primary with this credential name.")
-	followPasswordFile := flag.String("follow-password-file", "", "This file holds the follower's password in its first line, and its mode grants access to its owner alone.")
-	followCertificateAuthorityFile := flag.String("follow-certificate-authority-file", "", "This file holds the certificates in PEM that the follower trusts for the primary, in place of the system's.")
-	synchronousFollowers := flag.Int("synchronous-followers", 0, "The primary answers a write only after this many followers hold it, at least 1, and it answers the status Too Few Followers while fewer are up to date.")
-	synchronousTimeout := flag.Duration("synchronous-timeout", defaultSynchronousTimeout, "The primary answers the status Unconfirmed to a committed write when fewer than the required followers confirm it within this time.")
-	followSynchronous := flag.Bool("follow-synchronous", false, "The follower tells the primary which sequence number it has synced, so the primary counts it for the writes that wait for followers.")
+	replicaOf := flag.String("replica-of", "", "The server replicates from the primary at this host and port, and answers every write with the status Replica.")
+	replicaName := flag.String("replica-name", replicationName, "The replica logs in to the primary with this credential name.")
+	replicaPasswordFile := flag.String("replica-password-file", "", "This file holds the replica's password in its first line, and its mode grants access to its owner alone.")
+	replicaCertificateAuthorityFile := flag.String("replica-certificate-authority-file", "", "This file holds the certificates in PEM that the replica trusts for the primary, in place of the system's.")
+	synchronousReplicas := flag.Int("synchronous-replicas", 0, "The primary answers a write only after this many replicas hold it, at least 1, and it answers the status Too Few Replicas while fewer are up to date.")
+	synchronousTimeout := flag.Duration("synchronous-timeout", defaultSynchronousTimeout, "The primary answers the status Unconfirmed to a committed write when fewer than the required replicas confirm it within this time.")
+	replicaSynchronous := flag.Bool("replica-synchronous", false, "The replica tells the primary which sequence number it has synced, so the primary counts it for the writes that wait for replicas.")
 	compressMinimum := flag.Int("compress-minimum-bytes", 256, "The server compresses each value of at least this many bytes when it commits it.")
 	compressionLevel := flag.Int("compression-level", 5, "The server compresses values with deflate at this level, from 1 to 9.")
 	indexFileAfterBytes := flag.Int64("index-file-after-bytes", store.DefaultIndexFileAfterBytes, "The after bytes of the trigger that writes an index file, at least 1.")
 	indexFileRewriteRatio := flag.Float64("index-file-rewrite-ratio", store.DefaultIndexFileRewriteRatio, "The rewrite ratio of that trigger, at least 0.")
 	noIndexFile := flag.Bool("no-index-file", false, "The server replays the whole segment at its start and ignores every index file.")
 	flag.Parse()
-	following := *follow != ""
+	replicating := *replicaOf != ""
 	waiting, timeoutSet := false, false
 	flag.Visit(func(set *flag.Flag) {
-		waiting, timeoutSet = waiting || set.Name == "synchronous-followers", timeoutSet || set.Name == "synchronous-timeout"
+		waiting, timeoutSet = waiting || set.Name == "synchronous-replicas", timeoutSet || set.Name == "synchronous-timeout"
 	})
-	if *data == "" || *adminHashFile == "" || (*certificateFile == "") != (*keyFile == "") || following != (*followPasswordFile != "") ||
-		!following && (*followCertificateAuthorityFile != "" || *followName != replicationName || *followSynchronous) || following && *replicationHashFile != "" ||
-		waiting && *synchronousFollowers < 1 || waiting && (following || *replicationHashFile == "") || timeoutSet && (!waiting || *synchronousTimeout <= 0) {
+	if *data == "" || *adminHashFile == "" || (*certificateFile == "") != (*keyFile == "") || replicating != (*replicaPasswordFile != "") ||
+		!replicating && (*replicaCertificateAuthorityFile != "" || *replicaName != replicationName || *replicaSynchronous) || replicating && *replicationHashFile != "" ||
+		waiting && *synchronousReplicas < 1 || waiting && (replicating || *replicationHashFile == "") || timeoutSet && (!waiting || *synchronousTimeout <= 0) {
 		flag.Usage()
 		os.Exit(2)
 	}
@@ -179,12 +179,12 @@ func main() {
 		}
 	}
 	var password string
-	if following {
-		if password, err = readPasswordFile(*followPasswordFile); err != nil {
+	if replicating {
+		if password, err = readPasswordFile(*replicaPasswordFile); err != nil {
 			log.Fatal(err)
 		}
 	}
-	if err := checkDirectoryRole(*data, following); err != nil {
+	if err := checkDirectoryRole(*data, replicating); err != nil {
 		log.Fatal(err)
 	}
 	open := store.Open
@@ -220,8 +220,8 @@ func main() {
 	}
 	if waiting {
 		server.limits.synchronousTimeout = *synchronousTimeout
-		server.waitForFollowers(*synchronousFollowers)
-		go server.logFollowers()
+		server.waitForReplicas(*synchronousReplicas)
+		go server.logReplicas()
 	}
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGTERM, syscall.SIGINT)
@@ -234,22 +234,22 @@ func main() {
 		os.Exit(0)
 	}()
 	log.Printf("gologdb serves %s on %s.", *data, listener.Addr())
-	if following {
-		server.follower = true
-		follower, err := newFollower(server, opened, *follow, *followName, password, *followCertificateAuthorityFile)
+	if replicating {
+		server.replica = true
+		replica, err := newReplica(server, opened, *replicaOf, *replicaName, password, *replicaCertificateAuthorityFile)
 		if err != nil {
 			log.Fatal(err)
 		}
-		if *followSynchronous {
-			follower.synchronous, follower.directory = true, *data
-			if follower.identity, err = loadIdentity(*data); err != nil {
+		if *replicaSynchronous {
+			replica.synchronous, replica.directory = true, *data
+			if replica.identity, err = loadIdentity(*data); err != nil {
 				log.Fatal(err)
 			}
-			if follower.reported, follower.recorded, err = readSynchronousState(*data); err != nil {
+			if replica.reported, replica.recorded, err = readSynchronousState(*data); err != nil {
 				log.Fatal(err)
 			}
 		}
-		go func() { log.Fatal(follower.run(context.Background())) }()
+		go func() { log.Fatal(replica.run(context.Background())) }()
 	}
 	log.Fatal(server.serve(listener))
 }

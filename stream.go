@@ -8,9 +8,9 @@ import (
 	"gologdb/store"
 )
 
-// stream answers a follower's request for the log after its position. A request at the log's end waits up to
-// the limit's streamWait for the next commit, so a follower that has caught up holds one open request.
-func (server *server) stream(incomingRequest *request, followed *followerConnection) []byte {
+// stream answers a replica's request for the log after its position. A request at the log's end waits up to
+// the limit's streamWait for the next commit, so a replica that has caught up holds one open request.
+func (server *server) stream(incomingRequest *request, connectedReplica *replicaConnection) []byte {
 	var state byte
 	acknowledgments := server.acknowledgments.Load()
 	if incomingRequest.operation == operationStreamSynchronous && acknowledgments != nil {
@@ -18,8 +18,8 @@ func (server *server) stream(incomingRequest *request, followed *followerConnect
 		if err != nil {
 			return refusal(err)
 		}
-		state = acknowledgments.Report(store.FollowerIdentity(incomingRequest.identity), followed.connection, incomingRequest.storedSequence, committed)
-		followed.identity, followed.reporting = store.FollowerIdentity(incomingRequest.identity), true
+		state = acknowledgments.Report(store.ReplicaIdentity(incomingRequest.identity), connectedReplica.connection, incomingRequest.storedSequence, committed)
+		connectedReplica.identity, connectedReplica.reporting = store.ReplicaIdentity(incomingRequest.identity), true
 	}
 	changed := server.store.Changed()
 	read, err := server.readLog(incomingRequest)
@@ -33,8 +33,8 @@ func (server *server) stream(incomingRequest *request, followed *followerConnect
 	if err != nil {
 		return refusal(err)
 	}
-	if followed.reporting {
-		acknowledgments.RecordAlive(followed.identity, followed.connection)
+	if connectedReplica.reporting {
+		acknowledgments.RecordAlive(connectedReplica.identity, connectedReplica.connection)
 	}
 	reply := binary.BigEndian.AppendUint32([]byte{statusOK, read.State}, read.Segment)
 	reply = binary.BigEndian.AppendUint64(binary.BigEndian.AppendUint64(reply, uint64(read.Size)), read.Sequence)
@@ -49,17 +49,17 @@ func (server *server) stream(incomingRequest *request, followed *followerConnect
 	return reply
 }
 
-// A followerConnection is the connection that a follower's requests arrive on. connection is its own, and identity is
-// the follower that its requests name once reporting is set.
-type followerConnection struct {
+// A replicaConnection is the connection that a replica's requests arrive on. connection is its own, and identity is
+// the replica that its requests name once reporting is set.
+type replicaConnection struct {
 	connection uint64
-	identity   store.FollowerIdentity
+	identity   store.ReplicaIdentity
 	reporting  bool
 }
 
-func (followed *followerConnection) leave(server *server) {
-	if followed.reporting {
-		server.acknowledgments.Load().RemoveFollower(followed.identity, followed.connection)
+func (connectedReplica *replicaConnection) leave(server *server) {
+	if connectedReplica.reporting {
+		server.acknowledgments.Load().RemoveReplica(connectedReplica.identity, connectedReplica.connection)
 	}
 }
 

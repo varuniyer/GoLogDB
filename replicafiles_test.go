@@ -29,7 +29,7 @@ func TestTheIdentityIsMadeOnceAndRead(t *testing.T) {
 	}
 }
 
-func TestAMalformedIdentityStopsTheFollower(t *testing.T) {
+func TestAMalformedIdentityStopsTheReplica(t *testing.T) {
 	for name, content := range map[string]string{
 		"an empty file":      "",
 		"short digits":       "00112233\n",
@@ -80,9 +80,9 @@ func TestTheStateRoundTripsAndRejectsOtherContent(t *testing.T) {
 	}
 }
 
-// TestTheStoreOpensADirectoryWithTheFollowerFiles requires that the store ignores both files and a leftover
+// TestTheStoreOpensADirectoryWithTheReplicaFiles requires that the store ignores both files and a leftover
 // temporary file of either.
-func TestTheStoreOpensADirectoryWithTheFollowerFiles(t *testing.T) {
+func TestTheStoreOpensADirectoryWithTheReplicaFiles(t *testing.T) {
 	directory := t.TempDir()
 	if _, err := loadIdentity(directory); err != nil {
 		t.Fatal(err)

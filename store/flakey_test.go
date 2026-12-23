@@ -27,17 +27,17 @@ func TestPowerCutFlakey(t *testing.T) {
 	})
 }
 
-// TestFollowerPowerCutFlakey runs a follower on that file system, and a writer on a disk that the cut spares.
-func TestFollowerPowerCutFlakey(t *testing.T) {
+// TestReplicaPowerCutFlakey runs a replica on that file system, and a writer on a disk that the cut spares.
+func TestReplicaPowerCutFlakey(t *testing.T) {
 	flakey(t, func(directory string, cut, restore func() error) {
-		followerPowerRounds(t, directory, *powerRoundCount, false, cut, restore)
+		replicaPowerRounds(t, directory, *powerRoundCount, false, cut, restore)
 	})
 }
 
-// TestSynchronousPowerCutFlakey runs the follower on that file system and a synchronous writer on a disk that the cut spares.
+// TestSynchronousPowerCutFlakey runs the replica on that file system and a synchronous writer on a disk that the cut spares.
 func TestSynchronousPowerCutFlakey(t *testing.T) {
 	flakey(t, func(directory string, cut, restore func() error) {
-		followerPowerRounds(t, directory, *powerRoundCount, true, cut, restore)
+		replicaPowerRounds(t, directory, *powerRoundCount, true, cut, restore)
 	})
 }
 

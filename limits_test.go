@@ -259,14 +259,14 @@ func TestStreamChunksAreWholeRecordsUnderTheLimit(t *testing.T) {
 	client := newProject(t, address, nil, "one")
 	client.must(t, statusOK, putRequest("small", "v"))
 	client.must(t, statusOK, putRequest("large", strings.Repeat("x", 5000)))
-	followerClient := login(t, address, nil, replicationName, replicationPassword)
+	replicaClient := login(t, address, nil, replicationName, replicationPassword)
 	var collected []byte
 	for {
 		var tail []byte
 		if len(collected) > 0 {
 			tail = collected[len(collected)-headerBytes:]
 		}
-		_, _, _, _, data := streamed(t, followerClient, 0, uint64(len(collected)), tail)
+		_, _, _, _, data := streamed(t, replicaClient, 0, uint64(len(collected)), tail)
 		if len(data) == 0 {
 			break
 		}
@@ -286,18 +286,18 @@ func TestTheStreamTakesFourReadsAtOnce(t *testing.T) {
 	for range concurrentStreamReads {
 		runningServer.streamReads <- struct{}{}
 	}
-	followerClient := login(t, address, nil, replicationName, replicationPassword)
-	if err := followerClient.send(streamRequest(0, 0, nil)); err != nil {
+	replicaClient := login(t, address, nil, replicationName, replicationPassword)
+	if err := replicaClient.send(streamRequest(0, 0, nil)); err != nil {
 		t.Fatal(err)
 	}
-	followerClient.socket.SetReadDeadline(time.Now().Add(300 * time.Millisecond))
-	if reply, err := followerClient.receive(); err == nil {
+	replicaClient.socket.SetReadDeadline(time.Now().Add(300 * time.Millisecond))
+	if reply, err := replicaClient.receive(); err == nil {
 		t.Fatalf("a stream request answered %q while the four slots were held", reply)
 	}
-	followerClient.reader.Reset(followerClient.socket)
+	replicaClient.reader.Reset(replicaClient.socket)
 	<-runningServer.streamReads
-	followerClient.socket.SetReadDeadline(time.Now().Add(5 * time.Second))
-	if reply, err := followerClient.receive(); err != nil || reply[0] != statusOK {
+	replicaClient.socket.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if reply, err := replicaClient.receive(); err != nil || reply[0] != statusOK {
 		t.Fatalf("after a slot was free the request answered %q, %v", reply, err)
 	}
 }

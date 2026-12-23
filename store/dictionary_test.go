@@ -68,14 +68,14 @@ func TestADictionaryShrinksTheValuesThatFollowIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(reopened, "after a reopen")
-	follower, err := openOn(newMemoryFileSystem(nil), "f")
+	replica, err := openOn(newMemoryFileSystem(nil), "f")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := pull(store, follower, 4096); err != nil {
+	if err := pull(store, replica, 4096); err != nil {
 		t.Fatal(err)
 	}
-	check(follower, "on a follower")
+	check(replica, "on a replica")
 }
 
 func TestACommitUsesTheHighestDictionaryOfTheCommitsBeforeIt(t *testing.T) {

@@ -10,14 +10,14 @@ import (
 	"time"
 )
 
-// startMeasured serves a primary whose store lives under TMPDIR, with a synchronous follower on another directory
+// startMeasured serves a primary whose store lives under TMPDIR, with a synchronous replica on another directory
 // when synchronous is set, and returns once a write is acknowledged.
 func startMeasured(t *testing.T, synchronous bool) (*server, string) {
 	runningServer, address := startPrimary(t, nil, func(serverLimits *limits) { serverLimits.synchronousTimeout = time.Minute })
 	client := newProject(t, address, nil, "one")
 	if synchronous {
-		runningServer.waitForFollowers(1)
-		startFollowerOf(t, t.TempDir(), address, "", true)
+		runningServer.waitForReplicas(1)
+		startReplicaOf(t, t.TempDir(), address, "", true)
 	}
 	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(10 * time.Millisecond) {
 		if reply, _ := client.call(putRequest("ready", "1")); len(reply) > 0 && reply[0] == statusOK {
@@ -61,8 +61,8 @@ func percentile(sorted []time.Duration, percent int) time.Duration {
 	return sorted[len(sorted)*percent/100]
 }
 
-// TestMeasureSynchronousWrites prints the rate and latency of 100-byte puts for a primary without followers and for
-// one with a synchronous follower, and then the latency of writes around one compaction. The directory that TMPDIR
+// TestMeasureSynchronousWrites prints the rate and latency of 100-byte puts for a primary without replicas and for
+// one with a synchronous replica, and then the latency of writes around one compaction. The directory that TMPDIR
 // names holds both stores. It runs only when GOLOGDB_MEASURE is set.
 func TestMeasureSynchronousWrites(t *testing.T) {
 	if os.Getenv("GOLOGDB_MEASURE") == "" {

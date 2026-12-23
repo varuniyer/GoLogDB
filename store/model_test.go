@@ -22,7 +22,7 @@ var (
 	modelTime  = flag.Duration("modeltime", 3*time.Second, "how long the model test runs on seeds from the clock")
 )
 
-// modelBackups counts the backups that the model test took, and modelPulls the pulls of its follower.
+// modelBackups counts the backups that the model test took, and modelPulls the pulls of its replica.
 var modelBackups, modelPulls atomic.Int64
 
 // runModel applies random operations to the store and to a map, reopens the store, cuts the power,
@@ -48,21 +48,21 @@ func runModel(seed uint64, operations int, directory string, onDisk, compress bo
 	if err != nil {
 		return 0, err
 	}
-	// The follower holds a prefix of the primary's history on a disk of its own, which a power cut of the
+	// The replica holds a prefix of the primary's history on a disk of its own, which a power cut of the
 	// primary leaves alone.
-	followerMemory, followerDirectory := newMemoryFileSystem(nil), ""
+	replicaMemory, replicaDirectory := newMemoryFileSystem(nil), ""
 	if onDisk {
-		if followerDirectory, err = os.MkdirTemp(filepath.Dir(directory), "follower"); err != nil {
+		if replicaDirectory, err = os.MkdirTemp(filepath.Dir(directory), "replica"); err != nil {
 			return 0, err
 		}
 	}
-	openFollower := func() (*Store, error) {
+	openReplica := func() (*Store, error) {
 		if onDisk {
-			return openGuarded(disk{}, followerDirectory)
+			return openGuarded(disk{}, replicaDirectory)
 		}
-		return openGuarded(followerMemory, "f")
+		return openGuarded(replicaMemory, "f")
 	}
-	follower, err := openFollower()
+	replica, err := openReplica()
 	if err != nil {
 		return 0, err
 	}
@@ -208,25 +208,25 @@ func runModel(seed uint64, operations int, directory string, onDisk, compress bo
 			backups = append(backups, backupUnderCheck)
 			modelBackups.Add(1)
 		case percentile < 80:
-			// A follower holds at most the primary's sequence, and after a pull it holds the model.
-			if follower.sequence > store.sequence {
-				return restarts, fmt.Errorf("%s: the follower is at sequence %d, ahead of the primary's %d", when, follower.sequence, store.sequence)
+			// A replica holds at most the primary's sequence, and after a pull it holds the model.
+			if replica.sequence > store.sequence {
+				return restarts, fmt.Errorf("%s: the replica is at sequence %d, ahead of the primary's %d", when, replica.sequence, store.sequence)
 			}
-			if err := pull(store, follower, 1+random.IntN(1<<random.IntN(16))); err != nil {
+			if err := pull(store, replica, 1+random.IntN(1<<random.IntN(16))); err != nil {
 				return restarts, fmt.Errorf("%s: pull: %w", when, err)
 			}
 			modelPulls.Add(1)
-			if found, err := contents(follower); err != nil || !maps.Equal(found, model) || follower.sequence != store.sequence {
-				return restarts, fmt.Errorf("%s: the follower holds %s at sequence %d, %v, and the model %s at %d", when, short(found), follower.sequence, err, short(model), store.sequence)
+			if found, err := contents(replica); err != nil || !maps.Equal(found, model) || replica.sequence != store.sequence {
+				return restarts, fmt.Errorf("%s: the replica holds %s at sequence %d, %v, and the model %s at %d", when, short(found), replica.sequence, err, short(model), store.sequence)
 			}
 		case percentile < 83:
-			held, heldSequence := mustContents(follower), follower.sequence
-			follower.Close()
-			if follower, err = openFollower(); err != nil {
-				return restarts, fmt.Errorf("%s: open the follower after a restart: %w", when, err)
+			held, heldSequence := mustContents(replica), replica.sequence
+			replica.Close()
+			if replica, err = openReplica(); err != nil {
+				return restarts, fmt.Errorf("%s: open the replica after a restart: %w", when, err)
 			}
-			if found := mustContents(follower); !maps.Equal(found, held) || follower.sequence != heldSequence {
-				return restarts, fmt.Errorf("%s: the follower held %s at sequence %d and holds %s at %d after a restart", when, short(held), heldSequence, short(found), follower.sequence)
+			if found := mustContents(replica); !maps.Equal(found, held) || replica.sequence != heldSequence {
+				return restarts, fmt.Errorf("%s: the replica held %s at sequence %d and holds %s at %d after a restart", when, short(held), heldSequence, short(found), replica.sequence)
 			}
 		case percentile < 88:
 			if err := store.Compact(); err != nil {
@@ -321,11 +321,11 @@ func runModel(seed uint64, operations int, directory string, onDisk, compress bo
 			return restarts, err
 		}
 	}
-	if err := pull(store, follower, 1<<20); err != nil {
+	if err := pull(store, replica, 1<<20); err != nil {
 		return restarts, fmt.Errorf("seed %d, at the end: pull: %w", seed, err)
 	}
-	if found := mustContents(follower); !maps.Equal(found, model) || follower.sequence != store.sequence {
-		return restarts, fmt.Errorf("seed %d, at the end: the follower holds %s at sequence %d and the model %s at %d", seed, short(found), follower.sequence, short(model), store.sequence)
+	if found := mustContents(replica); !maps.Equal(found, model) || replica.sequence != store.sequence {
+		return restarts, fmt.Errorf("seed %d, at the end: the replica holds %s at sequence %d and the model %s at %d", seed, short(found), replica.sequence, short(model), store.sequence)
 	}
 	return restarts, compare(fmt.Sprintf("seed %d, at the end", seed))
 }
@@ -345,7 +345,7 @@ func TestModel(t *testing.T) {
 		run(uint64(seed))
 	}
 	t.Logf("%d fixed seeds of 400 operations ran with %d restarts and %d violations.", *modelSeeds, restarts, violations)
-	t.Logf("The model test has taken %d backups and pulled into its follower %d times so far.", modelBackups.Load(), modelPulls.Load())
+	t.Logf("The model test has taken %d backups and pulled into its replica %d times so far.", modelBackups.Load(), modelPulls.Load())
 	fixed, fixedViolations := restarts, violations
 	started, seeds := time.Now(), 0
 	for time.Since(started) < *modelTime {
@@ -367,7 +367,7 @@ func TestModelOnDisk(t *testing.T) {
 }
 
 // TestModelCompressed runs the model's operations on a store that compresses values of 16 bytes and more at each level, and
-// under a dictionary for the even seeds, so the log holds compressed puts beside raw ones, and the model's follower and backups read them.
+// under a dictionary for the even seeds, so the log holds compressed puts beside raw ones, and the model's replica and backups read them.
 func TestModelCompressed(t *testing.T) {
 	restarts := 0
 	for seed := uint64(1); seed <= 60; seed++ {

@@ -117,7 +117,7 @@ func writeIndexFile(files fileSystem, directory string, segment uint32, header i
 }
 
 // replaceIndexFile replaces the store's index file with one of its present state. The caller holds
-// writing. A log that ends between a record and its marker, as a follower's can, keeps its previous index file.
+// writing. A log that ends between a record and its marker, as a replica's can, keeps its previous index file.
 func (store *Store) replaceIndexFile() error {
 	if !store.logEndsAt(store.size, store.chainedChecksum, store.size) {
 		return nil
@@ -150,7 +150,7 @@ func (store *Store) writeIndexIfDue() error {
 	return err
 }
 
-// WriteIndexIfDue serves a store that never compacts, as a follower's does.
+// WriteIndexIfDue serves a store that never compacts, as a replica's does.
 func (store *Store) WriteIndexIfDue() error {
 	store.writing.Lock()
 	defer store.writing.Unlock()

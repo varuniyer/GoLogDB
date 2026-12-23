@@ -6,15 +6,15 @@ import (
 	"time"
 )
 
-// A follower's state in the primary's count, as an operation 21 reply reports it.
+// A replica's state in the primary's count, as an operation 21 reply reports it.
 const (
 	NotCounted = iota
 	Behind
 	UpToDate
 )
 
-// A FollowerIdentity names a follower across its connections.
-type FollowerIdentity [16]byte
+// A ReplicaIdentity names a replica across its connections.
+type ReplicaIdentity [16]byte
 
 type acknowledged struct {
 	connection  uint64
@@ -23,38 +23,38 @@ type acknowledged struct {
 	upToDate    bool
 }
 
-// Acknowledgments holds, for each follower, the sequence number of the log that the follower last reported as
-// synced. A write is confirmed when required followers report a sequence number at or above the write's.
+// Acknowledgments holds, for each replica, the sequence number of the log that the replica last reported as
+// synced. A write is confirmed when required replicas report a sequence number at or above the write's.
 type Acknowledgments struct {
-	mutex     sync.Mutex
-	required  int
-	liveness  time.Duration
-	now       func() time.Time
-	followers map[FollowerIdentity]*acknowledged
-	changed   chan struct{}
+	mutex    sync.Mutex
+	required int
+	liveness time.Duration
+	now      func() time.Time
+	replicas map[ReplicaIdentity]*acknowledged
+	changed  chan struct{}
 }
 
-// NewAcknowledgments makes the table of a primary whose writes wait for required followers. A follower counts as
+// NewAcknowledgments makes the table of a primary whose writes wait for required replicas. A replica counts as
 // up to date while it was alive within liveness of the time that now returns.
 func NewAcknowledgments(required int, liveness time.Duration, now func() time.Time) *Acknowledgments {
-	return &Acknowledgments{required: required, liveness: liveness, now: now, followers: map[FollowerIdentity]*acknowledged{}, changed: make(chan struct{})}
+	return &Acknowledgments{required: required, liveness: liveness, now: now, replicas: map[ReplicaIdentity]*acknowledged{}, changed: make(chan struct{})}
 }
 
-// Required returns the number of followers that a write waits for.
+// Required returns the number of replicas that a write waits for.
 func (acknowledgments *Acknowledgments) Required() int { return acknowledgments.required }
 
-// Report records a follower's request on a connection, with the sequence number of its own synced log and the
-// primary's committed sequence number. The reported number replaces the follower's earlier one, so a follower
-// whose disk was replaced stops holding what it lost. Report returns the follower's state.
-func (acknowledgments *Acknowledgments) Report(identity FollowerIdentity, connection, sequence, committed uint64) byte {
+// Report records a replica's request on a connection, with the sequence number of its own synced log and the
+// primary's committed sequence number. The reported number replaces the replica's earlier one, so a replica
+// whose disk was replaced stops holding what it lost. Report returns the replica's state.
+func (acknowledgments *Acknowledgments) Report(identity ReplicaIdentity, connection, sequence, committed uint64) byte {
 	acknowledgments.mutex.Lock()
 	defer acknowledgments.mutex.Unlock()
-	held, found := acknowledgments.followers[identity]
+	held, found := acknowledgments.replicas[identity]
 	if !found {
 		held = &acknowledged{}
-		acknowledgments.followers[identity] = held
+		acknowledgments.replicas[identity] = held
 	}
-	// A follower that reconnects starts over, so it counts as up to date again only when it reaches the primary's sequence.
+	// A replica that reconnects starts over, so it counts as up to date again only when it reaches the primary's sequence.
 	held.upToDate = held.upToDate && held.connection == connection
 	held.connection, held.sequence, held.lastAliveAt = connection, sequence, acknowledgments.now()
 	held.upToDate = held.upToDate || sequence >= committed
@@ -63,21 +63,21 @@ func (acknowledgments *Acknowledgments) Report(identity FollowerIdentity, connec
 	return acknowledgments.stateOf(held)
 }
 
-// RecordAlive records that a follower's connection is alive, as when the primary answers a request that waited.
-func (acknowledgments *Acknowledgments) RecordAlive(identity FollowerIdentity, connection uint64) {
+// RecordAlive records that a replica's connection is alive, as when the primary answers a request that waited.
+func (acknowledgments *Acknowledgments) RecordAlive(identity ReplicaIdentity, connection uint64) {
 	acknowledgments.mutex.Lock()
 	defer acknowledgments.mutex.Unlock()
-	if held, found := acknowledgments.followers[identity]; found && held.connection == connection {
+	if held, found := acknowledgments.replicas[identity]; found && held.connection == connection {
 		held.lastAliveAt = acknowledgments.now()
 	}
 }
 
-// RemoveFollower removes a follower whose connection ended, unless the follower already reports on another connection.
-func (acknowledgments *Acknowledgments) RemoveFollower(identity FollowerIdentity, connection uint64) {
+// RemoveReplica removes a replica whose connection ended, unless the replica already reports on another connection.
+func (acknowledgments *Acknowledgments) RemoveReplica(identity ReplicaIdentity, connection uint64) {
 	acknowledgments.mutex.Lock()
 	defer acknowledgments.mutex.Unlock()
-	if held, found := acknowledgments.followers[identity]; found && held.connection == connection {
-		delete(acknowledgments.followers, identity)
+	if held, found := acknowledgments.replicas[identity]; found && held.connection == connection {
+		delete(acknowledgments.replicas, identity)
 	}
 }
 
@@ -88,12 +88,12 @@ func (acknowledgments *Acknowledgments) stateOf(held *acknowledged) byte {
 	return Behind
 }
 
-// CountUpToDate returns the number of followers that are up to date.
+// CountUpToDate returns the number of replicas that are up to date.
 func (acknowledgments *Acknowledgments) CountUpToDate() int {
 	acknowledgments.mutex.Lock()
 	defer acknowledgments.mutex.Unlock()
 	counted := 0
-	for _, held := range acknowledgments.followers {
+	for _, held := range acknowledgments.replicas {
 		if acknowledgments.stateOf(held) == UpToDate {
 			counted++
 		}
@@ -101,12 +101,12 @@ func (acknowledgments *Acknowledgments) CountUpToDate() int {
 	return counted
 }
 
-// HasEnoughFollowers reports whether enough followers are up to date for a write to start.
-func (acknowledgments *Acknowledgments) HasEnoughFollowers() bool {
+// HasEnoughReplicas reports whether enough replicas are up to date for a write to start.
+func (acknowledgments *Acknowledgments) HasEnoughReplicas() bool {
 	return acknowledgments.CountUpToDate() >= acknowledgments.required
 }
 
-// Confirmed reports whether required followers hold the log through sequence.
+// Confirmed reports whether required replicas hold the log through sequence.
 func (acknowledgments *Acknowledgments) Confirmed(sequence uint64) bool {
 	acknowledgments.mutex.Lock()
 	defer acknowledgments.mutex.Unlock()
@@ -115,7 +115,7 @@ func (acknowledgments *Acknowledgments) Confirmed(sequence uint64) bool {
 
 func (acknowledgments *Acknowledgments) confirmed(sequence uint64) bool {
 	holding := 0
-	for _, held := range acknowledgments.followers {
+	for _, held := range acknowledgments.replicas {
 		if held.sequence >= sequence {
 			holding++
 		}
@@ -123,7 +123,7 @@ func (acknowledgments *Acknowledgments) confirmed(sequence uint64) bool {
 	return holding >= acknowledgments.required
 }
 
-// Wait returns true once required followers hold the log through sequence, and false after timeout.
+// Wait returns true once required replicas hold the log through sequence, and false after timeout.
 func (acknowledgments *Acknowledgments) Wait(sequence uint64, timeout time.Duration) bool {
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
@@ -142,12 +142,12 @@ func (acknowledgments *Acknowledgments) Wait(sequence uint64, timeout time.Durat
 	}
 }
 
-// Sequences returns each follower's last reported sequence number, highest first.
+// Sequences returns each replica's last reported sequence number, highest first.
 func (acknowledgments *Acknowledgments) Sequences() []uint64 {
 	acknowledgments.mutex.Lock()
 	defer acknowledgments.mutex.Unlock()
 	var sequences []uint64
-	for _, held := range acknowledgments.followers {
+	for _, held := range acknowledgments.replicas {
 		sequences = append(sequences, held.sequence)
 	}
 	slices.Sort(sequences)

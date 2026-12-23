@@ -61,7 +61,7 @@ func TestBackupOfAWholeLog(t *testing.T) {
 }
 
 // TestBackupStopsAtTheLastMarker gives the backup a segment whose end is a commit that awaits its marker,
-// a commit and a partly written marker, a partly written commit, a header, and zeros. It must copy the records through the last marker.
+// a commit and a partially written marker, a partially written commit, a header, and zeros. It must copy the records through the last marker.
 func TestBackupStopsAtTheLastMarker(t *testing.T) {
 	valid := validLog()
 	_, ends, _ := referenceReplay(valid)
@@ -71,11 +71,11 @@ func TestBackupStopsAtTheLastMarker(t *testing.T) {
 		log       []byte
 		backupEnd int
 	}{
-		"a commit without its marker":          {valid[:ends[last-1]], ends[last-2]},
-		"a commit and a partly written marker": {valid[:ends[last]-1], ends[last-2]},
-		"a partly written commit":              {append(bytes.Clone(valid[:ends[last]]), commit[:len(commit)/2]...), ends[last]},
-		"a header alone":                       {append(bytes.Clone(valid[:ends[last]]), commit[:headerBytes]...), ends[last]},
-		"zeros":                                {append(bytes.Clone(valid[:ends[last]]), make([]byte, 40)...), ends[last]},
+		"a commit without its marker":             {valid[:ends[last-1]], ends[last-2]},
+		"a commit and a partially written marker": {valid[:ends[last]-1], ends[last-2]},
+		"a partially written commit":              {append(bytes.Clone(valid[:ends[last]]), commit[:len(commit)/2]...), ends[last]},
+		"a header alone":                          {append(bytes.Clone(valid[:ends[last]]), commit[:headerBytes]...), ends[last]},
+		"zeros":                                   {append(bytes.Clone(valid[:ends[last]]), make([]byte, 40)...), ends[last]},
 	} {
 		t.Run(name, func(t *testing.T) {
 			summary, files, err := backedUp(0, test.log)

@@ -11,8 +11,8 @@ import (
 	"strings"
 )
 
-// A follower's data directory holds these two files besides its log and role file. The identity is the follower's
-// name in the primary's table of acknowledgments, and the synchronous state file holds the last state that the primary reported.
+// A replica's data directory holds these two files besides its log and role file. The identity is the replica's
+// name in the primary's table of acknowledgments, and the synchronous state file holds the last state that the primary reported. The identity file is named follower-identity.
 const (
 	identityFile         = "follower-identity"
 	synchronousStateFile = "synchronous-state"
@@ -57,7 +57,7 @@ func replaceFile(directory, name string, content []byte) error {
 	return syncDirectory(directory)
 }
 
-// loadIdentity returns the follower's identity, which its first call makes and every later call reads.
+// loadIdentity returns the replica's identity, which its first call makes and every later call reads.
 func loadIdentity(directory string) ([]byte, error) {
 	name := filepath.Join(directory, identityFile)
 	held, err := os.ReadFile(name)
@@ -76,9 +76,9 @@ func loadIdentity(directory string) ([]byte, error) {
 	return identity, nil
 }
 
-// A synchronousState is what the primary last told a follower about its place in the primary's count: the
-// follower's state, the number of followers that writes wait for, the number that the primary counts, and the
-// sequence number of the follower's log at that reply.
+// A synchronousState is what the primary last told a replica about its place in the primary's count: the
+// replica's state, the number of replicas that writes wait for, the number that the primary counts, and the
+// sequence number of the replica's log at that reply.
 type synchronousState struct {
 	state    byte
 	required uint32

@@ -41,8 +41,8 @@ const (
 	statusTooLarge             = 6
 	statusInvalid              = 7
 	statusFailed               = 8
-	statusFollower             = 9
-	statusTooFewFollowers      = 10
+	statusReplica              = 9
+	statusTooFewReplicas       = 10
 	statusUnconfirmed          = 11
 )
 
@@ -72,7 +72,7 @@ const (
 	effectAdd    = 2
 )
 
-// isStream reports whether an operation asks for the log, as a follower does.
+// isStream reports whether an operation asks for the log, as a replica does.
 func isStream(operation byte) bool {
 	return operation == operationStream || operation == operationStreamSynchronous
 }
@@ -148,17 +148,17 @@ type request struct {
 	storedSequence uint64
 }
 
-// identityBytes is the length of the random bytes that a follower's first start makes.
+// identityBytes is the length of the random bytes that a replica's first start makes.
 const identityBytes = 16
 
-// streamRequest returns the body of a stream request: the follower's segment, its offset, and the last 12
+// streamRequest returns the body of a stream request: the replica's segment, its offset, and the last 12
 // bytes of its log, which are empty at offset 0.
 func streamRequest(segment uint32, offset uint64, tail []byte) []byte {
 	body := binary.BigEndian.AppendUint32([]byte{operationStream}, segment)
 	return appendBytes(binary.BigEndian.AppendUint64(body, offset), tail)
 }
 
-// synchronousStreamRequest returns the body of a stream request that also reports the follower's identity and
+// synchronousStreamRequest returns the body of a stream request that also reports the replica's identity and
 // the sequence number of its stored log.
 func synchronousStreamRequest(segment uint32, offset uint64, tail, identity []byte, storedSequence uint64) []byte {
 	body := streamRequest(segment, offset, tail)

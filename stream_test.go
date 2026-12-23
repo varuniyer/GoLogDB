@@ -13,7 +13,7 @@ import (
 
 const replicationPassword = "the replication password"
 
-// startPrimary serves a new store, over TLS when encryption is set, that admits followers.
+// startPrimary serves a new store, over TLS when encryption is set, that admits replicas.
 func startPrimary(t *testing.T, encryption *tls.Config, adjust func(*limits)) (runningServer *server, address string) {
 	t.Helper()
 	runningServer, address = startServer(t, encryption, adjust)
@@ -48,8 +48,8 @@ func TestStreamAnswersTheThreeStates(t *testing.T) {
 	for i := range 5 {
 		client.must(t, statusOK, putRequest(fmt.Sprint("k", i), "v"))
 	}
-	followerClient := login(t, address, nil, replicationName, replicationPassword)
-	state, segment, size, sequence, data := streamed(t, followerClient, 0, 0, nil)
+	replicaClient := login(t, address, nil, replicationName, replicationPassword)
+	state, segment, size, sequence, data := streamed(t, replicaClient, 0, 0, nil)
 	position, _ := primary.store.LogPosition()
 	if state != store.LogData || segment != 0 || int64(size) != position.Size || sequence != position.Sequence || int64(len(data)) != position.Size {
 		t.Fatalf("the first request returned state %d, segment %d, size %d, sequence %d, and %d bytes", state, segment, size, sequence, len(data))
@@ -66,7 +66,7 @@ func TestStreamAnswersTheThreeStates(t *testing.T) {
 		"an offset above 2^63":   {0, 1 << 63, tail, store.LogDiverged},
 		"another segment":        {2, 0, nil, store.LogSegmentGone},
 	} {
-		if got, _, _, _, rest := streamed(t, followerClient, ask.segment, ask.offset, ask.tail); got != ask.state || len(rest) != 0 {
+		if got, _, _, _, rest := streamed(t, replicaClient, ask.segment, ask.offset, ask.tail); got != ask.state || len(rest) != 0 {
 			t.Errorf("%s: state %d with %d bytes, and the test expects %d", name, got, len(rest), ask.state)
 		}
 	}
@@ -79,8 +79,8 @@ func TestStreamWaitsForANewCommit(t *testing.T) {
 	_, address := startPrimary(t, nil, func(serverLimits *limits) { serverLimits.streamWait = 3 * time.Second })
 	client := newProject(t, address, nil, "one")
 	client.must(t, statusOK, putRequest("a", "1"))
-	followerClient := login(t, address, nil, replicationName, replicationPassword)
-	_, _, size, _, data := streamed(t, followerClient, 0, 0, nil)
+	replicaClient := login(t, address, nil, replicationName, replicationPassword)
+	_, _, size, _, data := streamed(t, replicaClient, 0, 0, nil)
 	tail := data[len(data)-headerBytes:]
 	// A request at the end of the log answers when a commit arrives, long before the wait ends.
 	go func() {
@@ -88,33 +88,33 @@ func TestStreamWaitsForANewCommit(t *testing.T) {
 		client.must(t, statusOK, putRequest("b", "2"))
 	}()
 	start := time.Now()
-	state, _, grown, _, more := streamed(t, followerClient, 0, size, tail)
+	state, _, grown, _, more := streamed(t, replicaClient, 0, size, tail)
 	if waited := time.Since(start); state != store.LogData || len(more) == 0 || grown <= size || waited < 150*time.Millisecond || waited > 2*time.Second {
 		t.Fatalf("the request answered state %d with %d bytes after %v", state, len(more), waited)
 	}
 	// With no commit, the answer holds no bytes after the wait.
 	tail = more[len(more)-headerBytes:]
 	start = time.Now()
-	if state, _, _, _, empty := streamed(t, followerClient, 0, grown, tail); state != store.LogData || len(empty) != 0 || time.Since(start) < 2900*time.Millisecond {
+	if state, _, _, _, empty := streamed(t, replicaClient, 0, grown, tail); state != store.LogData || len(empty) != 0 || time.Since(start) < 2900*time.Millisecond {
 		t.Fatalf("the idle request answered state %d with %d bytes after %v", state, len(empty), time.Since(start))
 	}
 }
 
 // TestASynchronousStreamRequestGetsTheStreamReplyAndThreeFields requires that operation 21 answers with the fields of
-// operation 20 and then the follower's state, the count that writes wait for, and the count of followers.
+// operation 20 and then the replica's state, the count that writes wait for, and the count of replicas.
 func TestASynchronousStreamRequestGetsTheStreamReplyAndThreeFields(t *testing.T) {
 	_, address := startPrimary(t, nil, keepLimits)
 	client := newProject(t, address, nil, "one")
 	client.must(t, statusOK, putRequest("k", "v"))
-	followerClient := login(t, address, nil, replicationName, replicationPassword)
-	plain := followerClient.must(t, statusOK, streamRequest(0, 0, nil))
-	synchronous := followerClient.must(t, statusOK, synchronousStreamRequest(0, 0, nil, bytes.Repeat([]byte{7}, identityBytes), 0))
+	replicaClient := login(t, address, nil, replicationName, replicationPassword)
+	plain := replicaClient.must(t, statusOK, streamRequest(0, 0, nil))
+	synchronous := replicaClient.must(t, statusOK, synchronousStreamRequest(0, 0, nil, bytes.Repeat([]byte{7}, identityBytes), 0))
 	plainData := plain.rest
 	if !bytes.HasPrefix(synchronous.rest, plainData) || len(synchronous.rest) != len(plainData)+9 {
 		t.Fatalf("operation 20 returned %d bytes and operation 21 returned %d, which do not extend it by 9", len(plainData), len(synchronous.rest))
 	}
 	if !bytes.Equal(synchronous.rest[len(plainData):], make([]byte, 9)) {
-		t.Fatalf("a primary without synchronous followers answered the fields %v", synchronous.rest[len(plainData):])
+		t.Fatalf("a primary without synchronous replicas answered the fields %v", synchronous.rest[len(plainData):])
 	}
 	client.must(t, statusForbidden, synchronousStreamRequest(0, 0, nil, make([]byte, identityBytes), 0))
 	login(t, address, nil, adminName, adminPassword).must(t, statusForbidden, synchronousStreamRequest(0, 0, nil, make([]byte, identityBytes), 0))

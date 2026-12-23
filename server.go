@@ -28,7 +28,7 @@ const (
 	maxReplyBytes             = 8 << 20
 	streamChunkBytes          = 8 << 20
 	streamWait                = 5 * time.Second
-	followerLiveness          = 10 * time.Second
+	replicaLiveness           = 10 * time.Second
 	defaultSynchronousTimeout = 10 * time.Second
 	concurrentStreamReads     = 4
 	maxStreamReplyBytes       = 128 << 20
@@ -51,7 +51,7 @@ type limits struct {
 	streamChunkBytes       int
 	streamWait             time.Duration
 	failCommit             func() bool
-	followerLiveness       time.Duration
+	replicaLiveness        time.Duration
 	synchronousTimeout     time.Duration
 }
 
@@ -64,7 +64,7 @@ type server struct {
 	pending         chan *submission
 	credentials     credentials
 	administering   chan struct{}
-	follower        bool
+	replica         bool
 	streamReads     chan struct{}
 	acknowledgments atomic.Pointer[store.Acknowledgments]
 	connections     atomic.Uint64
@@ -80,7 +80,7 @@ func newServer(opened *store.Store, admin *passwordCheck, adminNetworks []netip.
 	if err != nil {
 		return nil, err
 	}
-	server := &server{limits: limits{maxConnections, authenticationDeadline, idleTimeout, groupBytes, returnedBytes, streamChunkBytes, streamWait, nil, followerLiveness, defaultSynchronousTimeout}, store: opened,
+	server := &server{limits: limits{maxConnections, authenticationDeadline, idleTimeout, groupBytes, returnedBytes, streamChunkBytes, streamWait, nil, replicaLiveness, defaultSynchronousTimeout}, store: opened,
 		pending: make(chan *submission, maxConnections), administering: make(chan struct{}, 1), streamReads: make(chan struct{}, concurrentStreamReads),
 		credentials: credentials{projects: map[string]*credential{}, admin: newCredential(nil, admin, ""), adminNetworks: adminNetworks, unknown: unknownCheck}}
 	return server, server.reloadCredentials()
@@ -140,28 +140,28 @@ func (server *server) committed() (sequence uint64, err error) {
 	return sequence, err
 }
 
-// waitForFollowers makes the server answer a write only after required followers hold it.
-func (server *server) waitForFollowers(required int) {
-	server.acknowledgments.Store(store.NewAcknowledgments(required, server.limits.followerLiveness, time.Now))
+// waitForReplicas makes the server answer a write only after required replicas hold it.
+func (server *server) waitForReplicas(required int) {
+	server.acknowledgments.Store(store.NewAcknowledgments(required, server.limits.replicaLiveness, time.Now))
 }
 
-// logFollowers logs the followers that the primary counts once a minute, beside the follower's own lag line.
-func (server *server) logFollowers() {
+// logReplicas logs the replicas that the primary counts once a minute, beside the replica's own lag line.
+func (server *server) logReplicas() {
 	for range time.Tick(time.Minute) {
 		acknowledgments := server.acknowledgments.Load()
-		log.Printf("%d of the %d followers that writes wait for are up to date, and the followers reported the sequence numbers %v.",
+		log.Printf("%d of the %d replicas that writes wait for are up to date, and the replicas reported the sequence numbers %v.",
 			acknowledgments.CountUpToDate(), acknowledgments.Required(), acknowledgments.Sequences())
 	}
 }
 
-// submit queues a submission and waits for its commit, and with synchronous followers it answers the status Too Few
-// Followers before the commit when fewer than the required followers are up to date, and the status Unconfirmed after it
-// when the required followers do not confirm the commit within the timeout.
+// submit queues a submission and waits for its commit, and with synchronous replicas it answers the status Too Few
+// Replicas before the commit when fewer than the required replicas are up to date, and the status Unconfirmed after it
+// when the required replicas do not confirm the commit within the timeout.
 func (server *server) submit(submitted *submission) {
 	acknowledgments := server.acknowledgments.Load()
-	if acknowledgments != nil && !acknowledgments.HasEnoughFollowers() {
+	if acknowledgments != nil && !acknowledgments.HasEnoughReplicas() {
 		for _, queued := range submitted.writes {
-			queued.reply = []byte{statusTooFewFollowers}
+			queued.reply = []byte{statusTooFewReplicas}
 		}
 		return
 	}
@@ -290,9 +290,9 @@ func (server *server) serveConnection(socket net.Conn) {
 	if writer.Flush() != nil || from == nil {
 		return
 	}
-	// followed is the follower that this connection reports for, which the acknowledgments forget when the connection ends.
-	followed := followerConnection{connection: server.connections.Add(1)}
-	defer followed.leave(server)
+	// connectedReplica is the replica that this connection reports for, which the acknowledgments forget when the connection ends.
+	connectedReplica := replicaConnection{connection: server.connections.Add(1)}
+	defer connectedReplica.leave(server)
 	// held is a frame that was read behind the writes of a submission and waits for their replies.
 	var held *incoming
 	var frame []byte
@@ -314,11 +314,11 @@ func (server *server) serveConnection(socket net.Conn) {
 		administrative := incomingRequest.operation >= operationSetCredential && !isStream(incomingRequest.operation)
 		switch {
 		case isStream(incomingRequest.operation) && from == server.credentials.replication:
-			send(server.stream(incomingRequest, &followed))
+			send(server.stream(incomingRequest, &connectedReplica))
 		case isStream(incomingRequest.operation) || from == server.credentials.replication || administrative != (from == server.credentials.admin):
 			send([]byte{statusForbidden})
-		case server.follower && !isRead(incomingRequest.operation):
-			send([]byte{statusFollower})
+		case server.replica && !isRead(incomingRequest.operation):
+			send([]byte{statusReplica})
 		case administrative:
 			send(server.administer(incomingRequest, from))
 		case isRead(incomingRequest.operation):

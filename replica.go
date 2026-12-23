@@ -22,29 +22,29 @@ import (
 	"gologdb/store"
 )
 
-// roleFile is the name of the file that marks a data directory as a follower's, and roleText is its content.
+// roleFile is the name of the file that marks a data directory as a replica's, and roleText is its content, the text follower.
 const (
 	roleFile = "role"
 	roleText = "follower\n"
 )
 
-// checkDirectoryRole checks the role of a data directory before the store opens it. A follower's directory holds
-// the role file, a primary's directory holds none, and an empty directory becomes a follower's.
-func checkDirectoryRole(data string, following bool) error {
+// checkDirectoryRole checks the role of a data directory before the store opens it. A replica's directory holds
+// the role file, a primary's directory holds none, and an empty directory becomes a replica's.
+func checkDirectoryRole(data string, replicating bool) error {
 	held, err := os.ReadFile(filepath.Join(data, roleFile))
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	if err == nil {
 		if string(held) != roleText {
-			return fmt.Errorf("%s holds %q, and a follower's role file holds %q", filepath.Join(data, roleFile), held, roleText)
+			return fmt.Errorf("%s holds %q, and a replica's role file holds %q", filepath.Join(data, roleFile), held, roleText)
 		}
-		if !following {
-			return fmt.Errorf("%s is a follower's directory, so start the server with -follow, or run \"gologdb promote -data-directory %s\" to make it a primary's", data, data)
+		if !replicating {
+			return fmt.Errorf("%s is a replica's directory, so start the server with -replica-of, or run \"gologdb promote -data-directory %s\" to make it a primary's", data, data)
 		}
 		return nil
 	}
-	if !following {
+	if !replicating {
 		return nil
 	}
 	entries, err := os.ReadDir(data)
@@ -52,7 +52,7 @@ func checkDirectoryRole(data string, following bool) error {
 		return err
 	}
 	if len(entries) > 0 {
-		return fmt.Errorf("%s holds files and has no role file, so -follow takes an empty directory", data)
+		return fmt.Errorf("%s holds files and has no role file, so -replica-of takes an empty directory", data)
 	}
 	if err := writeSyncedFile(filepath.Join(data, roleFile), os.O_EXCL, []byte(roleText)); err != nil {
 		return err
@@ -60,28 +60,28 @@ func checkDirectoryRole(data string, following bool) error {
 	return syncDirectory(data)
 }
 
-// promoteRefusals returns each reason that promoting a follower at sequence may lose a write that a primary
-// acknowledged. primary is the old primary's sequence and others are the other followers' sequences, where known.
+// promoteRefusals returns each reason that promoting a replica at sequence may lose a write that a primary
+// acknowledged. primary is the old primary's sequence and others are the other replicas' sequences, where known.
 func promoteRefusals(state synchronousState, found bool, sequence uint64, primary *uint64, others []uint64) (reasons []string) {
 	switch {
 	case !found:
-		reasons = append(reasons, "the follower holds no "+synchronousStateFile+" file")
+		reasons = append(reasons, "the replica holds no "+synchronousStateFile+" file")
 	case state.state != store.UpToDate:
-		reasons = append(reasons, fmt.Sprintf("the primary last reported the follower as state %d, and state %d is up to date", state.state, store.UpToDate))
+		reasons = append(reasons, fmt.Sprintf("the primary last reported the replica as state %d, and state %d is up to date", state.state, store.UpToDate))
 	case state.required == 0:
-		reasons = append(reasons, "the primary's writes waited for no follower")
+		reasons = append(reasons, "the primary's writes waited for no replica")
 	}
 	if primary != nil && sequence < *primary {
-		reasons = append(reasons, fmt.Sprintf("the follower holds sequence %d and the old primary holds %d", sequence, *primary))
+		reasons = append(reasons, fmt.Sprintf("the replica holds sequence %d and the old primary holds %d", sequence, *primary))
 	}
 	if found && state.required > 0 && state.counted > state.required {
 		if missing := int(state.counted - state.required); len(others) < missing {
-			reasons = append(reasons, fmt.Sprintf("the primary counted %d followers for %d, so %d other followers' sequences are needed and %d were given", state.counted, state.required, missing, len(others)))
+			reasons = append(reasons, fmt.Sprintf("the primary counted %d replicas for %d, so %d other replicas' sequences are needed and %d were given", state.counted, state.required, missing, len(others)))
 		}
 	}
 	for _, other := range others {
 		if other > sequence {
-			reasons = append(reasons, fmt.Sprintf("another follower holds sequence %d, above this follower's %d", other, sequence))
+			reasons = append(reasons, fmt.Sprintf("another replica holds sequence %d, above this replica's %d", other, sequence))
 		}
 	}
 	return reasons
@@ -90,11 +90,11 @@ func promoteRefusals(state synchronousState, found bool, sequence uint64, primar
 // promoteCommand runs only while no server has the directory open, as the command's -data-directory flag states.
 func promoteCommand(arguments []string) {
 	flags := flag.NewFlagSet("promote", flag.ExitOnError)
-	data := flags.String("data-directory", "", "The follower's data directory, which no server has open.")
+	data := flags.String("data-directory", "", "The replica's data directory, which no server has open.")
 	acceptLoss := flags.Bool("accept-loss", false, "Promote although the checks below find that an acknowledged write may be lost.")
-	primarySequence := flags.String("primary-sequence", "", "The old primary's sequence number, which the follower must hold.")
+	primarySequence := flags.String("primary-sequence", "", "The old primary's sequence number, which the replica must hold.")
 	primaryData := flags.String("primary-data", "", "The old primary's directory, whose sequence number gologdb verify prints.")
-	otherSequences := flags.String("other-sequences", "", "The other followers' sequence numbers, separated by commas.")
+	otherSequences := flags.String("other-sequences", "", "The other replicas' sequence numbers, separated by commas.")
 	flags.Parse(arguments)
 	if *data == "" || flags.NArg() > 0 || (*primarySequence != "" && *primaryData != "") {
 		flags.Usage()
@@ -102,7 +102,7 @@ func promoteCommand(arguments []string) {
 	}
 	held, err := os.ReadFile(filepath.Join(*data, roleFile))
 	if err != nil || string(held) != roleText {
-		log.Fatalf("%s holds no follower's role file, %v", *data, err)
+		log.Fatalf("%s holds no replica's role file, %v", *data, err)
 	}
 	state, found, err := readSynchronousState(*data)
 	if err != nil {
@@ -156,7 +156,7 @@ func promoteCommand(arguments []string) {
 	if err := os.Remove(filepath.Join(*data, roleFile)); err != nil {
 		log.Fatal(err)
 	}
-	fmt.Printf("%s is a primary's directory. Every commit above the follower's last sequence number is lost.\n", *data)
+	fmt.Printf("%s is a primary's directory. Every commit above the replica's last sequence number is lost.\n", *data)
 }
 
 // readPasswordFile returns the password that a file holds up to its first line end. The file must be
@@ -180,10 +180,10 @@ func readPasswordFile(name string) (string, error) {
 	return password, nil
 }
 
-// A follower copies a primary's log into its store. Its encryption is nil for a plain connection, which only a
+// A replica copies a primary's log into its store. Its encryption is nil for a plain connection, which only a
 // loopback address may carry, and primarySequence and primarySize record the primary's last stream reply.
-// A synchronous follower sends operation 21 and records the state that the primary reports in its data directory.
-type follower struct {
+// A synchronous replica sends operation 21 and records the state that the primary reports in its data directory.
+type replica struct {
 	server                       *server
 	store                        *store.Store
 	address                      string
@@ -198,45 +198,45 @@ type follower struct {
 	recorded                     bool
 }
 
-// newFollower makes the follower of a primary at address. A host outside the loopback addresses needs TLS, and
-// followCertificateAuthorityFile names the file of the primary's certificate authority, which stands in for the system's.
-func newFollower(server *server, opened *store.Store, address, name, password, followCertificateAuthorityFile string) (*follower, error) {
+// newReplica makes the replica of a primary at address. A host outside the loopback addresses needs TLS, and
+// replicaCertificateAuthorityFile names the file of the primary's certificate authority, which stands in for the system's.
+func newReplica(server *server, opened *store.Store, address, name, password, replicaCertificateAuthorityFile string) (*replica, error) {
 	host, _, err := net.SplitHostPort(address)
 	if err != nil {
 		return nil, err
 	}
-	follower := &follower{server: server, store: opened, address: address, name: name, password: password}
-	if hostAddress, err := netip.ParseAddr(host); err == nil && hostAddress.IsLoopback() && followCertificateAuthorityFile == "" {
-		return follower, nil
+	replica := &replica{server: server, store: opened, address: address, name: name, password: password}
+	if hostAddress, err := netip.ParseAddr(host); err == nil && hostAddress.IsLoopback() && replicaCertificateAuthorityFile == "" {
+		return replica, nil
 	}
-	follower.encryption = &tls.Config{ServerName: host}
-	if followCertificateAuthorityFile != "" {
-		certificateAuthorityFileContent, err := os.ReadFile(followCertificateAuthorityFile)
+	replica.encryption = &tls.Config{ServerName: host}
+	if replicaCertificateAuthorityFile != "" {
+		certificateAuthorityFileContent, err := os.ReadFile(replicaCertificateAuthorityFile)
 		if err != nil {
 			return nil, err
 		}
-		follower.encryption.RootCAs = x509.NewCertPool()
-		if !follower.encryption.RootCAs.AppendCertsFromPEM(certificateAuthorityFileContent) {
-			return nil, fmt.Errorf("%s holds no certificate in PEM", followCertificateAuthorityFile)
+		replica.encryption.RootCAs = x509.NewCertPool()
+		if !replica.encryption.RootCAs.AppendCertsFromPEM(certificateAuthorityFileContent) {
+			return nil, fmt.Errorf("%s holds no certificate in PEM", replicaCertificateAuthorityFile)
 		}
 	}
-	return follower, nil
+	return replica, nil
 }
 
 // A fatalError is a failure that another connection cannot repair.
 type fatalError struct{ error }
 
 // run connects to the primary again after each failure of the connection, and returns only a fatalError or
-// when ctx ends. It logs the follower's lag once a minute.
-func (follower *follower) run(ctx context.Context) error {
+// when ctx ends. It logs the replica's lag once a minute.
+func (replica *replica) run(ctx context.Context) error {
 	go func() {
 		for ticker := time.NewTicker(time.Minute); ; {
 			select {
 			case <-ticker.C:
-				position, err := follower.store.LogPosition()
+				position, err := replica.store.LogPosition()
 				if err == nil {
-					log.Printf("The follower is at sequence %d and size %d. The primary was at sequence %d and size %d at its last reply.",
-						position.Sequence, position.Size, follower.primarySequence.Load(), follower.primarySize.Load())
+					log.Printf("The replica is at sequence %d and size %d. The primary was at sequence %d and size %d at its last reply.",
+						position.Sequence, position.Size, replica.primarySequence.Load(), replica.primarySize.Load())
 				}
 			case <-ctx.Done():
 				ticker.Stop()
@@ -245,7 +245,7 @@ func (follower *follower) run(ctx context.Context) error {
 		}
 	}()
 	for backoff := time.Second; ctx.Err() == nil; backoff = min(2*backoff, 30*time.Second) {
-		err := follower.connect(ctx)
+		err := replica.connect(ctx)
 		var fatal fatalError
 		if errors.As(err, &fatal) {
 			return err
@@ -253,7 +253,7 @@ func (follower *follower) run(ctx context.Context) error {
 		if ctx.Err() != nil {
 			return nil
 		}
-		log.Printf("The follower's connection to %s ended: %v. It connects again in %v.", follower.address, err, backoff)
+		log.Printf("The replica's connection to %s ended: %v. It connects again in %v.", replica.address, err, backoff)
 		select {
 		case <-time.After(backoff):
 		case <-ctx.Done():
@@ -263,13 +263,13 @@ func (follower *follower) run(ctx context.Context) error {
 }
 
 // connect runs one connection to the primary until it fails.
-func (follower *follower) connect(ctx context.Context) error {
-	socket, err := (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext(ctx, "tcp", follower.address)
+func (replica *replica) connect(ctx context.Context) error {
+	socket, err := (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext(ctx, "tcp", replica.address)
 	if err != nil {
 		return err
 	}
-	if follower.encryption != nil {
-		socket = tls.Client(socket, follower.encryption)
+	if replica.encryption != nil {
+		socket = tls.Client(socket, replica.encryption)
 	}
 	defer socket.Close()
 	stopped := make(chan struct{})
@@ -294,42 +294,42 @@ func (follower *follower) connect(ctx context.Context) error {
 		}
 		return reply, err
 	}
-	if reply, err := call(appendBytes(appendBytes([]byte{protocolVersion}, []byte(follower.name)), []byte(follower.password)), maxHelloBytes); err != nil {
+	if reply, err := call(appendBytes(appendBytes([]byte{protocolVersion}, []byte(replica.name)), []byte(replica.password)), maxHelloBytes); err != nil {
 		return err
 	} else if reply[0] != statusOK {
 		return fmt.Errorf("the primary answered the login with the status %d", reply[0])
 	}
 	for ctx.Err() == nil {
-		position, err := follower.store.LogPosition()
+		position, err := replica.store.LogPosition()
 		if err != nil {
 			return fatalError{err}
 		}
-		received, err := follower.ask(call, position.Segment, uint64(position.Size), position.Tail)
+		received, err := replica.ask(call, position.Segment, uint64(position.Size), position.Tail)
 		if err != nil {
 			return err
 		}
 		switch received.state {
 		case store.LogDiverged:
-			return fatalError{fmt.Errorf("the follower holds %d bytes of segment %d at sequence %d, and the primary's segment %d holds %d bytes at sequence %d, which differ from a continuation of the follower's log",
+			return fatalError{fmt.Errorf("the replica holds %d bytes of segment %d at sequence %d, and the primary's segment %d holds %d bytes at sequence %d, which differ from a continuation of the replica's log",
 				position.Size, position.Segment, position.Sequence, received.segment, received.size, received.sequence)}
 		case store.LogSegmentGone:
 			if received.segment <= position.Segment {
-				return fatalError{fmt.Errorf("the primary's segment is %d, which is older than or equal to the follower's %d", received.segment, position.Segment)}
+				return fatalError{fmt.Errorf("the primary's segment is %d, which is older than or equal to the replica's %d", received.segment, position.Segment)}
 			}
-			if err := follower.copySegment(ctx, call, received.segment); err != nil {
+			if err := replica.copySegment(ctx, call, received.segment); err != nil {
 				return err
 			}
 		default:
 			if len(received.data) == 0 {
 				continue
 			}
-			if err := follower.store.AppendLog(received.data); err != nil {
+			if err := replica.store.AppendLog(received.data); err != nil {
 				return fatalError{err}
 			}
-			if err := follower.store.WriteIndexIfDue(); err != nil {
+			if err := replica.store.WriteIndexIfDue(); err != nil {
 				log.Print("An index file failed: ", err)
 			}
-			if err := follower.server.reloadCredentials(); err != nil {
+			if err := replica.server.reloadCredentials(); err != nil {
 				return fatalError{err}
 			}
 		}
@@ -348,17 +348,17 @@ type answer struct {
 }
 
 // ask sends a stream request and reads the answer, and it records the primary's sequence and size.
-func (follower *follower) ask(call func([]byte, uint32) ([]byte, error), segment uint32, offset uint64, tail []byte) (answer, error) {
+func (replica *replica) ask(call func([]byte, uint32) ([]byte, error), segment uint32, offset uint64, tail []byte) (answer, error) {
 	body := streamRequest(segment, offset, tail)
 	var stored uint64
-	if follower.synchronous {
+	if replica.synchronous {
 		// The stored log stays the old segment's until a segment copy finishes, so a segment copy's offsets claim nothing.
-		position, err := follower.store.LogPosition()
+		position, err := replica.store.LogPosition()
 		if err != nil {
 			return answer{}, fatalError{err}
 		}
 		stored = position.Sequence
-		body = synchronousStreamRequest(segment, offset, tail, follower.identity, stored)
+		body = synchronousStreamRequest(segment, offset, tail, replica.identity, stored)
 	}
 	reply, err := call(body, maxStreamReplyBytes)
 	if err != nil {
@@ -370,43 +370,43 @@ func (follower *follower) ask(call func([]byte, uint32) ([]byte, error), segment
 	parsed := fields{rest: reply[1:], whole: true}
 	received := answer{state: parsed.byte(), segment: parsed.uint32(), size: parsed.uint64(), sequence: parsed.uint64()}
 	received.data = parsed.bytes()
-	if follower.synchronous {
+	if replica.synchronous {
 		received.synchronous = synchronousState{state: parsed.byte(), required: parsed.uint32(), counted: parsed.uint32(), sequence: stored}
 	}
 	if !parsed.whole || len(parsed.rest) > 0 || received.state > store.LogDiverged || received.synchronous.state > store.UpToDate {
 		return answer{}, errors.New("the primary sent a stream reply of another shape than the protocol's")
 	}
-	if follower.synchronous {
-		follower.record(received.synchronous)
+	if replica.synchronous {
+		replica.record(received.synchronous)
 	}
-	follower.primarySequence.Store(received.sequence)
-	follower.primarySize.Store(received.size)
+	replica.primarySequence.Store(received.sequence)
+	replica.primarySize.Store(received.size)
 	return received, nil
 }
 
 // record writes the state that the primary reported to the synchronous state file when it differs from the file's.
 // A failed write is logged, because the file only informs a later promotion.
-func (follower *follower) record(state synchronousState) {
-	if follower.recorded && state.state == follower.reported.state && state.required == follower.reported.required && state.counted == follower.reported.counted {
+func (replica *replica) record(state synchronousState) {
+	if replica.recorded && state.state == replica.reported.state && state.required == replica.reported.required && state.counted == replica.reported.counted {
 		return
 	}
-	if err := writeSynchronousState(follower.directory, state); err != nil {
-		log.Print("The follower failed to write ", synchronousStateFile, ": ", err)
+	if err := writeSynchronousState(replica.directory, state); err != nil {
+		log.Print("The replica failed to write ", synchronousStateFile, ": ", err)
 		return
 	}
-	follower.reported, follower.recorded = state, true
+	replica.reported, replica.recorded = state, true
 }
 
 // copySegment receives the primary's segment from its start into a segment copy and swaps it in at the first
 // marker. It returns to the caller when the primary compacts again, which starts the segment copy over.
-func (follower *follower) copySegment(ctx context.Context, call func([]byte, uint32) ([]byte, error), segment uint32) error {
-	segmentCopy, err := follower.store.BeginSegmentCopy(segment)
+func (replica *replica) copySegment(ctx context.Context, call func([]byte, uint32) ([]byte, error), segment uint32) error {
+	segmentCopy, err := replica.store.BeginSegmentCopy(segment)
 	if err != nil {
 		return fatalError{err}
 	}
 	for !segmentCopy.Complete() && ctx.Err() == nil {
 		_, size, tail := segmentCopy.Position()
-		received, err := follower.ask(call, segment, uint64(size), tail)
+		received, err := replica.ask(call, segment, uint64(size), tail)
 		if err != nil {
 			segmentCopy.Abort()
 			return err
@@ -430,5 +430,5 @@ func (follower *follower) copySegment(ctx context.Context, call func([]byte, uin
 	if err := segmentCopy.Finish(); err != nil {
 		return fatalError{err}
 	}
-	return follower.server.reloadCredentials()
+	return replica.server.reloadCredentials()
 }

@@ -26,7 +26,7 @@ func checkRecords(chunk []byte, segment, chainedChecksum uint32, sequence uint64
 
 // AppendLog appends a chunk of the primary's records to the log, which they must continue. It checks every
 // record's checksum against the log's chained checksum, and it leaves the log as it was for a chunk that fails a check. One
-// write holds the records up to each commit's record, so a power cut leaves a partly written record last.
+// write holds the records up to each commit's record, so a power cut leaves a partially written record last.
 func (store *Store) AppendLog(chunk []byte) error {
 	store.writing.Lock()
 	defer store.writing.Unlock()
@@ -64,7 +64,7 @@ func (store *Store) AppendLog(chunk []byte) error {
 	return nil
 }
 
-// A SegmentCopy is a segment that a follower receives in place of its own, because the primary compacted.
+// A SegmentCopy is a segment that a replica receives in place of its own, because the primary compacted.
 // It holds the records in a temporary file and its own index until Finish swaps them in. One goroutine
 // uses it, and Store calls may run beside it.
 type SegmentCopy struct {

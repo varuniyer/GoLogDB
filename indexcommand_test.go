@@ -71,7 +71,7 @@ func TestTheBinaryTakesTheIndexFlags(t *testing.T) {
 }
 
 // TestRebuildIndexAndVerifyIndexCommands writes an index file with gologdb rebuild-index, verifies it, and requires
-// verify -index to fail on a torn index file and on a missing one, and rebuild-index to fail while a store holds the directory.
+// verify -index to fail on a partially written index file and on a missing one, and rebuild-index to fail while a store holds the directory.
 func TestRebuildIndexAndVerifyIndexCommands(t *testing.T) {
 	built, directory := buildBinary(t), t.TempDir()
 	opened, err := store.OpenWithoutIndexFile(directory)
@@ -116,7 +116,7 @@ func TestRebuildIndexAndVerifyIndexCommands(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, logged, status := run(t, built, "verify", "-index", directory); status != 1 || logged == "" {
-		t.Errorf("verify -index of a torn index file exited with %d and logged %q", status, logged)
+		t.Errorf("verify -index of a partially written index file exited with %d and logged %q", status, logged)
 	}
 	for _, arguments := range [][]string{{"rebuild-index"}, {"rebuild-index", directory, directory}, {"verify", "-index"}} {
 		if printed, _, status := run(t, built, arguments...); status != 2 || printed != "" {

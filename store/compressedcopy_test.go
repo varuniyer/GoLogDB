@@ -15,24 +15,24 @@ func compressedPrimary(t *testing.T) (*Store, *memoryFileSystem) {
 	return store, memory
 }
 
-// TestFollowerAndBackupCopyStoredBytes checks that a follower and a backup hold the primary's log byte for byte, which
+// TestReplicaAndBackupCopyStoredBytes checks that a replica and a backup hold the primary's log byte for byte, which
 // is smaller than the values they carry, and that each reads the same values.
-func TestFollowerAndBackupCopyStoredBytes(t *testing.T) {
+func TestReplicaAndBackupCopyStoredBytes(t *testing.T) {
 	primary, memory := compressedPrimary(t)
 	log := memory.volatile()["00000000.log"]
 	if raw := 200 * 2000; len(log) > raw/5 {
 		t.Fatalf("the primary's log holds %d bytes for %d bytes of compressible values", len(log), raw)
 	}
-	followerMemory := newMemoryFileSystem(nil)
-	follower, err := openOn(followerMemory, "f")
+	replicaMemory := newMemoryFileSystem(nil)
+	replica, err := openOn(replicaMemory, "f")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := pull(primary, follower, 4096); err != nil {
+	if err := pull(primary, replica, 4096); err != nil {
 		t.Fatal(err)
 	}
-	if got := followerMemory.volatile()["00000000.log"]; !bytes.Equal(got, log) {
-		t.Errorf("the follower's log holds %d bytes and the primary's %d", len(got), len(log))
+	if got := replicaMemory.volatile()["00000000.log"]; !bytes.Equal(got, log) {
+		t.Errorf("the replica's log holds %d bytes and the primary's %d", len(got), len(log))
 	}
 	backups := newMemoryFileSystem(nil)
 	summary, err := backupOn(memory, backups, "d", "b")
@@ -46,7 +46,7 @@ func TestFollowerAndBackupCopyStoredBytes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, store := range []*Store{follower, restored} {
+	for _, store := range []*Store{replica, restored} {
 		found, err := contents(store)
 		if err != nil || len(found) != 200 || found["key007"] != string(compressible(2007)) {
 			t.Errorf("a copy holds %d keys, %v", len(found), err)
@@ -71,7 +71,7 @@ func TestCompactionKeepsValuesCompressed(t *testing.T) {
 }
 
 // TestVerifyAndCopiesCheckStoredBytesWithoutInflating gives each reader a compressed put whose stored bytes are no
-// deflate stream but whose checksum holds. Verify, a follower, a backup, and a compaction accept it, and a get returns the
+// deflate stream but whose checksum holds. Verify, a replica, a backup, and a compaction accept it, and a get returns the
 // damaged-value error.
 func TestVerifyAndCopiesCheckStoredBytesWithoutInflating(t *testing.T) {
 	log := logWithStoredValue([]byte{0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff})
@@ -87,11 +87,11 @@ func TestVerifyAndCopiesCheckStoredBytesWithoutInflating(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	follower, err := openOn(newMemoryFileSystem(nil), "f")
+	replica, err := openOn(newMemoryFileSystem(nil), "f")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := pull(store, follower, 4096); err != nil {
+	if err := pull(store, replica, 4096); err != nil {
 		t.Errorf("a pull returned %v", err)
 	}
 	if err := store.Compact(); err != nil {

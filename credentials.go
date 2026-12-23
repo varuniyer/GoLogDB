@@ -8,7 +8,7 @@ import (
 )
 
 // adminName is the administrative credential's name, and replicationName is the name of the credential that
-// a follower logs in with. A project takes neither name.
+// a replica logs in with. A project takes neither name.
 const adminName, replicationName = "admin", "replication"
 
 // credentialKeyStart and a project's name are the stored key of the project's password hash, and
@@ -30,7 +30,7 @@ func newCredential(prefix []byte, check *passwordCheck, hash string) *credential
 }
 
 // credentials holds the administrative credential, the replication credential, which is nil while the server
-// admits no follower, and each project's. changing guards projects and every credential's connections.
+// admits no replica, and each project's. changing guards projects and every credential's connections.
 type credentials struct {
 	changing            sync.Mutex
 	projects            map[string]*credential

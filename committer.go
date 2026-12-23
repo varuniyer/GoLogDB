@@ -26,7 +26,7 @@ type write struct {
 
 // A submission is the writes that one connection queued, which the committer puts into one commit
 // in their order. The committer closes done once each write holds its reply, and through holds the
-// sequence number of the commit, which followers must hold before the replies leave.
+// sequence number of the commit, which replicas must hold before the replies leave.
 type submission struct {
 	writes  []*write
 	size    int

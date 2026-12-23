@@ -60,13 +60,13 @@ func writer(directory, backups string) {
 	}
 	fmt.Fprintln(os.Stdout, "open")
 	last, _ := strconv.Atoi(found["seq"])
-	// A synchronous writer prints a commit only once the follower reported a sequence number that holds it.
+	// A synchronous writer prints a commit only once the replica reported a sequence number that holds it.
 	var acknowledgments *Acknowledgments
 	if os.Getenv("GOLOGDB_SYNCHRONOUS") != "" {
 		acknowledgments = NewAcknowledgments(1, time.Hour, time.Now)
 	}
-	if followerDirectory := os.Getenv("GOLOGDB_FOLLOWER_DIRECTORY"); followerDirectory != "" {
-		go follow(store, followerDirectory, acknowledgments)
+	if replicaDirectory := os.Getenv("GOLOGDB_REPLICA_DIRECTORY"); replicaDirectory != "" {
+		go replicateWriter(store, replicaDirectory, acknowledgments)
 	}
 	// The goroutine backs the store up every 20 to 120 ms and prints each backup that has returned. A backup's
 	// sequence number must lie between the last acknowledged commit before it and one past the last after it.
@@ -113,9 +113,9 @@ func writer(directory, backups string) {
 			fmt.Fprintln(os.Stderr, "The writer's commit failed:", err)
 			os.Exit(3)
 		}
-		// The control acknowledges before the follower's report, which the synchronous test must fail.
-		if acknowledgments != nil && os.Getenv("GOLOGDB_ACKNOWLEDGE_BEFORE_FOLLOWER") == "" && !acknowledgments.Wait(uint64(i), time.Minute) {
-			fmt.Fprintln(os.Stderr, "The follower reported no sequence number that holds commit", i)
+		// The control acknowledges before the replica's report, which the synchronous test must fail.
+		if acknowledgments != nil && os.Getenv("GOLOGDB_ACKNOWLEDGE_BEFORE_REPLICA") == "" && !acknowledgments.Wait(uint64(i), time.Minute) {
+			fmt.Fprintln(os.Stderr, "The replica reported no sequence number that holds commit", i)
 			os.Exit(3)
 		}
 		acknowledged.Store(int64(i))
@@ -131,37 +131,37 @@ func writer(directory, backups string) {
 	}
 }
 
-// follow pulls the writer's store into a follower in a directory that a power cut reaches, and prints the
-// sequence number of the follower after each pull that changed it, which is a commit that the follower synced.
+// replicateWriter pulls the writer's store into a replica in a directory that a power cut reaches, and prints the
+// sequence number of the replica after each pull that changed it, which is a commit that the replica synced.
 // With acknowledgments, it reports that number after each pull.
-func follow(writer *Store, directory string, acknowledgments *Acknowledgments) {
+func replicateWriter(writer *Store, directory string, acknowledgments *Acknowledgments) {
 	var files fileSystem = disk{}
-	if os.Getenv("GOLOGDB_FOLLOWER_SYNC_DOES_NOTHING") != "" {
-		// A follower whose sync does nothing is the control, which the follower's power-cut test must fail.
+	if os.Getenv("GOLOGDB_REPLICA_SYNC_DOES_NOTHING") != "" {
+		// A replica whose sync does nothing is the control, which the replica's power-cut test must fail.
 		files = unsynced{files}
 	}
-	follower, err := openOn(files, directory)
+	replica, err := openOn(files, directory)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "The follower's open failed:", err)
+		fmt.Fprintln(os.Stderr, "The replica's open failed:", err)
 		os.Exit(3)
 	}
-	if err := follower.SetIndexFile(32<<10, 0); err != nil {
-		fmt.Fprintln(os.Stderr, "The follower's index settings failed:", err)
+	if err := replica.SetIndexFile(32<<10, 0); err != nil {
+		fmt.Fprintln(os.Stderr, "The replica's index settings failed:", err)
 		os.Exit(3)
 	}
-	printed := follower.sequence
+	printed := replica.sequence
 	for {
-		if err := pull(writer, follower, 1<<(10+rand.IntN(12))); err != nil {
-			fmt.Fprintln(os.Stderr, "The follower's pull failed:", err)
+		if err := pull(writer, replica, 1<<(10+rand.IntN(12))); err != nil {
+			fmt.Fprintln(os.Stderr, "The replica's pull failed:", err)
 			os.Exit(3)
 		}
-		if err := follower.WriteIndexIfDue(); err != nil {
-			fmt.Fprintln(os.Stderr, "The follower's index file failed:", err)
+		if err := replica.WriteIndexIfDue(); err != nil {
+			fmt.Fprintln(os.Stderr, "The replica's index file failed:", err)
 			os.Exit(3)
 		}
-		if follower.sequence != printed {
-			printed = follower.sequence
-			fmt.Fprintf(os.Stdout, "follower %d\n", printed)
+		if replica.sequence != printed {
+			printed = replica.sequence
+			fmt.Fprintf(os.Stdout, "replica %d\n", printed)
 		}
 		if acknowledgments != nil {
 			position, err := writer.LogPosition()
@@ -169,21 +169,21 @@ func follow(writer *Store, directory string, acknowledgments *Acknowledgments) {
 				fmt.Fprintln(os.Stderr, "The writer's position failed:", err)
 				os.Exit(3)
 			}
-			acknowledgments.Report(FollowerIdentity{1}, 1, follower.sequence, position.Sequence)
+			acknowledgments.Report(ReplicaIdentity{1}, 1, replica.sequence, position.Sequence)
 		}
 		time.Sleep(time.Duration(rand.IntN(5)) * time.Millisecond)
 	}
 }
 
-// A writerRun is one writer process and what it has printed. followerSequence is the sequence number of the last
-// commit that its follower printed.
+// A writerRun is one writer process and what it has printed. replicaSequence is the sequence number of the last
+// commit that its replica printed.
 type writerRun struct {
-	command                        *exec.Cmd
-	acknowledged, followerSequence atomic.Int64
-	started, opened, compacting    atomic.Bool
-	starts, compactions            chan struct{}
-	finishedQueue                  chan struct{}
-	backups                        []printedBackup
+	command                       *exec.Cmd
+	acknowledged, replicaSequence atomic.Int64
+	started, opened, compacting   atomic.Bool
+	starts, compactions           chan struct{}
+	finishedQueue                 chan struct{}
+	backups                       []printedBackup
 }
 
 // A printedBackup is a backup that the writer printed after it returned: its directory and its summary line.
@@ -192,13 +192,13 @@ type printedBackup struct{ directory, summary string }
 // backupsOf returns the directory that holds the backups of the store in a directory.
 func backupsOf(directory string) string { return directory + "-backups" }
 
-// startWriter starts the writer on a directory, with a follower in followerDirectory when one is given.
-func startWriter(t *testing.T, directory string, followerDirectory ...string) *writerRun {
+// startWriter starts the writer on a directory, with a replica in replicaDirectory when one is given.
+func startWriter(t *testing.T, directory string, replicaDirectory ...string) *writerRun {
 	running := &writerRun{starts: make(chan struct{}, 1), compactions: make(chan struct{}, 1), finishedQueue: make(chan struct{})}
 	running.command = exec.Command(os.Args[0], "-test.run=^$")
 	running.command.Env = append(os.Environ(), "GOLOGDB_WRITER_DIRECTORY="+directory, "GOLOGDB_BACKUP_DIRECTORY="+backupsOf(directory))
-	for _, location := range followerDirectory {
-		running.command.Env = append(running.command.Env, "GOLOGDB_FOLLOWER_DIRECTORY="+location)
+	for _, location := range replicaDirectory {
+		running.command.Env = append(running.command.Env, "GOLOGDB_REPLICA_DIRECTORY="+location)
 	}
 	running.command.Stderr = os.Stderr
 	output, err := running.command.StdoutPipe()
@@ -232,9 +232,9 @@ func startWriter(t *testing.T, directory string, followerDirectory ...string) *w
 				compactionTime.Store(int64(time.Since(began)))
 				running.compacting.Store(false)
 			default:
-				if number, printed := strings.CutPrefix(line, "follower "); printed {
+				if number, printed := strings.CutPrefix(line, "replica "); printed {
 					n, _ := strconv.ParseInt(number, 10, 64)
-					running.followerSequence.Store(n)
+					running.replicaSequence.Store(n)
 					continue
 				}
 				if to, summary, printed := strings.Cut(strings.TrimPrefix(line, "backup "), "\t"); printed && strings.HasPrefix(line, "backup ") {

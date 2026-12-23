@@ -119,7 +119,7 @@ type loadedIndex struct {
 	size    int64
 }
 
-// readIndex reads an index file of a segment. It returns nil for a file that is torn, damaged, of another
+// readIndex reads an index file of a segment. It returns nil for a file that is partially written, damaged, of another
 // segment or format, or whose header accept refuses, because the index is derived data and Open then replays the log.
 func readIndex(opened file, segment uint32, accept func(indexHeader) bool) *loadedIndex {
 	size, err := opened.Seek(0, io.SeekEnd)

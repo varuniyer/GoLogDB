@@ -222,15 +222,15 @@ func TestOpeningAnUncompactedLogRebuildsTheTable(t *testing.T) {
 	}
 }
 
-// TestFollowerTablesEqualTheirOwnLogs pulls into a follower through records and through a segment copy
-// after a compaction, and requires the follower's table to equal the one that its log gives.
-func TestFollowerTablesEqualTheirOwnLogs(t *testing.T) {
+// TestReplicaTablesEqualTheirOwnLogs pulls into a replica through records and through a segment copy
+// after a compaction, and requires the replica's table to equal the one that its log gives.
+func TestReplicaTablesEqualTheirOwnLogs(t *testing.T) {
 	withDeletedKeysCap(t, 5)
 	primary, err := openOn(newMemoryFileSystem(nil), "p")
 	if err != nil {
 		t.Fatal(err)
 	}
-	follower, err := openOn(newMemoryFileSystem(nil), "f")
+	replica, err := openOn(newMemoryFileSystem(nil), "f")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -244,15 +244,15 @@ func TestFollowerTablesEqualTheirOwnLogs(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if err := pull(primary, follower, 1<<20); err != nil {
+		if err := pull(primary, replica, 1<<20); err != nil {
 			t.Fatal(err)
 		}
-		if err := checkDeletedKeys(follower); err != nil {
+		if err := checkDeletedKeys(replica); err != nil {
 			t.Fatalf("round %d: %v", round, err)
 		}
 	}
-	if follower.segment != 1 {
-		t.Fatalf("the follower stayed at segment %d, so no segment copy ran", follower.segment)
+	if replica.segment != 1 {
+		t.Fatalf("the replica stayed at segment %d, so no segment copy ran", replica.segment)
 	}
 }
 

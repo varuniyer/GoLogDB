@@ -464,17 +464,17 @@ func TestConcurrentRangeOperationsSeeALinearizableHistory(t *testing.T) {
 	}
 }
 
-// A scanResult is what one scan of a project on the follower returned: each key with its value and version.
+// A scanResult is what one scan of a project on the replica returned: each key with its value and version.
 type scanResult map[string][2]string
 
-// TestAFollowerReadsPrefixesOfThePrimarysHistory has writers commit on the primary while readers scan a
-// follower. Each scan must equal the project's state after the commits up to its highest version, and the
+// TestAReplicaReadsPrefixesOfThePrimarysHistory has writers commit on the primary while readers scan a
+// replica. Each scan must equal the project's state after the commits up to its highest version, and the
 // highest version of the scans of one connection must never fall.
-func TestAFollowerReadsPrefixesOfThePrimarysHistory(t *testing.T) {
+func TestAReplicaReadsPrefixesOfThePrimarysHistory(t *testing.T) {
 	const writers, putsOfEach, readers = 6, 150, 3
 	_, address := startPrimary(t, nil, keepLimits)
 	newProject(t, address, nil, "one")
-	running := startFollower(t, t.TempDir(), address, "")
+	running := startReplica(t, t.TempDir(), address, "")
 	// The first commit holds the project's credential, which the readers' logins need.
 	running.waitFor(t, 1)
 	type put struct {
@@ -513,7 +513,7 @@ func TestAFollowerReadsPrefixesOfThePrimarysHistory(t *testing.T) {
 					mostRecent = max(mostRecent, version)
 				}
 				if mostRecent < highest {
-					t.Errorf("a scan of the follower's highest version %d follows one of %d on the same connection", mostRecent, highest)
+					t.Errorf("a scan of the replica's highest version %d follows one of %d on the same connection", mostRecent, highest)
 					return
 				}
 				highest = mostRecent
@@ -551,14 +551,14 @@ func TestAFollowerReadsPrefixesOfThePrimarysHistory(t *testing.T) {
 			mostRecent = max(mostRecent, version)
 		}
 		if expected := stateAt(mostRecent); !maps.Equal(taken, expected) {
-			t.Fatalf("a scan of the follower returned %v, and the primary's state at its highest version %d is %v", taken, mostRecent, expected)
+			t.Fatalf("a scan of the replica returned %v, and the primary's state at its highest version %d is %v", taken, mostRecent, expected)
 		}
 		distinct[fmt.Sprint(mostRecent)] = true
 	}
 	if len(distinct) < 10 {
 		t.Fatalf("the scans saw %d states of the primary, which is too few to show that they are prefixes", len(distinct))
 	}
-	t.Logf("%d scans of the follower saw %d different states, and each was a prefix of the primary's history.", len(scanResults), len(distinct))
+	t.Logf("%d scans of the replica saw %d different states, and each was a prefix of the primary's history.", len(scanResults), len(distinct))
 }
 
 // TestConcurrentRangeConditionsSeeALinearizableHistory adds the sequence operation and a transaction under a range

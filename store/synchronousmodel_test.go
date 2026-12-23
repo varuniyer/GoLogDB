@@ -36,7 +36,7 @@ func schedules(seed uint64) []schedule {
 	always := func(int) delivery { return arrives }
 	return []schedule{
 		{"prompt", always, always},
-		{"slow follower", func(n int) delivery {
+		{"slow replica", func(n int) delivery {
 			if n%3 == 0 {
 				return arrives
 			}
@@ -65,11 +65,11 @@ func schedules(seed uint64) []schedule {
 	}
 }
 
-// A rule is the point at which a follower reports a sequence number, which decides what an acknowledgment proves.
+// A rule is the point at which a replica reports a sequence number, which decides what an acknowledgment proves.
 type rule int
 
 const (
-	// reportAfterAppend reports the sequence number of the follower's stored log once AppendLog returned.
+	// reportAfterAppend reports the sequence number of the replica's stored log once AppendLog returned.
 	reportAfterAppend rule = iota
 	// reportBeforeAppend reports the sequence number of a chunk before AppendLog writes it.
 	reportBeforeAppend
@@ -79,30 +79,30 @@ const (
 	acknowledgeAtCommit
 )
 
-// A simulatedFollower is a follower store on a disk of its own, with the segment copy that it receives.
-type simulatedFollower struct {
+// A simulatedReplica is a replica store on a disk of its own, with the segment copy that it receives.
+type simulatedReplica struct {
 	memory      *memoryFileSystem
 	store       *Store
-	identity    FollowerIdentity
+	identity    ReplicaIdentity
 	segmentCopy *SegmentCopy
 }
 
-// A followedCommit is a commit that changed the primary's store. It holds the commit's sequence number, the model
-// after it, and each follower's operation count when the followers acknowledged it.
-type followedCommit struct {
-	through               uint64
-	after                 map[string]string
-	acknowledged          bool
-	acknowledgedFollowers []int
+// A replicatedCommit is a commit that changed the primary's store. It holds the commit's sequence number, the model
+// after it, and each replica's operation count when the replicas acknowledged it.
+type replicatedCommit struct {
+	through              uint64
+	after                map[string]string
+	acknowledged         bool
+	acknowledgedReplicas []int
 }
 
-// An eventState is the state of a run between two events: each follower's files and how many commits were acknowledged.
+// An eventState is the state of a run between two events: each replica's files and how many commits were acknowledged.
 type eventState struct {
-	followers           []map[string][]byte
+	replicas            []map[string][]byte
 	acknowledgedThrough int
 }
 
-// A run is a workload on a primary and its followers under a schedule.
+// A run is a workload on a primary and its replicas under a schedule.
 type run struct {
 	t           *testing.T
 	required    int
@@ -110,9 +110,9 @@ type run struct {
 	schedule    schedule
 	primaryMem  *memoryFileSystem
 	primary     *Store
-	followers   []*simulatedFollower
+	replicas    []*simulatedReplica
 	acks        *Acknowledgments
-	commits     []followedCommit
+	commits     []replicatedCommit
 	eventStates []eventState
 	delayed     []func()
 	events      int
@@ -122,7 +122,7 @@ type run struct {
 	connections uint64
 }
 
-func newRun(t *testing.T, followers, required int, commitRule rule, commitSchedule schedule, wrap func(*memoryFileSystem) fileSystem) *run {
+func newRun(t *testing.T, replicas, required int, commitRule rule, commitSchedule schedule, wrap func(*memoryFileSystem) fileSystem) *run {
 	primaryMem := newMemoryFileSystem(nil)
 	primary, err := openOn(primaryMem, "d")
 	if err != nil {
@@ -130,14 +130,14 @@ func newRun(t *testing.T, followers, required int, commitRule rule, commitSchedu
 	}
 	synchronousRun := &run{t: t, required: required, rule: commitRule, schedule: commitSchedule, primaryMem: primaryMem, primary: primary, model: map[string]string{}, connections: 1}
 	synchronousRun.acks = NewAcknowledgments(required, time.Hour, newClock().now)
-	for i := range followers {
+	for i := range replicas {
 		memory := newMemoryFileSystem(nil)
 		files := wrap(memory)
 		opened, err := openOn(files, "d")
 		if err != nil {
 			t.Fatal(err)
 		}
-		synchronousRun.followers = append(synchronousRun.followers, &simulatedFollower{memory: memory, store: opened, identity: FollowerIdentity{byte(i + 1)}})
+		synchronousRun.replicas = append(synchronousRun.replicas, &simulatedReplica{memory: memory, store: opened, identity: ReplicaIdentity{byte(i + 1)}})
 	}
 	synchronousRun.record()
 	return synchronousRun
@@ -145,8 +145,8 @@ func newRun(t *testing.T, followers, required int, commitRule rule, commitSchedu
 
 func (synchronousRun *run) record() {
 	state := eventState{acknowledgedThrough: synchronousRun.acknowledgedThrough()}
-	for _, follower := range synchronousRun.followers {
-		state.followers = append(state.followers, follower.memory.volatile())
+	for _, replica := range synchronousRun.replicas {
+		state.replicas = append(state.replicas, replica.memory.volatile())
 	}
 	synchronousRun.eventStates = append(synchronousRun.eventStates, state)
 }
@@ -170,16 +170,16 @@ func (synchronousRun *run) acknowledge() {
 	}
 }
 
-func (synchronousRun *run) markAcknowledged(commit *followedCommit) {
+func (synchronousRun *run) markAcknowledged(commit *replicatedCommit) {
 	commit.acknowledged = true
-	for _, follower := range synchronousRun.followers {
-		commit.acknowledgedFollowers = append(commit.acknowledgedFollowers, follower.memory.operationCount())
+	for _, replica := range synchronousRun.replicas {
+		commit.acknowledgedReplicas = append(commit.acknowledgedReplicas, replica.memory.operationCount())
 	}
 }
 
-func (synchronousRun *run) deliverReport(follower *simulatedFollower, sequence uint64) {
+func (synchronousRun *run) deliverReport(replica *simulatedReplica, sequence uint64) {
 	committed, _ := synchronousRun.primaryCommitted()
-	synchronousRun.acks.Report(follower.identity, synchronousRun.connections, sequence, committed)
+	synchronousRun.acks.Report(replica.identity, synchronousRun.connections, sequence, committed)
 	synchronousRun.acknowledge()
 }
 
@@ -188,18 +188,18 @@ func (synchronousRun *run) primaryCommitted() (uint64, bool) {
 	return position.Sequence, err == nil
 }
 
-func (synchronousRun *run) sendReport(follower *simulatedFollower, sequence uint64) {
+func (synchronousRun *run) sendReport(replica *simulatedReplica, sequence uint64) {
 	n := synchronousRun.reports
 	synchronousRun.reports++
 	switch synchronousRun.schedule.report(n) {
 	case arrives:
-		synchronousRun.deliverReport(follower, sequence)
+		synchronousRun.deliverReport(replica, sequence)
 	case isLost:
 	case isDelayed:
-		synchronousRun.delayed = append(synchronousRun.delayed, func() { synchronousRun.deliverReport(follower, sequence) })
+		synchronousRun.delayed = append(synchronousRun.delayed, func() { synchronousRun.deliverReport(replica, sequence) })
 	case arrivesTwice:
-		synchronousRun.deliverReport(follower, sequence)
-		synchronousRun.delayed = append(synchronousRun.delayed, func() { synchronousRun.deliverReport(follower, sequence) })
+		synchronousRun.deliverReport(replica, sequence)
+		synchronousRun.delayed = append(synchronousRun.delayed, func() { synchronousRun.deliverReport(replica, sequence) })
 	}
 }
 
@@ -213,15 +213,15 @@ func (synchronousRun *run) advanceClock() {
 	synchronousRun.record()
 }
 
-// stepFollower lets a follower take one chunk of the primary's log, or one chunk of a segment copy.
-func (synchronousRun *run) stepFollower(follower *simulatedFollower) {
+// stepReplica lets a replica take one chunk of the primary's log, or one chunk of a segment copy.
+func (synchronousRun *run) stepReplica(replica *simulatedReplica) {
 	n := synchronousRun.chunks
 	synchronousRun.chunks++
 	if synchronousRun.schedule.chunk(n) == isLost {
 		return
 	}
-	if follower.segmentCopy != nil {
-		segmentCopy := follower.segmentCopy
+	if replica.segmentCopy != nil {
+		segmentCopy := replica.segmentCopy
 		_, size, tail := segmentCopy.Position()
 		part, err := synchronousRun.primary.ReadLog(segmentCopy.segment, size, tail, 200)
 		if err != nil {
@@ -229,25 +229,25 @@ func (synchronousRun *run) stepFollower(follower *simulatedFollower) {
 		}
 		if part.State != LogData || len(part.Data) == 0 {
 			segmentCopy.Abort()
-			follower.segmentCopy = nil
+			replica.segmentCopy = nil
 			return
 		}
 		if err := segmentCopy.Append(part.Data); err != nil {
 			synchronousRun.t.Fatal(err)
 		}
 		if synchronousRun.rule == reportSegmentCopyPosition {
-			synchronousRun.sendReport(follower, segmentCopy.sequence)
+			synchronousRun.sendReport(replica, segmentCopy.sequence)
 		}
 		if segmentCopy.Complete() {
 			if err := segmentCopy.Finish(); err != nil {
 				synchronousRun.t.Fatal(err)
 			}
-			follower.segmentCopy = nil
-			synchronousRun.reportStored(follower)
+			replica.segmentCopy = nil
+			synchronousRun.reportStored(replica)
 		}
 		return
 	}
-	position, err := follower.store.LogPosition()
+	position, err := replica.store.LogPosition()
 	if err != nil {
 		synchronousRun.t.Fatal(err)
 	}
@@ -257,10 +257,10 @@ func (synchronousRun *run) stepFollower(follower *simulatedFollower) {
 	}
 	switch read.State {
 	case LogDiverged:
-		synchronousRun.t.Fatal("a follower's log diverged from the primary's")
+		synchronousRun.t.Fatal("a replica's log diverged from the primary's")
 	case LogSegmentGone:
 		var err error
-		if follower.segmentCopy, err = follower.store.BeginSegmentCopy(read.Segment); err != nil {
+		if replica.segmentCopy, err = replica.store.BeginSegmentCopy(read.Segment); err != nil {
 			synchronousRun.t.Fatal(err)
 		}
 		return
@@ -269,25 +269,25 @@ func (synchronousRun *run) stepFollower(follower *simulatedFollower) {
 		return
 	}
 	if synchronousRun.rule == reportBeforeAppend {
-		synchronousRun.sendReport(follower, read.Sequence)
+		synchronousRun.sendReport(replica, read.Sequence)
 	}
-	if err := follower.store.AppendLog(read.Data); err != nil {
+	if err := replica.store.AppendLog(read.Data); err != nil {
 		synchronousRun.t.Fatal(err)
 	}
-	synchronousRun.reportStored(follower)
+	synchronousRun.reportStored(replica)
 	return
 }
 
-// reportStored reports the sequence number of the follower's stored log, which a rule that reports elsewhere skips.
-func (synchronousRun *run) reportStored(follower *simulatedFollower) {
+// reportStored reports the sequence number of the replica's stored log, which a rule that reports elsewhere skips.
+func (synchronousRun *run) reportStored(replica *simulatedReplica) {
 	if synchronousRun.rule != reportAfterAppend {
 		return
 	}
-	position, err := follower.store.LogPosition()
+	position, err := replica.store.LogPosition()
 	if err != nil {
 		synchronousRun.t.Fatal(err)
 	}
-	synchronousRun.sendReport(follower, position.Sequence)
+	synchronousRun.sendReport(replica, position.Sequence)
 }
 
 func (synchronousRun *run) work(steps []step) {
@@ -299,7 +299,7 @@ func (synchronousRun *run) advance(steps []step) {
 	for _, workloadStep := range steps {
 		var err error
 		if workloadStep.name == "reopen" {
-			// A restart empties the primary's acknowledgments, and the followers report again.
+			// A restart empties the primary's acknowledgments, and the replicas report again.
 			synchronousRun.acks = NewAcknowledgments(synchronousRun.required, time.Hour, newClock().now)
 			synchronousRun.connections++
 		}
@@ -312,16 +312,16 @@ func (synchronousRun *run) advance(steps []step) {
 		}
 		if workloadStep.name == "commit" && applyStep(synchronousRun.model, workloadStep) {
 			if sequence, _ := synchronousRun.primaryCommitted(); len(synchronousRun.commits) == 0 || synchronousRun.commits[len(synchronousRun.commits)-1].through != sequence {
-				synchronousRun.commits = append(synchronousRun.commits, followedCommit{through: sequence, after: maps.Clone(synchronousRun.model)})
+				synchronousRun.commits = append(synchronousRun.commits, replicatedCommit{through: sequence, after: maps.Clone(synchronousRun.model)})
 				if synchronousRun.rule == acknowledgeAtCommit {
 					synchronousRun.markAcknowledged(&synchronousRun.commits[len(synchronousRun.commits)-1])
 				}
 			}
 		}
 		synchronousRun.advanceClock()
-		for _, follower := range synchronousRun.followers {
+		for _, replica := range synchronousRun.replicas {
 			for range 3 {
-				synchronousRun.stepFollower(follower)
+				synchronousRun.stepReplica(replica)
 				synchronousRun.advanceClock()
 			}
 		}
@@ -330,14 +330,14 @@ func (synchronousRun *run) advance(steps []step) {
 
 func (synchronousRun *run) drain() {
 	for round := 0; round < 400 && (len(synchronousRun.delayed) > 0 || round < 40); round++ {
-		for _, follower := range synchronousRun.followers {
-			synchronousRun.stepFollower(follower)
+		for _, replica := range synchronousRun.replicas {
+			synchronousRun.stepReplica(replica)
 		}
 		synchronousRun.advanceClock()
 	}
 }
 
-// allowedWhenAcknowledged returns the contents that a follower may hold when it must hold the commit at position.
+// allowedWhenAcknowledged returns the contents that a replica may hold when it must hold the commit at position.
 func (synchronousRun *run) allowedWhenAcknowledged(position int) []map[string]string {
 	var allowed []map[string]string
 	if position == 0 {
@@ -349,17 +349,17 @@ func (synchronousRun *run) allowedWhenAcknowledged(position int) []map[string]st
 	return allowed
 }
 
-// checkEventStates requires that after each event state the follower with the most of the log, which a failover promotes,
+// checkEventStates requires that after each event state the replica with the most of the log, which a failover promotes,
 // holds every acknowledged commit. It returns the number of violations.
 func (synchronousRun *run) checkEventStates(report func(string, ...any)) (violations int) {
 	for i, state := range synchronousRun.eventStates {
-		for j, files := range state.followers {
-			if synchronousRun.required != len(synchronousRun.followers) && j > 0 {
+		for j, files := range state.replicas {
+			if synchronousRun.required != len(synchronousRun.replicas) && j > 0 {
 				continue
 			}
 			if _, err := recovered(files, synchronousRun.allowedWhenAcknowledged(state.acknowledgedThrough)); err != nil {
 				if violations++; violations <= 4 {
-					report("event state %d of %d, follower %d, %d commits acknowledged: %v", i, len(synchronousRun.eventStates), j, state.acknowledgedThrough, err)
+					report("event state %d of %d, replica %d, %d commits acknowledged: %v", i, len(synchronousRun.eventStates), j, state.acknowledgedThrough, err)
 				}
 			}
 		}
@@ -367,18 +367,18 @@ func (synchronousRun *run) checkEventStates(report func(string, ...any)) (violat
 	return violations
 }
 
-// checkFollowerCuts cuts the power of each follower after every prefix of its operations and requires that the
-// follower alone holds each commit that was acknowledged by then. It applies when every follower is required.
-func (synchronousRun *run) checkFollowerCuts(report func(string, ...any), limit int) (violations, states int) {
-	for j, follower := range synchronousRun.followers {
+// checkReplicaCuts cuts the power of each replica after every prefix of its operations and requires that the
+// replica alone holds each commit that was acknowledged by then. It applies when every replica is required.
+func (synchronousRun *run) checkReplicaCuts(report func(string, ...any), limit int) (violations, states int) {
+	for j, replica := range synchronousRun.replicas {
 		base := newPowerCutBase(nil)
-		for n := 0; n <= len(follower.memory.operations); n++ {
+		for n := 0; n <= len(replica.memory.operations); n++ {
 			if n > 0 {
-				base.advance(follower.memory.operations[n-1])
+				base.advance(replica.memory.operations[n-1])
 			}
 			acknowledgedThrough := 0
 			for i, commit := range synchronousRun.commits {
-				if commit.acknowledged && commit.acknowledgedFollowers[j] <= n {
+				if commit.acknowledged && commit.acknowledgedReplicas[j] <= n {
 					acknowledgedThrough = i + 1
 				}
 			}
@@ -386,7 +386,7 @@ func (synchronousRun *run) checkFollowerCuts(report func(string, ...any), limit 
 				states++
 				if _, err := recovered(files, synchronousRun.allowedWhenAcknowledged(acknowledgedThrough)); err != nil {
 					if violations++; violations <= 4 {
-						report("follower %d cut after operation %d of %d, %d commits acknowledged, state [%s]: %v", j, n, len(follower.memory.operations), acknowledgedThrough, description, err)
+						report("replica %d cut after operation %d of %d, %d commits acknowledged, state [%s]: %v", j, n, len(replica.memory.operations), acknowledgedThrough, description, err)
 					}
 				}
 			})
@@ -396,7 +396,7 @@ func (synchronousRun *run) checkFollowerCuts(report func(string, ...any), limit 
 }
 
 func TestSynchronousPowerCutPoints(t *testing.T) {
-	var eventStates, followerStates int
+	var eventStates, replicaStates int
 	for seed := uint64(1); seed <= 2; seed++ {
 		for _, commitSchedule := range schedules(seed) {
 			synchronousRun := newRun(t, 1, 1, reportAfterAppend, commitSchedule, func(memory *memoryFileSystem) fileSystem { return memory })
@@ -404,18 +404,18 @@ func TestSynchronousPowerCutPoints(t *testing.T) {
 			if violations := synchronousRun.checkEventStates(t.Errorf); violations > 0 {
 				t.Errorf("workload %d, schedule %s: %d event states left an acknowledged commit missing", seed, commitSchedule.name, violations)
 			}
-			violations, states := synchronousRun.checkFollowerCuts(t.Errorf, 24)
+			violations, states := synchronousRun.checkReplicaCuts(t.Errorf, 24)
 			if violations > 0 {
-				t.Errorf("workload %d, schedule %s: %d follower cuts lost an acknowledged commit", seed, commitSchedule.name, violations)
+				t.Errorf("workload %d, schedule %s: %d replica cuts lost an acknowledged commit", seed, commitSchedule.name, violations)
 			}
 			eventStates += len(synchronousRun.eventStates)
-			followerStates += states
+			replicaStates += states
 			if commitSchedule.name == "prompt" && synchronousRun.acknowledgedThrough() != len(synchronousRun.commits) {
 				t.Errorf("the prompt schedule acknowledged %d of %d commits", synchronousRun.acknowledgedThrough(), len(synchronousRun.commits))
 			}
 		}
 	}
-	t.Logf("The test checked %d event states and %d follower disk states.", eventStates, followerStates)
+	t.Logf("The test checked %d event states and %d replica disk states.", eventStates, replicaStates)
 }
 
 // TestSynchronousPowerCutPointsFindLoss requires that each rule that acknowledges too early fails the enumeration.
@@ -431,43 +431,43 @@ func TestSynchronousPowerCutPointsFindLoss(t *testing.T) {
 			synchronousRun := newRun(t, 1, 1, wrong, prompt, func(memory *memoryFileSystem) fileSystem { return memory })
 			synchronousRun.work(workload(seed))
 			violations += synchronousRun.checkEventStates(t.Logf)
-			found, _ := synchronousRun.checkFollowerCuts(t.Logf, 24)
+			found, _ := synchronousRun.checkReplicaCuts(t.Logf, 24)
 			violations += found
 		}
 		if violations == 0 {
 			t.Errorf("the enumeration passed a run that acknowledges by %s", name)
 		}
 	}
-	// A follower whose sync does nothing loses the commits that it reported.
+	// A replica whose sync does nothing loses the commits that it reported.
 	violations := 0
 	for seed := uint64(1); seed <= 3 && violations == 0; seed++ {
 		synchronousRun := newRun(t, 1, 1, reportAfterAppend, prompt, func(memory *memoryFileSystem) fileSystem { return unsynced{memory} })
 		synchronousRun.work(workload(seed))
-		violations, _ = synchronousRun.checkFollowerCuts(t.Logf, 24)
+		violations, _ = synchronousRun.checkReplicaCuts(t.Logf, 24)
 	}
 	if violations == 0 {
-		t.Error("the enumeration passed a follower whose sync does nothing")
+		t.Error("the enumeration passed a replica whose sync does nothing")
 	}
 }
 
-func TestSynchronousWithTwoRequiredFollowers(t *testing.T) {
+func TestSynchronousWithTwoRequiredReplicas(t *testing.T) {
 	for _, commitSchedule := range schedules(3) {
 		synchronousRun := newRun(t, 2, 2, reportAfterAppend, commitSchedule, func(memory *memoryFileSystem) fileSystem { return memory })
 		synchronousRun.work(workload(3))
 		if violations := synchronousRun.checkEventStates(t.Errorf); violations > 0 {
-			t.Errorf("schedule %s: %d event states left an acknowledged commit missing from a follower", commitSchedule.name, violations)
+			t.Errorf("schedule %s: %d event states left an acknowledged commit missing from a replica", commitSchedule.name, violations)
 		}
-		if violations, _ := synchronousRun.checkFollowerCuts(t.Errorf, 16); violations > 0 {
-			t.Errorf("schedule %s: %d follower cuts lost an acknowledged commit", commitSchedule.name, violations)
+		if violations, _ := synchronousRun.checkReplicaCuts(t.Errorf, 16); violations > 0 {
+			t.Errorf("schedule %s: %d replica cuts lost an acknowledged commit", commitSchedule.name, violations)
 		}
 	}
 }
 
-// promotedHolds requires that the follower with the highest sequence number in a subset holds each acknowledged commit.
+// promotedHolds requires that the replica with the highest sequence number in a subset holds each acknowledged commit.
 func promotedHolds(synchronousRun *run, state eventState, subset []int) error {
 	best, bestSequence := -1, uint64(0)
 	for _, j := range subset {
-		opened, err := openGuarded(newMemoryFileSystem(state.followers[j]), "d")
+		opened, err := openGuarded(newMemoryFileSystem(state.replicas[j]), "d")
 		if err != nil {
 			return err
 		}
@@ -475,32 +475,32 @@ func promotedHolds(synchronousRun *run, state eventState, subset []int) error {
 			best, bestSequence = j, opened.sequence
 		}
 	}
-	_, err := recovered(state.followers[best], synchronousRun.allowedWhenAcknowledged(state.acknowledgedThrough))
+	_, err := recovered(state.replicas[best], synchronousRun.allowedWhenAcknowledged(state.acknowledgedThrough))
 	return err
 }
 
-// TestTheSelectionRulePromotesAFollowerThatHoldsEveryAcknowledgedWrite checks, at every event state, the follower with
-// the highest sequence among each set of F - N + 1 followers. Promoting one fixed follower of two with N equal to 1
+// TestTheSelectionRulePromotesAReplicaThatHoldsEveryAcknowledgedWrite checks, at every event state, the replica with
+// the highest sequence among each set of F - N + 1 replicas. Promoting one fixed replica of two with N equal to 1
 // loses an acknowledged commit under some schedule.
-func TestTheSelectionRulePromotesAFollowerThatHoldsEveryAcknowledgedWrite(t *testing.T) {
-	for _, followerCounts := range [][2]int{{2, 1}, {3, 2}, {3, 1}} {
-		followers, required := followerCounts[0], followerCounts[1]
+func TestTheSelectionRulePromotesAReplicaThatHoldsEveryAcknowledgedWrite(t *testing.T) {
+	for _, replicaCounts := range [][2]int{{2, 1}, {3, 2}, {3, 1}} {
+		replicas, required := replicaCounts[0], replicaCounts[1]
 		for _, commitSchedule := range schedules(5) {
-			synchronousRun := newRun(t, followers, required, reportAfterAppend, commitSchedule, func(memory *memoryFileSystem) fileSystem { return memory })
+			synchronousRun := newRun(t, replicas, required, reportAfterAppend, commitSchedule, func(memory *memoryFileSystem) fileSystem { return memory })
 			synchronousRun.work(workload(5))
 			for i, state := range synchronousRun.eventStates {
-				for mask := 1; mask < 1<<followers; mask++ {
-					if bits.OnesCount(uint(mask)) != followers-required+1 {
+				for mask := 1; mask < 1<<replicas; mask++ {
+					if bits.OnesCount(uint(mask)) != replicas-required+1 {
 						continue
 					}
 					var subset []int
-					for j := range followers {
+					for j := range replicas {
 						if mask&(1<<j) != 0 {
 							subset = append(subset, j)
 						}
 					}
 					if err := promotedHolds(synchronousRun, state, subset); err != nil {
-						t.Fatalf("F=%d N=%d schedule %s, event state %d, followers %v: %v", followers, required, commitSchedule.name, i, subset, err)
+						t.Fatalf("F=%d N=%d schedule %s, event state %d, replicas %v: %v", replicas, required, commitSchedule.name, i, subset, err)
 					}
 				}
 			}
@@ -508,7 +508,7 @@ func TestTheSelectionRulePromotesAFollowerThatHoldsEveryAcknowledgedWrite(t *tes
 	}
 }
 
-func TestPromotingOneFixedFollowerOfTwoLosesAcknowledgedWrites(t *testing.T) {
+func TestPromotingOneFixedReplicaOfTwoLosesAcknowledgedWrites(t *testing.T) {
 	lost := 0
 	for _, commitSchedule := range schedules(5) {
 		synchronousRun := newRun(t, 2, 1, reportAfterAppend, commitSchedule, func(memory *memoryFileSystem) fileSystem { return memory })
@@ -522,33 +522,33 @@ func TestPromotingOneFixedFollowerOfTwoLosesAcknowledgedWrites(t *testing.T) {
 		}
 	}
 	if lost == 0 {
-		t.Fatal("promoting a single follower of two with N equal to 1 kept every acknowledged write, so the schedules cannot show why the selection rule takes F - N + 1 followers")
+		t.Fatal("promoting a single replica of two with N equal to 1 kept every acknowledged write, so the schedules cannot show why the selection rule takes F - N + 1 replicas")
 	}
-	t.Logf("%d event states lost an acknowledged write when one follower of two was promoted alone.", lost)
+	t.Logf("%d event states lost an acknowledged write when one replica of two was promoted alone.", lost)
 }
 
-// TestASegmentCopyAcknowledgesNothingBeforeItFinishes requires that, while a follower receives a segment copy, its
+// TestASegmentCopyAcknowledgesNothingBeforeItFinishes requires that, while a replica receives a segment copy, its
 // reports stay at the sequence number of its stored log.
 func TestASegmentCopyAcknowledgesNothingBeforeItFinishes(t *testing.T) {
 	synchronousRun := newRun(t, 1, 1, reportAfterAppend, schedules(1)[0], func(memory *memoryFileSystem) fileSystem { return memory })
-	follower := synchronousRun.followers[0]
+	replica := synchronousRun.replicas[0]
 	for i := range 30 {
 		synchronousRun.advance([]step{{name: "commit", changes: []change{{key: fmt.Sprint("k", i%5), value: make([]byte, 100)}}}})
 	}
 	synchronousRun.drain()
 	synchronousRun.advance([]step{{name: "compact"}, {name: "commit", changes: []change{{key: "after", value: []byte("x")}}}})
 	// The primary's new commit sits above the segment copy, so the commit cannot be acknowledged until Finish ran.
-	if synchronousRun.commits[len(synchronousRun.commits)-1].acknowledged && follower.store.segment == 0 {
-		t.Fatal("a commit was acknowledged while the follower still held the old segment")
+	if synchronousRun.commits[len(synchronousRun.commits)-1].acknowledged && replica.store.segment == 0 {
+		t.Fatal("a commit was acknowledged while the replica still held the old segment")
 	}
-	for round := 0; round < 200 && follower.store.segment == 0; round++ {
-		synchronousRun.stepFollower(follower)
+	for round := 0; round < 200 && replica.store.segment == 0; round++ {
+		synchronousRun.stepReplica(replica)
 		synchronousRun.advanceClock()
-		if last := synchronousRun.commits[len(synchronousRun.commits)-1]; last.acknowledged && follower.store.segment == 0 {
-			t.Fatalf("the last commit was acknowledged at round %d while the follower held the old segment", round)
+		if last := synchronousRun.commits[len(synchronousRun.commits)-1]; last.acknowledged && replica.store.segment == 0 {
+			t.Fatalf("the last commit was acknowledged at round %d while the replica held the old segment", round)
 		}
 	}
-	if follower.store.segment == 0 {
-		t.Fatal("the follower never finished the segment copy")
+	if replica.store.segment == 0 {
+		t.Fatal("the replica never finished the segment copy")
 	}
 }

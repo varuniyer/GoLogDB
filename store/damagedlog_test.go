@@ -98,18 +98,18 @@ func TestDamagedMiddle(t *testing.T) {
 	t.Logf("The log holds %d records and markers. Of %d damaged logs, the store refused %d and opened %d with an acknowledged record missing.", len(ends)-1, logs, refused, lost)
 }
 
-// TestATornRecordBeforeZeroBytesIsAnInterruptedCommit keeps the first bytes of each record and marker of a
+// TestAPartiallyWrittenRecordBeforeZeroBytesIsAnInterruptedCommit keeps the first bytes of each record and marker of a
 // valid log, as a write that a power cut tore leaves them, and zeroes every byte after them. The store must open
-// with the records before the torn one, which a follower's single write of a marker and the commit after it can leave.
-func TestATornRecordBeforeZeroBytesIsAnInterruptedCommit(t *testing.T) {
+// with the records before the partially written one, which a replica's single write of a marker and the commit after it can leave.
+func TestAPartiallyWrittenRecordBeforeZeroBytesIsAnInterruptedCommit(t *testing.T) {
 	valid := validLog()
 	models, ends, _ := referenceReplay(valid)
 	opened := 0
 	for entry := 0; entry < len(ends)-1; entry++ {
 		for kept := 0; kept < ends[entry+1]-ends[entry]; kept++ {
-			torn := make([]byte, len(valid))
-			copy(torn, valid[:ends[entry]+kept])
-			store, err := openGuarded(newMemoryFileSystem(map[string][]byte{"00000000.log": torn}), "d")
+			partiallyWritten := make([]byte, len(valid))
+			copy(partiallyWritten, valid[:ends[entry]+kept])
+			store, err := openGuarded(newMemoryFileSystem(map[string][]byte{"00000000.log": partiallyWritten}), "d")
 			if err != nil {
 				t.Fatalf("with %d bytes of entry %d kept and zeros after them the store refuses to open: %v", kept, entry, err)
 			}
@@ -119,5 +119,5 @@ func TestATornRecordBeforeZeroBytesIsAnInterruptedCommit(t *testing.T) {
 			opened++
 		}
 	}
-	t.Logf("The store opened %d logs that end in a torn entry followed by zeros.", opened)
+	t.Logf("The store opened %d logs that end in a partially written entry followed by zeros.", opened)
 }

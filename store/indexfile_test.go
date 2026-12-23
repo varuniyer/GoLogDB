@@ -140,9 +140,9 @@ func TestIndexFileWithATail(t *testing.T) {
 	}
 }
 
-// TestIndexFileThatIsTornOrDamagedFallsBackToReplay cuts the index file at each length and changes each of its
+// TestIndexFileThatIsPartiallyWrittenOrDamagedFallsBackToReplay cuts the index file at each length and changes each of its
 // bytes, and requires an Open that replays the log, holds the log's contents, and writes nothing wrong.
-func TestIndexFileThatIsTornOrDamagedFallsBackToReplay(t *testing.T) {
+func TestIndexFileThatIsPartiallyWrittenOrDamagedFallsBackToReplay(t *testing.T) {
 	files := smallStore(t)
 	index := files["00000000"+indexFileSuffix]
 	if len(index) == 0 || !openedBothWays(t, files) {
@@ -435,7 +435,7 @@ func TestVerifyIndexOnDisk(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, _, err := VerifyIndex(directory); err == nil {
-		t.Error("a torn index file verified")
+		t.Error("a partially written index file verified")
 	}
 	if err := RebuildIndex(directory); err != nil {
 		t.Fatal(err)
@@ -530,16 +530,16 @@ func FuzzIndexFile(f *testing.F) {
 	})
 }
 
-// TestFollowerWritesItsOwnIndexFile receives a primary's segment with AppendLog and a segment copy, and requires
+// TestReplicaWritesItsOwnIndexFile receives a primary's segment with AppendLog and a segment copy, and requires
 // each to leave an index file that equals a replay.
-func TestFollowerWritesItsOwnIndexFile(t *testing.T) {
+func TestReplicaWritesItsOwnIndexFile(t *testing.T) {
 	primaryMemory := newMemoryFileSystem(nil)
 	primary, err := openOn(primaryMemory, "p")
 	if err != nil {
 		t.Fatal(err)
 	}
-	followerMemory := newMemoryFileSystem(nil)
-	follower, err := openOn(followerMemory, "f")
+	replicaMemory := newMemoryFileSystem(nil)
+	replica, err := openOn(replicaMemory, "f")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -547,20 +547,20 @@ func TestFollowerWritesItsOwnIndexFile(t *testing.T) {
 		putKeys(t, primary, fmt.Sprintf("key%02d", i))
 		deleteKeys(t, primary, fmt.Sprintf("key%02d", i/2))
 		chunk := primaryMemory.volatile()["00000000.log"]
-		if err := follower.AppendLog(chunk[follower.size:]); err != nil {
+		if err := replica.AppendLog(chunk[replica.size:]); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := follower.Close(); err != nil {
+	if err := replica.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if !openedBothWays(t, followerMemory.volatile()) {
-		t.Error("the follower's close left no index file")
+	if !openedBothWays(t, replicaMemory.volatile()) {
+		t.Error("the replica's close left no index file")
 	}
 	if err := primary.Compact(); err != nil {
 		t.Fatal(err)
 	}
-	reopened, err := openOn(newMemoryFileSystem(followerMemory.volatile()), "f")
+	reopened, err := openOn(newMemoryFileSystem(replicaMemory.volatile()), "f")
 	if err != nil {
 		t.Fatal(err)
 	}
