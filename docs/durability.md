@@ -51,7 +51,7 @@ A second process, the writer, commits without end and prints each commit's numbe
 
 ## Running the checks
 
-The image build of [bootc-sealed-vm](https://github.com/varuniyer/bootc-sealed-vm) runs [`check.sh`](../check.sh) and publishes the image only when it passes. The script holds the commands of the unit, race, fuzz, power-cut, and Python client checks, and compares the [system call lists](system-calls.md). It takes a checkout of [confined](https://github.com/varuniyer/confined) as its argument.
+The image build of [bootc-sealed-vm](https://github.com/varuniyer/bootc-sealed-vm) runs [`check.sh`](../check.sh) and publishes the image only when it passes. The script holds the commands of the unit, race, fuzz, power-cut, and Python client checks.
 
 The dm-flakey tests run once on ext4 and once on XFS, and the LazyFS tests run on a LazyFS that the script builds from its pinned commit.
 

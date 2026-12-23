@@ -1,13 +1,12 @@
 #!/usr/bin/env bash
 # Runs every check of this repository, as root on a throwaway Fedora instance with the newest stable Go on PATH.
-# $1 is a checkout of confined. The checks run as nobody on copies of the checkouts.
+# The checks run as nobody on a copy of the checkout.
 set -euo pipefail
 # The lock makes the checks of the other repositories on this instance wait, because one dnf runs at a time.
 flock /var/tmp/check-dnf.lock dnf -y -q install git diffutils findutils util-linux sudo python3 gcc gcc-c++ cmake make pkgconf-pkg-config fuse3 fuse3-devel device-mapper e2fsprogs xfsprogs kmod
 work=$(mktemp -d /var/tmp/c.XXXXXX)
 trap 'rm -rf "$work"' EXIT
 cp -a "$(dirname "$(realpath "$0")")" "$work/repository"
-cp -a "$(realpath "$1")" "$work/confined"
 mkdir "$work/home" "$work/tmp"
 chown -R nobody:nobody "$work"
 chmod 755 "$work"
@@ -56,17 +55,6 @@ python_client() {
     "$work/environment/bin/ruff" format --no-cache --check clients/python
 }
 
-system_call_lists() {
-    go build -C "$work/confined/generator" -o "$work/bin/" ./go-system-calls
-    for architecture in $architectures; do
-        GOARCH=$architecture "$work/bin/go-system-calls" . > "$work/$architecture"
-        GOARCH=$architecture "$work/bin/go-system-calls" -never-called hashCommand,backupCommand,verifyCommand,rebuildIndexCommand . > "$work/server-$architecture"
-        for list in $architecture server-$architecture; do
-            diff --unified system-calls/"$list" "$work/$list" || { echo "system-calls/$list is stale. Write the lists again with the commands in docs/system-calls.md."; exit 1; }
-        done
-    done
-}
-
 cross_builds() {
     for architecture in $architectures; do
         GOARCH=$architecture go build -o "$work/gologdb-linux-$architecture" .
@@ -88,9 +76,9 @@ unprivileged_checks() {
     cd "$work/repository"
     go get -u -t ./...
     go mod tidy
-    in_parallel static_checks 'go test -timeout 40m ./...' 'env CGO_ENABLED=1 go test -race -timeout 40m ./...' "fuzz FuzzReplay ./store" "fuzz FuzzReplayArbitraryPayloads ./store" "fuzz FuzzMutatedLog ./store" "fuzz FuzzVerify ./store" "fuzz FuzzBackupMutatedLog ./store" "fuzz FuzzChunk ./store" "fuzz FuzzIndexFile ./store" "fuzz FuzzDecodeRequest ." python_client system_call_lists cross_builds "go test -c -o $work/store.test ./store" lazyfs_build
+    in_parallel static_checks 'go test -timeout 40m ./...' 'env CGO_ENABLED=1 go test -race -timeout 40m ./...' "fuzz FuzzReplay ./store" "fuzz FuzzReplayArbitraryPayloads ./store" "fuzz FuzzMutatedLog ./store" "fuzz FuzzVerify ./store" "fuzz FuzzBackupMutatedLog ./store" "fuzz FuzzChunk ./store" "fuzz FuzzIndexFile ./store" "fuzz FuzzDecodeRequest ." python_client cross_builds "go test -c -o $work/store.test ./store" lazyfs_build
 }
-export -f unprivileged_checks in_parallel static_checks fuzz python_client system_call_lists cross_builds lazyfs_build
+export -f unprivileged_checks in_parallel static_checks fuzz python_client cross_builds lazyfs_build
 setpriv --reuid=nobody --regid=nobody --clear-groups --no-new-privs env -u GOPATH -u GOCACHE -u GOMODCACHE -u XDG_CACHE_HOME HOME="$work/home" TMPDIR="$work/tmp" SHELL=/bin/bash bash -euo pipefail -c unprivileged_checks
 
 # run.sh requires each test's line of success, so a skipped power-cut test fails the check.

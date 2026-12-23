@@ -157,7 +157,6 @@ Workload E, the scan workload, reached 4,342 for gologdb and 52 for etcd, and go
 - [Replication](docs/replication.md) states what a replica is, how to start and promote one, what the stream exposes, and how a primary waits for replicas before it answers a write.
 - [Backup](docs/backup.md) states what a backup of the store is and which functions write and verify one.
 - [Limits](docs/limits.md) states what the store costs in memory, at its start, and at each commit, and the server's limits on connections and frames.
-- [System Call Lists](docs/system-calls.md) covers the lists of the system calls that the server reaches and the commands that write them.
 - [Comparison](docs/comparison.md) cites the source of each cell of the comparison table and defines its rows.
 - [Benchmarks](docs/benchmarks.md) states the setup of the go-ycsb runs and reports the 1-thread and 64-thread runs, the in-process stores, the four-processor runs, load speed, syncs, the bytes and latency of each extended operation, and the rate of synchronous writes.
 - [Layout](docs/layout.md) names the files of the repository.
