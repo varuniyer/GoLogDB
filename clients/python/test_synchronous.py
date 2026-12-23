@@ -1,4 +1,4 @@
-"""Tests of the client against a primary that waits for a synchronous follower, whose binary GOLOGDB_BINARY names."""
+"""Tests of the client against a primary that waits for a synchronous replica, whose binary GOLOGDB_BINARY names."""
 
 import os
 import pty
@@ -41,7 +41,7 @@ class SynchronousTest(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         _ = self.addCleanup(directory.cleanup)
         self.directory = directory.name
-        for name in ("data", "follower"):
+        for name in ("data", "replica"):
             os.mkdir(self.path(name))
         _hash(ADMIN_PASSWORD, self.path("admin-hash"))
         _hash(REPLICATION_PASSWORD, self.path("replication-hash"))
@@ -61,10 +61,10 @@ class SynchronousTest(unittest.TestCase):
             "-data-directory", self.path("data"), "-admin-password-hash", self.path("admin-hash"),
             "-certificate", self.path("certificate.pem"), "-key", self.path("key.pem"),
             "-replication-password-hash", self.path("replication-hash"),
-            "-synchronous-followers", "1", "-synchronous-timeout", "1s",
+            "-synchronous-replicas", "1", "-synchronous-timeout", "1s",
         )  # fmt: skip
         with self.connect("admin", ADMIN_PASSWORD) as admin:
-            with self.assertRaises(gologdb.TooFewFollowers):
+            with self.assertRaises(gologdb.TooFewReplicas):
                 admin.set_credential("one", "the password of one")
 
     def path(self, name: str) -> str:
@@ -87,11 +87,11 @@ class SynchronousTest(unittest.TestCase):
             "127.0.0.1", self.port, name, password, certificate_authority_file=self.path("certificate.pem")
         )
 
-    def test_too_few_followers_then_unconfirmed_write(self) -> None:
-        follower, _ = self.start(
-            "-data-directory", self.path("follower"), "-admin-password-hash", self.path("admin-hash"),
-            "-follow", "127.0.0.1:%d" % self.port, "-follow-password-file", self.path("password"),
-            "-follow-certificate-authority-file", self.path("certificate.pem"), "-follow-synchronous",
+    def test_too_few_replicas_then_unconfirmed_write(self) -> None:
+        replica, _ = self.start(
+            "-data-directory", self.path("replica"), "-admin-password-hash", self.path("admin-hash"),
+            "-replica-of", "127.0.0.1:%d" % self.port, "-replica-password-file", self.path("password"),
+            "-replica-certificate-authority-file", self.path("certificate.pem"), "-replica-synchronous",
         )  # fmt: skip
         deadline = time.monotonic() + 20
         with self.connect("admin", ADMIN_PASSWORD) as admin:
@@ -99,16 +99,16 @@ class SynchronousTest(unittest.TestCase):
                 try:
                     admin.set_credential("one", "the password of one")
                     break
-                except gologdb.TooFewFollowers as refused:
+                except gologdb.TooFewReplicas as refused:
                     self.assertEqual(refused.status, 10)
                     self.assertLess(time.monotonic(), deadline)
                     time.sleep(0.05)
         with self.connect("one", "the password of one") as client:
             _ = client.put(b"confirmed", b"1")
-            follower.send_signal(signal.SIGSTOP)
+            replica.send_signal(signal.SIGSTOP)
             with self.assertRaises(gologdb.UnconfirmedWrite) as raised:
                 _ = client.put(b"unconfirmed", b"2")
             self.assertEqual(raised.exception.status, 11)
             self.assertEqual(raised.exception.sequence, client.sequence())
             self.assertEqual(client.get(b"unconfirmed"), gologdb.Entry(b"unconfirmed", b"2", raised.exception.sequence))
-            follower.send_signal(signal.SIGCONT)
+            replica.send_signal(signal.SIGCONT)

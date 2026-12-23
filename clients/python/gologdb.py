@@ -18,7 +18,7 @@ _PUT_RETURNING_PREVIOUS, _DELETE_RETURNING_PREVIOUS = 12, 13
 _SET_CREDENTIAL, _DELETE_CREDENTIAL, _LIST_CREDENTIALS, _DELETE_PROJECT_KEYS = range(16, 20)
 _SET_COMPRESSION_DICTIONARY = 22
 _OK, _REFUSED = 0, 1
-_TOO_FEW_FOLLOWERS, _UNCONFIRMED = 10, 11
+_TOO_FEW_REPLICAS, _UNCONFIRMED = 10, 11
 _KEYS_ONLY, _REVERSE, _RESUME = 1, 2, 4
 _AT_VERSION, _ABSENT, _RANGE_CONDITION, _AT_VALUE = 0, 1, 2, 3
 # The most conditions of each kind that one transaction request may hold.
@@ -90,7 +90,7 @@ class ReadSetChanged(Exception):
 
 
 class ServerError(Exception):
-    """A reply whose status is another one than OK or Refused, such as 9 from a follower."""
+    """A reply whose status is another one than OK or Refused, such as 9 from a replica."""
 
     status: int
 
@@ -99,16 +99,16 @@ class ServerError(Exception):
         self.status = status
 
 
-class TooFewFollowers(ServerError):
-    """The primary refused a write before it committed it, because fewer followers are up to date than its
-    -synchronous-followers flag requires."""
+class TooFewReplicas(ServerError):
+    """The primary refused a write before it committed it, because fewer replicas are up to date than its
+    -synchronous-replicas flag requires."""
 
     def __init__(self, text: str) -> None:
-        super().__init__(_TOO_FEW_FOLLOWERS, text)
+        super().__init__(_TOO_FEW_REPLICAS, text)
 
 
 class UnconfirmedWrite(ServerError):
-    """The primary committed a write, and the required followers did not confirm it within -synchronous-timeout.
+    """The primary committed a write, and the required replicas did not confirm it within -synchronous-timeout.
     The write stays committed, and a failover may lose it. sequence is the commit's sequence number."""
 
     sequence: int
@@ -240,8 +240,8 @@ class Client:
         reply = self._reader.read(length)
         if length < 1 or len(reply) != length:
             raise ConnectionError("The server ended the connection inside a reply.")
-        if reply[0] == _TOO_FEW_FOLLOWERS:
-            raise TooFewFollowers(reply[1:].decode(errors="replace"))
+        if reply[0] == _TOO_FEW_REPLICAS:
+            raise TooFewReplicas(reply[1:].decode(errors="replace"))
         if reply[0] == _UNCONFIRMED:
             raise UnconfirmedWrite(int.from_bytes(reply[1:9], "big"))
         if reply[0] > _REFUSED:
@@ -362,7 +362,7 @@ class Client:
         return self._call(_count_body(prefix, 0, 0)).uint64()
 
     def sequence(self) -> int:
-        """Returns the sequence number of the state that the server holds now. A follower returns its own."""
+        """Returns the sequence number of the state that the server holds now. A replica returns its own."""
         return self._call(bytes([_SEQUENCE])).uint64()
 
     def _sequence_and_call(self, body: bytes) -> tuple[int, _Fields]:

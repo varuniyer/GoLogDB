@@ -1,6 +1,6 @@
 #!/bin/bash
 # start-instance.sh prepares one instance of the benchmark and runs from the clone of this repository that user data made.
-# start-instance.sh loadgen, or start-instance.sh server LOADGEN_IP NAME TAG PLAN STORE [FOLLOWER_IP].
+# start-instance.sh loadgen, or start-instance.sh server LOADGEN_IP NAME TAG PLAN STORE [REPLICA_IP].
 set -eEuo pipefail
 ROLE=$1
 . /opt/gologdb/benchmark/scripts/shared-functions.sh
@@ -47,7 +47,7 @@ cp -r src-ycsb/workloads $B/workloads
 (cd src-ycsb && go mod edit -require=gologdb/benchmark@v0.0.0 -replace=gologdb/benchmark=$REPO/benchmark -require=gologdb@v0.0.0 -replace=gologdb=$REPO && go build -o $B/bin/ ./cmd/go-ycsb)
 (cd $REPO/benchmark && go build -o $B/bin/ ./cmd/server-control-endpoint ./cmd/operation-benchmark ./cmd/create-project-credential ./cmd/synchronous-writes)
 if [ $ROLE = server ]; then
-LOADGEN=$2 NAME=$3 TAG=$4 PLAN=$5 STORE=$6 FOLLOWER=${7:-}
+LOADGEN=$2 NAME=$3 TAG=$4 PLAN=$5 STORE=$6 REPLICA=${7:-}
 (cd $REPO && go build -o $B/bin/gologdb .)
 curl -fsSL -o etcd.tgz https://github.com/etcd-io/etcd/releases/download/v3.7.5/etcd-v3.7.5-linux-arm64.tar.gz
 echo 'f213bf7cad661ff125d07dae8f9453425861a214e27946eab7d71babba20b9db  etcd.tgz' | sha256sum -c -
@@ -93,7 +93,7 @@ embedded | syncinprocess | readbuffers)
 	setsid $B/server.sh $PLAN-run $TAG $STORE > $B/out/$PLAN.log 2>&1 < /dev/null &
 	note "The $PLAN run is started."
 	exit 0 ;;
-follower) exit 0 ;;
+replica) exit 0 ;;
 esac
-until curl -sf --max-time 10 "http://$LOADGEN:8000/do?a=run-plan&a=$NAME&a=$TAG&a=$ip&a=$PLAN&a=$STORE${FOLLOWER:+&a=$FOLLOWER}"; do sleep 10; done
+until curl -sf --max-time 10 "http://$LOADGEN:8000/do?a=run-plan&a=$NAME&a=$TAG&a=$ip&a=$PLAN&a=$STORE${REPLICA:+&a=$REPLICA}"; do sleep 10; done
 note "The run-plan script is started."

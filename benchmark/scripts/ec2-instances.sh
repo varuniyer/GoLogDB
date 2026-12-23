@@ -1,6 +1,6 @@
 #!/bin/bash
 # ec2-instances.sh creates, lists, and removes the EC2 resources of the benchmark. It takes its AWS credentials from the environment.
-# ec2-instances.sh sg | loadgen COMMIT | server COMMIT LOADGEN_IP TYPE NAME TAG PLAN STORE [FOLLOWER_IP] | list | console ID | clean
+# ec2-instances.sh sg | loadgen COMMIT | server COMMIT LOADGEN_IP TYPE NAME TAG PLAN STORE [REPLICA_IP] | list | console ID | clean
 set -euo pipefail
 # One subnet holds every instance of a run, so the stores see one network path.
 : "${SUBNET:?SUBNET names the subnet of every instance.}"

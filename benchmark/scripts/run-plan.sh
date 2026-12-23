@@ -1,8 +1,8 @@
 #!/bin/bash
 # run-plan.sh runs on the load generator and runs one plan against one server instance:
-# run-plan.sh NAME TAG SERVER_IP PLAN STORE [FOLLOWER_IP], where PLAN names one or more of item1, scale, operation-benchmark, nofinish, badger, and sync, joined by _.
+# run-plan.sh NAME TAG SERVER_IP PLAN STORE [REPLICA_IP], where PLAN names one or more of item1, scale, operation-benchmark, nofinish, badger, and sync, joined by _.
 set -uo pipefail
-NAME=$1 TAG=$2 SERVER_IP=$3 PLAN=$4 STORE=${5:-} FOLLOWER=${6:-}
+NAME=$1 TAG=$2 SERVER_IP=$3 PLAN=$4 STORE=${5:-} REPLICA=${6:-}
 . /opt/bench/shared-functions.sh
 OUT=$B/run/$NAME
 mkdir -p $OUT
@@ -62,10 +62,10 @@ badger)
 	until curl -sf "$CONTROL_ADDRESS/file?name=badger.done" -o $OUT/badger.done; do sleep 20; done
 	grep -a '^[IRLDXE] ' $OUT/badger.done | while read -r l; do echo "$l" >> $OUT/results.txt; echo "$l" > $TTY; done ;;
 sync)
-	# Each round runs the primary without a follower and then with a synchronous follower on another instance, each on a fresh store.
+	# Each round runs the primary without a replica and then with a synchronous replica on another instance, each on a fresh store.
 	for round in 1 2 3 4 5; do
 		for mode in asynchronous synchronous; do
-			if [ $mode = asynchronous ]; then start=(gologdb-tls); else start=(gologdb-sync $FOLLOWER); fi
+			if [ $mode = asynchronous ]; then start=(gologdb-tls); else start=(gologdb-sync $REPLICA); fi
 			server_control_endpoint start "${start[@]}" > $OUT/sync.start.txt || { say "E $TAG:$mode start failed: $(tail -3 $OUT/sync.start.txt | tr '\n' ' ')"; server_control_endpoint stop > /dev/null; exit 1; }
 			$B/bin/synchronous-writes -address $SERVER_IP:7001 -certificate-authority-file $B/ca-$NAME.pem -password-file $B/projpw-$NAME -seconds ${SYNCSECS:-10} -label "$mode r$round" 2>&1 | while read -r l; do say "$TAG $l"; done
 			server_control_endpoint stop > /dev/null
