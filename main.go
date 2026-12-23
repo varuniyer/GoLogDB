@@ -20,7 +20,7 @@ import (
 	"syscall"
 	"unsafe"
 
-	"gologdb/store"
+	"GoLogDB/store"
 )
 
 func hashCommand() {

@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"testing"
 
-	"gologdb/store"
+	"GoLogDB/store"
 )
 
 // unchanged is a transaction that puts the key 0 when every key from start to end is as it was at since.

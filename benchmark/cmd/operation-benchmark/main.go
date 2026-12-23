@@ -21,7 +21,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"gologdb/benchmark/client"
+	"GoLogDB/benchmark/client"
 )
 
 var tenants = 100

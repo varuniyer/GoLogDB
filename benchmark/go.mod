@@ -1,4 +1,4 @@
-module gologdb/benchmark
+module GoLogDB/benchmark
 
 go 1.27
 
@@ -6,7 +6,7 @@ require (
 	github.com/cockroachdb/pebble v1.1.5
 	github.com/magiconair/properties v1.8.0
 	github.com/pingcap/go-ycsb v1.0.3
-	gologdb v0.0.0
+	GoLogDB v0.0.0
 )
 
 require (
@@ -43,4 +43,4 @@ require (
 	google.golang.org/protobuf v1.33.0 // indirect
 )
 
-replace gologdb => ../
+replace GoLogDB => ../

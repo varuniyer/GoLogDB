@@ -5,7 +5,7 @@ import (
 	"math"
 	"time"
 
-	"gologdb/store"
+	"GoLogDB/store"
 )
 
 // stream answers a replica's request for the log after its position. A request at the log's end waits up to

@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"gologdb/store"
+	"GoLogDB/store"
 )
 
 // attempt sends a first frame on a new connection and returns the reply.

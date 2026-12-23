@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"gologdb/store"
+	"GoLogDB/store"
 )
 
 var summaryLine = regexp.MustCompile(`^segment (\d+), sequence (\d+), (\d+) bytes, sha256 ([0-9a-f]{64})\n$`)

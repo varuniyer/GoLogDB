@@ -12,8 +12,8 @@ import (
 	"github.com/pingcap/go-ycsb/pkg/util"
 	"github.com/pingcap/go-ycsb/pkg/ycsb"
 
-	"gologdb/benchmark/ycsb/rows"
-	"gologdb/store"
+	"GoLogDB/benchmark/ycsb/rows"
+	"GoLogDB/store"
 )
 
 // A pendingWrite is one write that waits for the commit that holds it.

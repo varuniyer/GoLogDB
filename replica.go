@@ -19,7 +19,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"gologdb/store"
+	"GoLogDB/store"
 )
 
 // roleFile is the name of the file that marks a data directory as a replica's, and roleText is its content, the text follower.

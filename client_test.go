@@ -19,7 +19,7 @@ import (
 	"testing"
 	"time"
 
-	"gologdb/store"
+	"GoLogDB/store"
 )
 
 const adminPassword = "the administrative password"

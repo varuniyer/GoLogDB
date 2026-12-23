@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"gologdb/store"
+	"GoLogDB/store"
 )
 
 func TestTheIdentityIsMadeOnceAndRead(t *testing.T) {

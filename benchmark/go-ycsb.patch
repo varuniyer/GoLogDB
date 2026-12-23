@@ -16,9 +16,9 @@ index 32ec423..a88f8ad 100644
 -	_ "github.com/pingcap/go-ycsb/db/pg"
 -	// Register Aerospike database
 -	_ "github.com/pingcap/go-ycsb/db/aerospike"
-+	_ "gologdb/benchmark/ycsb/gologdb"
-+	_ "gologdb/benchmark/ycsb/gologdbstore"
-+	_ "gologdb/benchmark/ycsb/pebble"
++	_ "GoLogDB/benchmark/ycsb/gologdb"
++	_ "GoLogDB/benchmark/ycsb/gologdbstore"
++	_ "GoLogDB/benchmark/ycsb/pebble"
  	// Register Badger database
  	_ "github.com/pingcap/go-ycsb/db/badger"
 -	// Register FoundationDB database

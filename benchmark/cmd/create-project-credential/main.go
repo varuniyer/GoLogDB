@@ -7,7 +7,7 @@ import (
 	"log"
 	"os"
 
-	"gologdb/benchmark/client"
+	"GoLogDB/benchmark/client"
 )
 
 func main() {

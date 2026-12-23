@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"gologdb/benchmark/internal/testserver"
+	"GoLogDB/benchmark/internal/testserver"
 )
 
 func TestUpperBound(t *testing.T) {

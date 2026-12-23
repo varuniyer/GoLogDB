@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"gologdb/store"
+	"GoLogDB/store"
 )
 
 // valueIs returns a condition that holds while the key holds the value.

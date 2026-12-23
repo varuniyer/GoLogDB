@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"gologdb/store"
+	"GoLogDB/store"
 )
 
 func waitForRequests(t *testing.T, primary *scriptedPrimary, count int) []request {

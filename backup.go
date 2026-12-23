@@ -6,7 +6,7 @@ import (
 	"log"
 	"os"
 
-	"gologdb/store"
+	"GoLogDB/store"
 )
 
 func backupCommand(arguments []string) {

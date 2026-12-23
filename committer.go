@@ -7,7 +7,7 @@ import (
 	"log"
 	"time"
 
-	"gologdb/store"
+	"GoLogDB/store"
 )
 
 // groupBytes is the size of collected requests at which the committer stops collecting for one commit.

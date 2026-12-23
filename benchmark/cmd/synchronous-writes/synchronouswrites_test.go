@@ -4,8 +4,8 @@ import (
 	"testing"
 	"time"
 
-	"gologdb/benchmark/client"
-	"gologdb/benchmark/internal/testserver"
+	"GoLogDB/benchmark/client"
+	"GoLogDB/benchmark/internal/testserver"
 )
 
 func TestPutForCountsEveryAcknowledgedPut(t *testing.T) {

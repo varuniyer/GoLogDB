@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"sync"
 
-	"gologdb/benchmark/client"
+	"GoLogDB/benchmark/client"
 )
 
 const (

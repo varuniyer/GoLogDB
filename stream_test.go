@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"gologdb/store"
+	"GoLogDB/store"
 )
 
 const replicationPassword = "the replication password"

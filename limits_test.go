@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"gologdb/store"
+	"GoLogDB/store"
 )
 
 func TestTheServerWaitsForAConnectionBeyondItsMaximum(t *testing.T) {

@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"gologdb/benchmark/client"
+	"GoLogDB/benchmark/client"
 )
 
 var value = make([]byte, 100)

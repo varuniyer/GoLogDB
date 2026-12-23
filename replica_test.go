@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"gologdb/store"
+	"GoLogDB/store"
 )
 
 // A running replica is a replica server on a directory, with its connection to a primary.

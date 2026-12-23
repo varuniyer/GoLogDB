@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"gologdb/store"
+	"GoLogDB/store"
 )
 
 func keepLimits(*limits) {}

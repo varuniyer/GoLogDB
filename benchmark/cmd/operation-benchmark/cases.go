@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"time"
 
-	"gologdb/benchmark/client"
+	"GoLogDB/benchmark/client"
 )
 
 func cases() []testCase {

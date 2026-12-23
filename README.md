@@ -1,6 +1,6 @@
-# gologdb
+# GoLogDB
 
-gologdb is a key-value store for one user, written in Go. It keeps its keys and values in an append-only log, and its code imports Go's standard library alone. A server puts the store on a network for several projects, each with a credential that reaches only its own keys, and a Python client speaks to it. Beyond get, put, and delete, it offers range scan and range delete, scans without values, counts of keys and counts grouped by a delimiter or a length, multi-key writes that apply together, put and delete that return the previous value, add in the batch, conditions on a key's version, its value, or a range, put with a time to live, and a request for the last sequence number. The server compresses values of 256 bytes or more with deflate by default. The Python client's read set commits a transaction's writes only while every read still holds. A primary can hold each write's reply until a chosen number of replicas hold the write. The tests check that an acknowledged commit survives a power cut, on a model of the disk and on ext4 and XFS. Its index holds every key in memory, and an index file beside the log lets the server open without reading the whole log.
+GoLogDB is a key-value store for one user, written in Go. It keeps its keys and values in an append-only log, and its code imports Go's standard library alone. A server puts the store on a network for several projects, each with a credential that reaches only its own keys, and a Python client speaks to it. Beyond get, put, and delete, it offers range scan and range delete, scans without values, counts of keys and counts grouped by a delimiter or a length, multi-key writes that apply together, put and delete that return the previous value, add in the batch, conditions on a key's version, its value, or a range, put with a time to live, and a request for the last sequence number. The server compresses values of 256 bytes or more with deflate by default. The Python client's read set commits a transaction's writes only while every read still holds. A primary can hold each write's reply until a chosen number of replicas hold the write. The tests check that an acknowledged commit survives a power cut, on a model of the disk and on ext4 and XFS. Its index holds every key in memory, and an index file beside the log lets the server open without reading the whole log.
 
 ## Quickstart
 
@@ -8,7 +8,7 @@ You need Go, Python, and a checkout of this repository. The steps run the server
 
 1. Build the server and hash an administrative password, which `gologdb hash` reads from your terminal with the echo off (see [Credentials](docs/credentials.md)):
    ```
-   go build
+   go build -o gologdb
    ./gologdb hash > admin-password-hash
    ```
 2. Start the server on a new directory. Its first log line names `127.0.0.1:7001`:
@@ -16,7 +16,7 @@ You need Go, Python, and a checkout of this repository. The steps run the server
    mkdir data
    ./gologdb -data-directory data -admin-password-hash admin-password-hash
    ```
-3. Install the Python client from the checkout. `pip install "git+https://github.com/varuniyer/gologdb@<commit>#subdirectory=clients/python"` installs it from a commit without a checkout:
+3. Install the Python client from the checkout. `pip install "git+https://github.com/varuniyer/GoLogDB@<commit>#subdirectory=clients/python"` installs it from a commit without a checkout:
    ```
    pip install ./clients/python
    ```
@@ -47,7 +47,7 @@ You need Go, Python, and a checkout of this repository. The steps run the server
    	"fmt"
    	"log"
 
-   	"gologdb/store"
+   	"GoLogDB/store"
    )
 
    func main() {

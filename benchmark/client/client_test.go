@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"gologdb/benchmark/client"
-	"gologdb/benchmark/internal/testserver"
+	"GoLogDB/benchmark/client"
+	"GoLogDB/benchmark/internal/testserver"
 )
 
 func TestGetPutScanDelete(t *testing.T) {

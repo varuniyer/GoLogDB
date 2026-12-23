@@ -1,4 +1,4 @@
-module gologdb
+module GoLogDB
 
 go 1.27
 

@@ -18,7 +18,7 @@ import (
 	"testing"
 	"time"
 
-	"gologdb/benchmark/client"
+	"GoLogDB/benchmark/client"
 )
 
 // AdminPassword is the administrative password of the server that Start runs.

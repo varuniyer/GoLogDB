@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"gologdb/store"
+	"GoLogDB/store"
 )
 
 // TestTheBinaryTakesTheIndexFlags runs the server with low after bytes and a rewrite ratio of 0 until it writes an index file,

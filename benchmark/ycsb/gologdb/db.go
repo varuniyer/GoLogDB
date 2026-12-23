@@ -12,8 +12,8 @@ import (
 	"github.com/pingcap/go-ycsb/pkg/util"
 	"github.com/pingcap/go-ycsb/pkg/ycsb"
 
-	"gologdb/benchmark/client"
-	"gologdb/benchmark/ycsb/rows"
+	"GoLogDB/benchmark/client"
+	"GoLogDB/benchmark/ycsb/rows"
 )
 
 type database struct {

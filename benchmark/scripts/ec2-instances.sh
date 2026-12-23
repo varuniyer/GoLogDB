@@ -34,7 +34,7 @@ runcmd:
   echo "YB init" > /dev/ttyS0
   shutdown -h +$LIFETIME_MINUTES
   dnf -y -q install git-core
-  git clone -q https://github.com/varuniyer/gologdb /opt/gologdb
+  git clone -q https://github.com/varuniyer/GoLogDB /opt/gologdb
   git -C /opt/gologdb checkout -q $commit
   bash /opt/gologdb/benchmark/scripts/start-instance.sh $args
 EOT
