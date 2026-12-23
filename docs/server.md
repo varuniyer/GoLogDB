@@ -11,7 +11,7 @@ gologdb -data-directory /var/lib/gologdb -admin-password-hash admin-password-has
 | `-data-directory` | The directory of the store (see [Log Format and Replay](format.md)). |
 | `-admin-password-hash` | The file that holds the administrative password's hash (see [Credentials](credentials.md)). |
 | `-admin-networks` | The networks from which the administrative credential logs in, as prefixes with commas between them. The default is `127.0.0.0/8,::1/128`. |
-| `-listen` | The address that the server listens on. The default is `127.0.0.1:7001`. |
+| `-listen` | The address that the server listens on, or `fd/N` for an inherited socket (see [Inherited Sockets](#inherited-sockets)). The default is `127.0.0.1:7001`. |
 | `-certificate` and `-key` | The files that hold the TLS certificate chain and its private key in PEM. |
 | `-replica-of`, `-replica-name`, `-replica-password-file`, and `-replica-certificate-authority-file` | The server replicates from the primary at the host and port that `-replica-of` names, which `-replica-password-file` and `-replica-name` log in to, trusting the certificates in `-replica-certificate-authority-file` (see [Replication](replication.md)). |
 | `-compress-minimum-bytes` and `-compression-level` | The server compresses each value of at least that many bytes, 256 by default, with deflate at that level, from 1 to 9 and 5 by default (see [Compression](#compression)). |
@@ -23,7 +23,13 @@ gologdb -data-directory /var/lib/gologdb -admin-password-hash admin-password-has
 
 With `-certificate` and `-key`, every connection is TLS under Go's default settings for a server, which accept TLS 1.2 and TLS 1.3. The server reads the two files once, at its start.
 
-Without the two flags the server speaks the protocol over plain TCP, and it starts only when `-listen` names a loopback IP address, such as `127.0.0.1:7001` or `[::1]:7001`.
+Without the two flags the server speaks the protocol over plain TCP, and it starts only when `-listen` names a loopback IP address, such as `127.0.0.1:7001` or `[::1]:7001`, or an inherited Unix socket or loopback socket.
+
+## Inherited Sockets
+
+With `-listen fd/N` the server accepts connections on descriptor N, a listening TCP or Unix stream socket that its parent process passes to it. An init that creates a Unix socket and passes it as descriptor 3 starts the server with `-listen fd/3`. The server ends TLS on that socket under `-certificate` and `-key` as it does on an address. The parent owns the socket's path and permissions, and the server leaves the path in place when it exits.
+
+A peer of a Unix socket runs on the server's machine and has no IP address, so `-admin-networks` and `-replication-networks` admit it when they hold `127.0.0.1` or `::1`, as their defaults do. Behind a proxy on the machine that connects to the socket, every client of the proxy therefore logs in from a loopback address, and the proxy's access rules decide which clients reach the administrative and replication credentials.
 
 The server writes its log to standard error. Its first line names the address that it listens on, which shows the port when `-listen` asks for port 0. On SIGTERM or SIGINT the server finishes the commit in progress, closes the store, and exits.
 

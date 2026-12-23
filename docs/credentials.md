@@ -16,7 +16,7 @@ The administrative credential sets, deletes, and lists the projects' credentials
 gologdb hash > admin-password-hash
 ```
 
-`gologdb hash` prompts on standard error, turns the terminal's echo off, reads the password from standard input up to the end of the first line, and gives the terminal its settings back, also when a signal ends it. At Ctrl-Z it gives the settings back before it stops, and when the shell continues it, it turns the echo off and prompts again. It stops with an error when standard input is another type of file than a terminal, so the password stays out of every command line, file, and pipe. The server admits the administrative credential only from the networks that `-admin-networks` lists, which are the loopback networks by default. From another address, the name `admin` fails as an unknown name does.
+`gologdb hash` prompts on standard error, turns the terminal's echo off, reads the password from standard input up to the end of the first line, and gives the terminal its settings back, also when a signal ends it. At Ctrl-Z it gives the settings back before it stops, and when the shell continues it, it turns the echo off and prompts again. It stops with an error when standard input is another type of file than a terminal, so the password stays out of every command line, file, and pipe. The server admits the administrative credential only from the networks that `-admin-networks` lists, which are the loopback networks by default (see [Inherited Sockets](server.md#inherited-sockets)). From another address, the name `admin` fails as an unknown name does.
 
 ## The Replication Credential
 

@@ -108,10 +108,19 @@ func connect(t testing.TB, address string, encryption *tls.Config) *testClient {
 	t.Helper()
 	var socket net.Conn
 	var err error
+	network := "tcp"
+	// An absolute path names a Unix socket, whose server holds the certificate for 127.0.0.1.
+	if filepath.IsAbs(address) {
+		network = "unix"
+		if encryption != nil {
+			encryption = encryption.Clone()
+			encryption.ServerName = "127.0.0.1"
+		}
+	}
 	if encryption != nil {
-		socket, err = tls.Dial("tcp", address, encryption)
+		socket, err = tls.Dial(network, address, encryption)
 	} else {
-		socket, err = net.Dial("tcp", address)
+		socket, err = net.Dial(network, address)
 	}
 	if err != nil {
 		t.Fatal(err)

@@ -3,6 +3,7 @@ package main
 import (
 	"net"
 	"net/netip"
+	"slices"
 	"sync"
 	"sync/atomic"
 )
@@ -47,20 +48,22 @@ func (credentials *credentials) login(name, password string, socket net.Conn) (*
 	credentials.changing.Lock()
 	found, known := credentials.projects[name]
 	credentials.changing.Unlock()
-	peer, _ := netip.ParseAddrPort(socket.RemoteAddr().String())
-	if name == adminName {
-		for _, network := range credentials.adminNetworks {
-			if network.Contains(peer.Addr().Unmap()) {
-				found, known = credentials.admin, true
-			}
-		}
+	// A Unix socket's peer runs on this machine and has no IP address, so it logs in as both loopback addresses.
+	peers := []netip.Addr{netip.AddrFrom4([4]byte{127, 0, 0, 1}), netip.IPv6Loopback()}
+	if socket.RemoteAddr().Network() != "unix" {
+		peer, _ := netip.ParseAddrPort(socket.RemoteAddr().String())
+		peers = []netip.Addr{peer.Addr().Unmap()}
+	}
+	admits := func(networks []netip.Prefix) bool {
+		return slices.ContainsFunc(networks, func(network netip.Prefix) bool { return slices.ContainsFunc(peers, network.Contains) })
+	}
+	if name == adminName && admits(credentials.adminNetworks) {
+		found, known = credentials.admin, true
 	}
 	if name == replicationName && credentials.replication != nil {
 		found, known = nil, false
-		for _, network := range credentials.replicationNetworks {
-			if network.Contains(peer.Addr().Unmap()) {
-				found, known = credentials.replication, true
-			}
+		if admits(credentials.replicationNetworks) {
+			found, known = credentials.replication, true
 		}
 	}
 	if !known {

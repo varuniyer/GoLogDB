@@ -1,4 +1,4 @@
-// Command gologdb serves a store's keys and values over TCP, or with -replica-of serves a copy of another server's
+// Command gologdb serves a store's keys and values over TCP or a Unix socket, or with -replica-of serves a copy of another server's
 // store. Its commands are "hash", which prints a password's hash, "backup", "verify", and "rebuild-index", and "promote",
 // which makes a replica's directory a primary's.
 package main
@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/signal"
 	"runtime"
+	"strconv"
 	"strings"
 	"syscall"
 	"unsafe"
@@ -107,7 +108,7 @@ func main() {
 		return
 	}
 	data := flag.String("data-directory", "", "The server keeps the store in this directory.")
-	listen := flag.String("listen", "127.0.0.1:7001", "The server listens on this address.")
+	listen := flag.String("listen", "127.0.0.1:7001", "The server listens on this address, or with fd/N on the listening socket that its parent passed as descriptor N.")
 	certificateFile := flag.String("certificate", "", "This file holds the TLS certificate chain in PEM.")
 	keyFile := flag.String("key", "", "This file holds the certificate's private key in PEM.")
 	adminHashFile := flag.String("admin-password-hash", "", "This file holds the line that \"gologdb hash\" printed for the administrative password.")
@@ -158,25 +159,53 @@ func main() {
 		log.Fatal(err)
 	}
 	adminNetworks := networksOf(*adminNetworkList)
-	var listener net.Listener
+	var configuration *tls.Config
 	if *certificateFile != "" {
 		certificate, err := tls.LoadX509KeyPair(*certificateFile, *keyFile)
 		if err != nil {
 			log.Fatal(err)
 		}
-		listener, err = tls.Listen("tcp", *listen, &tls.Config{Certificates: []tls.Certificate{certificate}})
+		configuration = &tls.Config{Certificates: []tls.Certificate{certificate}}
+	}
+	// Without a certificate the server speaks plain text, which only a Unix socket or a loopback address may carry.
+	const plainRefusal = "Without -certificate and -key, -listen names a loopback address with a port, or fd/N of a Unix socket or a loopback socket, and it names %s."
+	var listener net.Listener
+	if number, inherited := strings.CutPrefix(*listen, "fd/"); inherited {
+		descriptor, err := strconv.ParseUint(number, 10, 31)
 		if err != nil {
+			log.Fatalf("-listen fd/N takes a descriptor's number as N, and it names %s.", *listen)
+		}
+		file := os.NewFile(uintptr(descriptor), *listen)
+		if listener, err = net.FileListener(file); err != nil {
 			log.Fatal(err)
 		}
+		// The listener holds a duplicate of the descriptor.
+		file.Close()
+		switch address := listener.Addr().(type) {
+		case *net.TCPAddr:
+			if configuration == nil && !address.AddrPort().Addr().Unmap().IsLoopback() {
+				log.Fatalf(plainRefusal, *listen)
+			}
+		case *net.UnixAddr:
+			if address.Net != "unix" {
+				log.Fatalf("-listen fd/N takes a stream socket, and %s is a %s socket.", *listen, address.Net)
+			}
+		default:
+			log.Fatalf("-listen fd/N takes a TCP or Unix stream socket, and %s is a %s socket.", *listen, address.Network())
+		}
 	} else {
-		// Without a certificate the server speaks plain TCP, which only a loopback address may carry.
-		address, err := netip.ParseAddrPort(*listen)
-		if err != nil || !address.Addr().IsLoopback() {
-			log.Fatalf("Without -certificate and -key, -listen names a loopback address with a port, and it names %s.", *listen)
+		if configuration == nil {
+			address, err := netip.ParseAddrPort(*listen)
+			if err != nil || !address.Addr().IsLoopback() {
+				log.Fatalf(plainRefusal, *listen)
+			}
 		}
 		if listener, err = net.Listen("tcp", *listen); err != nil {
 			log.Fatal(err)
 		}
+	}
+	if configuration != nil {
+		listener = tls.NewListener(listener, configuration)
 	}
 	var password string
 	if replicating {
