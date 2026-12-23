@@ -80,7 +80,7 @@ A write or a sync that fails leaves the file's end unknown, so the store returns
 
 ## Index File
 
-An index file holds the keys of its segment in key order, each with the place of its value, the version, and whether the value is compressed, so `Open` builds the index without reading the values. Its file is named for the segment with `.index-log`, as `00000000.index-log`. The index file is derived data. When the file is missing, torn, damaged, of another format version or segment, or at odds with the segment, `Open` ignores it, replays the whole segment, and the open succeeds.
+An index file holds the keys of its segment in key order, each with the place of its value, the version, and whether the value is compressed, so `Open` builds the index without reading the values. Its file is named for the segment with `.index-log`, as `00000000.index-log`. The index file is derived data. When the file is missing, partially written, damaged, of another format version or segment, or at odds with the segment, `Open` ignores it, replays the whole segment, and the open succeeds.
 
 The index file's records have the header of a segment's records (see [Records](#records)), and the checksum of the first continues from the segment's number. The first record is the header record, and chunk records follow it until the file ends. The header record's payload is the byte 3 and these fields:
 
@@ -115,8 +115,8 @@ The store writes an index file to the file's name with `.tmp` added, syncs it, a
 
 - `Close` writes one when the segment has grown past the position that the last index file covers.
 - A compaction writes the new segment's index file (see [Compaction](#compaction)). A cut between the two renames leaves a segment without an index file, which `Open` replays.
-- A follower's `Finish` of a segment copy writes the new segment's index file the same way. A follower appends the primary's bytes and writes its own index files, and the primary sends only its log bytes.
-- `CompactIfDue` and a follower's `WriteIndexIfDue` write one once the segment has grown past the covered position by the after bytes and by the rewrite ratio times the index file's size. `SetIndexFile` sets both, to 64 MiB and 1.0 by default. After a crash, `Open` replays the segment from the covered position, which is up to that growth.
+- A replica's `Finish` of a segment copy writes the new segment's index file the same way. A replica appends the primary's bytes and writes its own index files, and the primary sends only its log bytes.
+- `CompactIfDue` and a replica's `WriteIndexIfDue` write one once the segment has grown past the covered position by the after bytes and by the rewrite ratio times the index file's size. `SetIndexFile` sets both, to 64 MiB and 1.0 by default. After a crash, `Open` replays the segment from the covered position, which is up to that growth.
 
 An index file after a compaction has no deletions (see [Conditions on a Range](operations.md#conditions-on-a-range)).
 

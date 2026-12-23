@@ -248,9 +248,9 @@ The server reads each value into its reply and keeps one reply buffer of at most
 
 ### Across Two Instances
 
-A primary started with `-synchronous-followers 1` waits for a follower on a second instance before it acknowledges a write, and a primary without the option acknowledges a write once its own commit syncs. The primary and the follower were m9g.medium instances in us-east-2c with a 30 GB gp3 volume each, and an m9g.large load generator wrote 100-byte values from 1, 64, or 256 connections over TLS for 10 seconds. The follower connected over TLS as well, since plain TCP serves loopback only. Each of the five rounds started fresh servers and ran the asynchronous primary at the three connection counts and then the synchronous one, and every cell reports the mean with the minimum and maximum in parentheses. The Ratio column divides the two means of a row, and the last two columns give the median and 99th-percentile latency in milliseconds, asynchronous first.
+A primary started with `-synchronous-replicas 1` waits for a replica on a second instance before it acknowledges a write, and a primary without the option acknowledges a write once its own commit syncs. The primary and the replica were m9g.medium instances in us-east-2c with a 30 GB gp3 volume each, and an m9g.large load generator wrote 100-byte values from 1, 64, or 256 connections over TLS for 10 seconds. The replica connected over TLS as well, since plain TCP serves loopback only. Each of the five rounds started fresh servers and ran the asynchronous primary at the three connection counts and then the synchronous one, and every cell reports the mean with the minimum and maximum in parentheses. The Ratio column divides the two means of a row, and the last two columns give the median and 99th-percentile latency in milliseconds, asynchronous first.
 
-| Connections | Rate without the follower | Rate with it | Ratio | p50, ms | p99, ms |
+| Connections | Rate without the replica | Rate with it | Ratio | p50, ms | p99, ms |
 | --- | --- | --- | --- | --- | --- |
 | 1 | 133 (131 to 134) | 78 (78 to 78) | 0.59 | 7.5 to 12.8 | 7.7 to 13.2 |
 | 64 | 7,928 (7,908 to 7,956) | 4,688 (4,672 to 4,704) | 0.59 | 8.1 to 13.6 | 8.4 to 14.0 |
@@ -260,9 +260,9 @@ Every write succeeded in the 30 runs.
 
 ### In One Process
 
-`TestMeasureSynchronousWrites` in the server's package runs a primary with and without `-synchronous-followers 1` and a follower of it in the same process, over plain TCP on the loopback interface. The runs used an m9g.large instance with 2 processors. Each cell is one run. Each run wrote 100-byte values for 3 seconds from 1, 64, or 256 connections. The disk rows kept both stores on the instance's ext4 file system on a gp3 volume, and the memory rows kept them on tmpfs, where a sync costs nothing.
+`TestMeasureSynchronousWrites` in the server's package runs a primary with and without `-synchronous-replicas 1` and a replica of it in the same process, over plain TCP on the loopback interface. The runs used an m9g.large instance with 2 processors. Each cell is one run. Each run wrote 100-byte values for 3 seconds from 1, 64, or 256 connections. The disk rows kept both stores on the instance's ext4 file system on a gp3 volume, and the memory rows kept them on tmpfs, where a sync costs nothing.
 
-| Store location | Connections | Rate without the follower | Rate with it | Ratio |
+| Store location | Connections | Rate without the replica | Rate with it | Ratio |
 | --- | --- | --- | --- | --- |
 | Disk | 1 | 136 | 79 | 0.58 |
 | Disk | 64 | 8,007 | 3,571 | 0.45 |

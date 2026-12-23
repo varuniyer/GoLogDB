@@ -99,8 +99,8 @@ The languages are the primary languages that GitHub reports for each repository.
 | Write returns the previous value | ✅ | [Protocol](protocol.md), Put Returning Previous, Operation 12, and Delete Returning Previous, Operation 13, the previous value in the OK reply |
 | Put with a time to live | ✅ | [Protocol](protocol.md), Lease, Operation 8, the duration |
 | Expiry instant in the reply | ✅ | [Protocol](protocol.md), Lease, Operation 8, the OK reply |
-| A copy that follows writes | ✅ | [Replication](replication.md), a follower copies the primary's log and may lag it |
-| A write waits for the copy | ✅ | [Replication](replication.md#synchronous-mode), `-synchronous-followers`, which holds each write's reply until that many followers hold the write |
+| A copy that follows writes | ✅ | [Replication](replication.md), a replica copies the primary's log and may lag it |
+| A write waits for the copy | ✅ | [Replication](replication.md#synchronous-mode), `-synchronous-replicas`, which holds each write's reply until that many replicas hold the write |
 
 ## etcd
 

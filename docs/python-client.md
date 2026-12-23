@@ -40,8 +40,8 @@ A refused read set needs the whole function to run again, because the function's
 
 ## Synchronous Writes
 
-A primary that waits for followers answers a write with status 10 or 11 (see [Protocol](protocol.md)). The client raises `TooFewFollowers` for status 10, and the write did not happen. It raises `UnconfirmedWrite` for status 11, and the write is committed, so a caller must not send it again unless the write is idempotent. `UnconfirmedWrite.sequence` is the commit's sequence number. Both are subclasses of `ServerError`.
+A primary that waits for replicas answers a write with status 10 or 11 (see [Protocol](protocol.md)). The client raises `TooFewReplicas` for status 10, and the write did not happen. It raises `UnconfirmedWrite` for status 11, and the write is committed, so a caller must not send it again unless the write is idempotent. `UnconfirmedWrite.sequence` is the commit's sequence number. Both are subclasses of `ServerError`.
 
 ## Tests
 
-`test_gologdb.py` runs the client against the server's binary. `test_synchronous.py` runs a primary with a synchronous follower that stops and continues. `test_read_set.py` runs the read set against a stub server in the test file, which answers the requests that the read set sends, and compares each commit's outcome with a sequential model of the store.
+`test_gologdb.py` runs the client against the server's binary. `test_synchronous.py` runs a primary with a synchronous replica that stops and continues. `test_read_set.py` runs the read set against a stub server in the test file, which answers the requests that the read set sends, and compares each commit's outcome with a sequential model of the store.
