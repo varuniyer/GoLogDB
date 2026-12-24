@@ -111,7 +111,7 @@ func TestVerifyRefusesEveryFlippedBit(t *testing.T) {
 // TestVerifyRefusesADamagedValue flips a bit inside each put's value, which only the value's checksum covers
 // once the record's checksum is made again.
 func TestVerifyRefusesADamagedValue(t *testing.T) {
-	encoded, _ := encodeRecord(1, []change{{key: "k", value: []byte("value"), version: 1}}, 0)
+	encoded := encodeRecord(1, []change{{key: "k", value: []byte("value"), version: 1}}, 0)
 	encoded[bytes.Index(encoded, []byte("value"))] ^= 1
 	chainedChecksum := binary.BigEndian.Uint32(writeHeader(encoded, 0)[8:])
 	log := append(encoded, encodeMarker(chainedChecksum)...)

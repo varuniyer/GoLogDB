@@ -9,8 +9,8 @@ import (
 // FuzzReplayArbitraryPayloads gives the store records whose headers verify and whose payloads are arbitrary.
 // The fuzzer's bytes are a sequence of payloads, each after one byte that holds its length.
 func FuzzReplayArbitraryPayloads(f *testing.F) {
-	put, _ := encodeRecord(1, []change{{key: "k", value: []byte("v"), version: 1}}, 0)
-	remove, _ := encodeRecord(2, []change{{key: "k", isDelete: true}, {key: "l", value: nil, version: 2}}, 0)
+	put := encodeRecord(1, []change{{key: "k", value: []byte("v"), version: 1}}, 0)
+	remove := encodeRecord(2, []change{{key: "k", isDelete: true}, {key: "l", value: nil, version: 2}}, 0)
 	var valid []byte
 	for _, record := range [][]byte{put, remove} {
 		valid = append(append(valid, byte(len(record)-headerBytes)), record[headerBytes:]...)

@@ -81,7 +81,7 @@ func (store *Store) Update(write func(*Transaction) error) error {
 	if err != nil {
 		return err
 	}
-	encoded, offsets := encodeRecord(transaction.sequence, storedChanges, store.chainedChecksum)
+	encoded := encodeRecord(transaction.sequence, storedChanges, store.chainedChecksum)
 	if len(encoded)-headerBytes > math.MaxUint32 {
 		return errors.New("the commit is larger than a record's length can state")
 	}
@@ -104,7 +104,7 @@ func (store *Store) Update(write func(*Transaction) error) error {
 		return err
 	}
 	store.reading.Lock()
-	applyChanges(store.keys, storedChanges, offsets, store.size)
+	applyChanges(store.keys, storedChanges)
 	store.size, store.chainedChecksum, store.sequence = store.size+int64(len(encoded))+headerBytes, chainedChecksum, transaction.sequence
 	store.notify()
 	store.reading.Unlock()

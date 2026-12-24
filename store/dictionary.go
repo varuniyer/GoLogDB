@@ -53,7 +53,7 @@ func (state snapshot) highestDictionary() uint32 {
 }
 
 // dictionary returns the dictionary with a number, which it reads once and keeps.
-func (state snapshot) dictionary(number uint32) (dictionary []byte, err error) {
+func (state snapshot) dictionary(number uint32) ([]byte, error) {
 	if kept, ok := state.store.dictionaries.Load(number); ok {
 		return kept.([]byte), nil
 	}
@@ -62,9 +62,7 @@ func (state snapshot) dictionary(number uint32) (dictionary []byte, err error) {
 	if !found || held.isCompressed {
 		return nil, fmt.Errorf("the store holds no dictionary numbered %d", number)
 	}
-	if dictionary, err = state.appendStored(nil, held); err != nil {
-		return nil, err
-	}
+	dictionary := appendStored(nil, held)
 	state.store.dictionaries.Store(number, dictionary)
 	return dictionary, nil
 }

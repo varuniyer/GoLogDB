@@ -180,7 +180,7 @@ func TestValueConditionOnCompressedKey(t *testing.T) {
 
 // logWithStoredValue returns a log of one commit that holds a compressed put of the given stored bytes under the key "a".
 func logWithStoredValue(stored []byte) []byte {
-	record, _ := encodeRecord(1, []change{{key: "a", storedBytes: stored, version: 1}}, 0)
+	record := encodeRecord(1, []change{{key: "a", storedBytes: stored, version: 1}}, 0)
 	return append(record, encodeMarker(binary.BigEndian.Uint32(record[8:]))...)
 }
 

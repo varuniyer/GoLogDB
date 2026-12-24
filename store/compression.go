@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"slices"
 	"sync"
 )
 
@@ -91,33 +90,29 @@ var storedBuffers = sync.Pool{New: func() any { return new([]byte) }}
 
 var inflaters sync.Pool
 
-// appendStored appends the stored bytes of an item to destination, which it reads from the log. Replay verifies
-// their checksum, and a get takes them as the log holds them.
-func (state snapshot) appendStored(destination []byte, held item) ([]byte, error) {
-	start, size := len(destination), int(held.length)
-	destination = slices.Grow(destination, size)[:start+size]
-	if _, err := state.store.log.ReadAt(destination[start:], held.offset); err != nil {
-		return destination[:start], err
+// appendStored appends the stored bytes of an item to destination. A nil destination gives a new slice,
+// which an empty value leaves distinct from nil.
+func appendStored(destination []byte, held item) []byte {
+	if destination == nil {
+		destination = make([]byte, 0, len(held.logged))
 	}
-	return destination, nil
+	return append(destination, held.logged...)
 }
 
 // appendValue appends the value of a key's item to destination, and inflates a compressed value.
 func (state snapshot) appendValue(destination []byte, key string, held item) ([]byte, error) {
 	if !held.isCompressed {
-		return state.appendStored(destination, held)
+		return appendStored(destination, held), nil
 	}
 	buffer := storedBuffers.Get().(*[]byte)
 	defer storedBuffers.Put(buffer)
-	stored, err := state.appendStored((*buffer)[:0], held)
+	stored := appendStored((*buffer)[:0], held)
 	*buffer = stored
-	if err != nil {
-		return destination, err
-	}
-	damaged := func(why error) error {
-		return fmt.Errorf("the value of %q in segment %d at offset %d is damaged: %w", key, state.store.segment, held.offset, why)
-	}
-	var dictionary []byte
+	damaged := func(why error) error { return fmt.Errorf("the value of %q is damaged: %w", key, why) }
+	var (
+		dictionary []byte
+		err        error
+	)
 	if number := binary.BigEndian.Uint32(stored); number != 0 {
 		if dictionary, err = state.dictionary(number); err != nil {
 			return destination, damaged(err)

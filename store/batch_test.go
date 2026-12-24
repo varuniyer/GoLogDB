@@ -190,50 +190,6 @@ func TestVersionConditionReadsNoValue(t *testing.T) {
 	}
 }
 
-// TestValueConditionReadsOnlyEqualLengths checks the bytes that a value condition reads from the log: none when the
-// key's length differs from the condition's, and the one value when the lengths match.
-func TestValueConditionReadsOnlyEqualLengths(t *testing.T) {
-	memory := newMemoryFileSystem(nil)
-	store, err := openOn(memory, "d")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := commitStep(store, step{changes: []change{{key: "big", value: make([]byte, 1<<20)}, {key: "empty", value: nil}}}); err != nil {
-		t.Fatal(err)
-	}
-	reads := func() int {
-		memory.mutex.Lock()
-		defer memory.mutex.Unlock()
-		return memory.counts["readat"]
-	}
-	for _, testCase := range []struct {
-		key, value string
-		applied    bool
-		read       bool
-	}{
-		{"big", "", false, false},
-		{"big", string(make([]byte, 1<<20)), true, true},
-		{"big", string(make([]byte, 1<<20-1)) + "x", false, true},
-		{"none", "", false, false},
-		{"empty", "", true, true},
-		{"empty", "x", false, false},
-	} {
-		before := reads()
-		if err := store.Update(func(transaction *Transaction) error {
-			applied, err := transaction.Batch([]Condition{{Key: []byte(testCase.key), OnValue: true, Value: []byte(testCase.value)}}, func() error { return nil })
-			if applied != testCase.applied {
-				t.Errorf("the value condition on %q of %d bytes applied is %v, want %v", testCase.key, len(testCase.value), applied, testCase.applied)
-			}
-			return err
-		}); err != nil {
-			t.Fatal(err)
-		}
-		if read := reads() > before; read != testCase.read {
-			t.Errorf("the value condition on %q of %d bytes read the log is %v, want %v", testCase.key, len(testCase.value), read, testCase.read)
-		}
-	}
-}
-
 // TestValueConditionSeesTheCommitsOwnChanges checks that a value condition reads a put and a delete of the same commit.
 func TestValueConditionSeesTheCommitsOwnChanges(t *testing.T) {
 	store, err := openOn(newMemoryFileSystem(nil), "d")

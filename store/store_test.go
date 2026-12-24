@@ -11,10 +11,10 @@ import (
 // twoRecords returns a log of two commits, each with its marker, and the offset where the second
 // commit's record starts.
 func twoRecords() (log []byte, second int) {
-	first, _ := encodeRecord(1, []change{{key: "a", value: []byte("one"), version: 1}, {key: "b", value: []byte("two"), version: 1}}, 0)
+	first := encodeRecord(1, []change{{key: "a", value: []byte("one"), version: 1}, {key: "b", value: []byte("two"), version: 1}}, 0)
 	chainedChecksum := binary.BigEndian.Uint32(first[8:])
 	log = append(first, encodeMarker(chainedChecksum)...)
-	record, _ := encodeRecord(2, []change{{key: "a", isDelete: true}, {key: "c", value: []byte("three"), version: 2}}, chainedChecksum)
+	record := encodeRecord(2, []change{{key: "a", isDelete: true}, {key: "c", value: []byte("three"), version: 2}}, chainedChecksum)
 	return append(append(log, record...), encodeMarker(binary.BigEndian.Uint32(record[8:]))...), len(log)
 }
 
@@ -138,8 +138,8 @@ func TestOpenRefusesALogWithoutASegmentNumber(t *testing.T) {
 }
 
 func TestOpenKeepsTheSegmentWithTheHighestNumber(t *testing.T) {
-	older, _ := encodeRecord(1, []change{{key: "k", value: []byte("old"), version: 1}}, 2)
-	newer, _ := encodeRecord(1, []change{{key: "k", value: []byte("new"), version: 1}}, 10)
+	older := encodeRecord(1, []change{{key: "k", value: []byte("old"), version: 1}}, 2)
+	newer := encodeRecord(1, []change{{key: "k", value: []byte("new"), version: 1}}, 10)
 	memory := newMemoryFileSystem(map[string][]byte{"00000002.log": older, "00000010.log": newer})
 	store, err := openOn(memory, "d")
 	if err != nil {

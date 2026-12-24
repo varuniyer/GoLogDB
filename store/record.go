@@ -50,12 +50,10 @@ func writeHeader(encoded []byte, chainedChecksum uint32) []byte {
 	return encoded
 }
 
-// encodeRecord returns the record of the changes that end at a commit's sequence number and, for each
-// change, its value's offset within the record.
-func encodeRecord(sequence uint64, changes []change, chainedChecksum uint32) ([]byte, []int64) {
+// encodeRecord returns the record of the changes that end at a commit's sequence number.
+func encodeRecord(sequence uint64, changes []change, chainedChecksum uint32) []byte {
 	encoded := binary.BigEndian.AppendUint64(make([]byte, headerBytes, 64), sequence)
-	offsets := make([]int64, len(changes))
-	for i, currentChange := range changes {
+	for _, currentChange := range changes {
 		switch {
 		case currentChange.isDelete:
 			encoded = append(encoded, 1)
@@ -69,12 +67,11 @@ func encodeRecord(sequence uint64, changes []change, chainedChecksum uint32) ([]
 		if !currentChange.isDelete {
 			encoded = binary.BigEndian.AppendUint64(encoded, currentChange.version)
 			encoded = binary.BigEndian.AppendUint32(encoded, uint32(len(currentChange.logged())))
-			offsets[i] = int64(len(encoded))
 			encoded = append(encoded, currentChange.logged()...)
 			encoded = binary.BigEndian.AppendUint32(encoded, valueChecksum(currentChange.key, currentChange.version, currentChange.logged()))
 		}
 	}
-	return writeHeader(encoded, chainedChecksum), offsets
+	return writeHeader(encoded, chainedChecksum)
 }
 
 // encodeMarker returns a record without a payload. A commit is acknowledged only once a marker is
@@ -95,53 +92,52 @@ func lengthPrefixed(payload []byte, at int) (start, end int, whole bool) {
 
 // decodeRecord reverses encodeRecord for a payload, and whole is false for a payload that encodeRecord
 // cannot have written.
-func decodeRecord(payload []byte) (sequence uint64, changes []change, offsets []int64, whole bool) {
+func decodeRecord(payload []byte) (sequence uint64, changes []change, whole bool) {
 	if len(payload) < 8 {
-		return 0, nil, nil, false
+		return 0, nil, false
 	}
 	for at := 8; at < len(payload); {
 		start, end, whole := lengthPrefixed(payload, at+1)
 		if !whole || payload[at] > 2 {
-			return 0, nil, nil, false
+			return 0, nil, false
 		}
 		currentChange := change{key: string(payload[start:end]), isDelete: payload[at] == 1}
 		isCompressed := payload[at] == 2
 		at = end
 		if !currentChange.isDelete {
 			if len(payload)-at < 8 {
-				return 0, nil, nil, false
+				return 0, nil, false
 			}
 			currentChange.version = binary.BigEndian.Uint64(payload[at:])
 			if start, end, whole = lengthPrefixed(payload, at+8); !whole {
-				return 0, nil, nil, false
+				return 0, nil, false
 			}
 			currentChange.value, at = payload[start:end], end+4
 			if isCompressed {
 				if len(currentChange.value) < compressedHeaderBytes {
-					return 0, nil, nil, false
+					return 0, nil, false
 				}
 				currentChange.value, currentChange.storedBytes = nil, payload[start:end]
 			}
 			if at > len(payload) || valueChecksum(currentChange.key, currentChange.version, payload[start:end]) != binary.BigEndian.Uint32(payload[end:]) {
-				return 0, nil, nil, false
+				return 0, nil, false
 			}
 		}
-		changes, offsets = append(changes, currentChange), append(offsets, int64(start)+headerBytes)
+		changes = append(changes, currentChange)
 	}
-	return binary.BigEndian.Uint64(payload), changes, offsets, true
+	return binary.BigEndian.Uint64(payload), changes, true
 }
 
-// A logRecord is one whole record that readRecords verified, with the offsets where it starts and ends. A
+// A logRecord is one whole record that readRecords verified, with the offset where it ends. A
 // marker has no changes. A commit's chained checksum is its checksum, which the record after it continues.
 type logRecord struct {
 	header          [headerBytes]byte
 	payload         []byte
-	start, end      int64
+	end             int64
 	isMarker        bool
 	chainedChecksum uint32
 	sequence        uint64
 	changes         []change
-	offsets         []int64
 }
 
 // A damageError is a bad record that bytes follow, which only damage leaves.
@@ -191,7 +187,7 @@ func readRecords(reader io.Reader, segment, chainedChecksum uint32, size int64, 
 			}
 			return good, err
 		}
-		record.start, record.end = good, good+headerBytes+int64(length)
+		record.end = good + headerBytes + int64(length)
 		if record.end > size {
 			return good, nil
 		}
@@ -203,7 +199,7 @@ func readRecords(reader io.Reader, segment, chainedChecksum uint32, size int64, 
 		record.isMarker = length == 0 && checksum == binary.BigEndian.Uint32(record.header[8:])
 		if !record.isMarker {
 			var whole bool
-			record.sequence, record.changes, record.offsets, whole = decodeRecord(record.payload)
+			record.sequence, record.changes, whole = decodeRecord(record.payload)
 			if checksum != binary.BigEndian.Uint32(record.header[8:]) || !whole {
 				zeros, err := onlyZeros(buffered)
 				if err == nil && !zeros {

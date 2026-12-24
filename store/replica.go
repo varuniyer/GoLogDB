@@ -51,7 +51,7 @@ func (store *Store) AppendLog(chunk []byte) error {
 	}
 	store.reading.Lock()
 	for _, record := range records {
-		applyChanges(store.keys, record.changes, record.offsets, store.size+record.start)
+		applyChanges(store.keys, record.changes)
 	}
 	store.size, store.chainedChecksum, store.sequence = store.size+int64(len(chunk)), chainedChecksum, sequence
 	store.notify()

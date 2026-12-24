@@ -13,8 +13,7 @@ func TestIndexMatchesMap(t *testing.T) {
 	random := rand.New(rand.NewPCG(1, 2))
 	keys := newIndex()
 	type place struct {
-		offset  int64
-		length  uint32
+		length  int
 		version uint64
 	}
 	model := map[string]place{}
@@ -24,12 +23,12 @@ func TestIndexMatchesMap(t *testing.T) {
 			keys.remove(key)
 			delete(model, key)
 		} else {
-			at := place{random.Int64N(1 << 40), random.Uint32N(1 << 10), uint64(step + 1)}
-			keys.set(key, item{offset: at.offset, length: at.length, version: at.version})
+			at := place{random.IntN(1 << 10), uint64(step + 1)}
+			keys.set(key, item{logged: make([]byte, at.length), version: at.version})
 			model[key] = at
 		}
 		expected, present := model[key]
-		if found, held := keys.find(key); held != present || (held && expected != place{found.offset, found.length, found.version}) {
+		if found, held := keys.find(key); held != present || (held && expected != place{len(found.logged), found.version}) {
 			t.Fatalf("step %d: the index holds %v, %v under %s and the model %v, %v", step, found, held, key, expected, present)
 		}
 	}

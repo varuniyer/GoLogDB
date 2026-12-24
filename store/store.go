@@ -167,7 +167,7 @@ func (store *Store) replay(size int64) (good int64, marked bool, err error) {
 				named[binary.BigEndian.Uint32(currentChange.storedBytes)] = true
 			}
 		}
-		applyChanges(store.keys, record.changes, record.offsets, record.start)
+		applyChanges(store.keys, record.changes)
 		if first && store.segment > 0 {
 			// Deletes from before a segment above 0 are unknown, so its first record's sequence is the minimum.
 			store.deleted.minimum = record.sequence
@@ -185,14 +185,15 @@ func (store *Store) replay(size int64) (good int64, marked bool, err error) {
 	return good, marked, err
 }
 
-// applyChanges puts the changes of a record that starts at base in the log into an index.
-func applyChanges(keys *index, changes []change, offsets []int64, base int64) {
-	for i, currentChange := range changes {
+// applyChanges puts the changes of a record into an index.
+func applyChanges(keys *index, changes []change) {
+	for _, currentChange := range changes {
 		if currentChange.isDelete {
 			keys.remove(currentChange.key)
-		} else {
-			keys.set(currentChange.key, item{offset: base + offsets[i], length: uint32(len(currentChange.logged())), version: currentChange.version, isCompressed: currentChange.storedBytes != nil})
+			continue
 		}
+		// The bytes are copied, so the index holds none of the buffer that the record was read into.
+		keys.set(currentChange.key, item{version: currentChange.version, logged: slices.Clone(currentChange.logged()), isCompressed: currentChange.storedBytes != nil})
 	}
 }
 

@@ -49,11 +49,11 @@ A commit compresses its values with the highest-numbered dictionary that the com
 
 ## How a Read Works
 
-The index is a treap ordered by key. It holds one node per key, and a node holds the key, the key's version, and the place of the key's latest value in the segment (see [Limits](limits.md) for its memory). `Open` builds the index from the segment (see [Replay](#replay)).
+The index is a treap ordered by key. It holds one node per key, and a node holds the key, the key's version, and the key's latest value (see [Limits](limits.md) for its memory). `Open` builds the index from the segment (see [Replay](#replay)).
 
-A get walks the index to the key's node and then makes one positioned read of the stored bytes. `AppendValue` makes that read straight into the reply buffer that the server passes it. A key that the store lacks or has deleted leaves the index without a node, so the index answers a get for it.
+A get walks the index to the key's node and takes the value from it. `AppendValue` appends that value to the reply buffer that the server passes it. A key that the store lacks or has deleted leaves the index without a node, so the index answers a get for it.
 
-A scan and a count walk the index in key order from the start of the range. A scan reads the segment for the values of the entries it returns, and [Operations](operations.md#reads) lists the reads that the index answers.
+A scan and a count walk the index in key order from the start of the range. [Operations](operations.md#reads) lists the reads that the index answers.
 
 ## Commits
 

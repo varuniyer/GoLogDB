@@ -95,8 +95,7 @@ func TestAppendLogRefusesWhatItCannotVerify(t *testing.T) {
 	flippedLength := bytes.Clone(records[:cutAt])
 	flippedLength[3] ^= 1
 	record := func(chainedChecksum uint32, key, value string) []byte {
-		encoded, _ := encodeRecord(1, []change{{key: key, value: []byte(value)}}, chainedChecksum)
-		return encoded
+		return encodeRecord(1, []change{{key: key, value: []byte(value)}}, chainedChecksum)
 	}
 	for name, chunk := range map[string][]byte{
 		"a flipped byte":                       flipped,

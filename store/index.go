@@ -5,12 +5,11 @@ import (
 	"math/rand/v2"
 )
 
-// An item is what the store holds under a key. Its stored value is length bytes at offset in the log.
+// An item is what the store holds under a key.
 type item struct {
-	offset       int64
-	length       uint32
-	isCompressed bool
 	version      uint64
+	logged       []byte
+	isCompressed bool
 }
 
 // An indexNode is one key of an index, in a treap.

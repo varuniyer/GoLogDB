@@ -62,7 +62,7 @@ func (transaction *Transaction) Batch(conditions []Condition, write func() error
 			held := false
 			if at, changed := transaction.latest[string(condition.Key)]; changed {
 				held = !transaction.changes[at].isDelete && bytes.Equal(transaction.changes[at].value, condition.Value)
-			} else if candidate, found := transaction.store.find(string(condition.Key)); found && (candidate.isCompressed || int(candidate.length) == len(condition.Value)) {
+			} else if candidate, found := transaction.store.find(string(condition.Key)); found && (candidate.isCompressed || len(candidate.logged) == len(condition.Value)) {
 				value, err := transaction.store.current().appendValue(nil, string(condition.Key), candidate)
 				if err != nil {
 					return false, err

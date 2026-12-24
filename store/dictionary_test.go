@@ -28,11 +28,7 @@ func headerOf(t testing.TB, store *Store, key string) uint32 {
 	if !found || !held.isCompressed {
 		t.Fatalf("%q is not a compressed value", key)
 	}
-	stored, err := store.current().appendStored(nil, held)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return binary.BigEndian.Uint32(stored)
+	return binary.BigEndian.Uint32(held.logged)
 }
 
 func TestADictionaryShrinksTheValuesThatFollowIt(t *testing.T) {
@@ -48,8 +44,8 @@ func TestADictionaryShrinksTheValuesThatFollowIt(t *testing.T) {
 	}
 	before, _ := store.keys.find("before")
 	after, _ := store.keys.find("after")
-	if after.length >= before.length {
-		t.Errorf("a value of %d bytes stores %d bytes without the dictionary and %d with it", len(sample), before.length, after.length)
+	if len(after.logged) >= len(before.logged) {
+		t.Errorf("a value of %d bytes stores %d bytes without the dictionary and %d with it", len(sample), len(before.logged), len(after.logged))
 	}
 	check := func(store *Store, when string) {
 		requireGet(t, store, "before", string(sample), 1)
@@ -86,7 +82,8 @@ func TestACommitUsesTheHighestDictionaryOfTheCommitsBeforeIt(t *testing.T) {
 		if got := headerOf(t, store, key); got != number {
 			t.Errorf("%s names the dictionary %d, not %d", key, got, number)
 		}
-		requireGet(t, store, key, string(jsonLike(5, 400)), store.keys.mustFind(key).version)
+		held, _ := store.find(key)
+		requireGet(t, store, key, string(jsonLike(5, 400)), held.version)
 	}
 	err := store.Update(func(transaction *Transaction) error {
 		if err := transaction.SetCompressionDictionary(12, jsonLike(1, 3000)); err != nil {
@@ -98,11 +95,6 @@ func TestACommitUsesTheHighestDictionaryOfTheCommitsBeforeIt(t *testing.T) {
 	if err != nil || headerOf(t, store, "same") != 9 {
 		t.Errorf("a value in the commit of dictionary 12 names the dictionary %d, %v", headerOf(t, store, "same"), err)
 	}
-}
-
-func (keyIndex *index) mustFind(key string) *indexNode {
-	found, _ := keyIndex.find(key)
-	return found
 }
 
 func TestSetCompressionDictionaryRefusesWhatItCannotStore(t *testing.T) {
