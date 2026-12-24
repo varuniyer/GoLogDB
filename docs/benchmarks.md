@@ -273,8 +273,6 @@ Every write succeeded in the 30 runs.
 
 The median latency at 1 connection rose from 7.4 to 12.7 milliseconds on disk and from 2.1 to 2.2 milliseconds in memory.
 
-The compaction run loaded 64 MiB of 256 KiB values and wrote 1000-byte values from 8 connections while one compaction ran. The 99th-percentile latency of the writes that overlapped the compaction rose from 119 to 279 milliseconds on disk and from 57 to 137 milliseconds in memory (see [Restarts and Compactions](replication.md#restarts-and-compactions)). Between 8 and 16 writes overlapped each compaction.
-
 ## Errors
 
 The go-ycsb runs above let in-flight operations finish (go-ycsb's `finishoperations`) and retry Badger conflicts, and they reported zero errors. Without those two settings, go-ycsb counts errors from two sources. The extended runs recorded 5 failed batch conditions for the `extended` variant at 64 threads.
