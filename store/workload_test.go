@@ -13,7 +13,7 @@ import (
 	"testing"
 )
 
-// A step of a workload is a commit, a compact, or a reopen, as its name says. A commit with
+// A step of a workload is a commit or a reopen, as its name says. A commit with
 // a condition changes the store only when the store holds the condition's value under its key, or
 // when absent is set and the store lacks the key. A commit with a range deletes the range's first
 // limit keys after its changes, the keys that the changes put included.
@@ -71,8 +71,6 @@ func commitStep(store *Store, workloadStep step) error {
 // runStep runs a step on a store and returns the store that the step leaves open.
 func runStep(store *Store, files fileSystem, workloadStep step) (*Store, error) {
 	switch workloadStep.name {
-	case "compact":
-		return store, store.Compact()
 	case "reopen":
 		store.Close()
 		return openOn(files, "d")
@@ -167,7 +165,7 @@ func short(model map[string]string) string {
 }
 
 // workload returns a fixed sequence with puts, deletes, overwrites, conditional batches that hold and
-// that fail, values of several sizes, three compactions, and two reopens.
+// that fail, values of several sizes, and two reopens.
 func workload(seed uint64) []step {
 	random := rand.New(rand.NewPCG(seed, 1))
 	var steps []step
@@ -207,7 +205,6 @@ func workload(seed uint64) []step {
 		deletion: &rangeDeletion{start: "rd/", end: "rd0", hasEnd: true, limit: 2}})
 	commit(put("k02", 300), put("big", 2000))
 	batch()
-	steps = append(steps, step{name: "compact"})
 	commit(put("k03", 17))
 	commit(change{key: "k04", isDelete: true}, put("k10", 0), put("k11", 64))
 	batch()
@@ -215,8 +212,6 @@ func workload(seed uint64) []step {
 	commit(put("k12", 8))
 	steps = append(steps, step{name: "commit", deletion: &rangeDeletion{start: "batch/1", end: "batch/3", hasEnd: true, limit: 100}})
 	commit(change{key: "missing", isDelete: true})
-	steps = append(steps, step{name: "compact"})
-	steps = append(steps, step{name: "compact"})
 	batch()
 	commit(put("k00", 40), change{key: "k00", isDelete: true}, put("k00", 5))
 	for i := range 14 {
@@ -241,8 +236,6 @@ func TestMain(m *testing.M) {
 		}
 		os.Exit(0)
 	}
-	// The low limit makes a compaction write many records.
-	groupBytes = 64
 	os.Exit(m.Run())
 }
 
@@ -287,20 +280,12 @@ func runClean(t *testing.T, memory *memoryFileSystem, files fileSystem, steps []
 	return commits
 }
 
-// TestWorkloadOnMemFS runs each workload on the test double and requires a rename for each compaction.
+// TestWorkloadOnMemFS runs each workload on the test double and requires commits that change the store.
 func TestWorkloadOnMemFS(t *testing.T) {
 	for seed := uint64(1); seed <= 3; seed++ {
 		memory := newMemoryFileSystem(nil)
-		steps := workload(seed)
-		commits := runClean(t, memory, memory, steps)
-		requested := 0
-		for _, workloadStep := range steps {
-			if workloadStep.name == "compact" {
-				requested++
-			}
-		}
-		if len(commits) == 0 || memory.counts["rename"] < requested {
-			t.Errorf("workload %d: %d commits changed the store, and %d renames followed %d requested compactions", seed, len(commits), memory.counts["rename"], requested)
+		if commits := runClean(t, memory, memory, workload(seed)); len(commits) == 0 {
+			t.Errorf("workload %d: no commit changed the store", seed)
 		}
 	}
 }

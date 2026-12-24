@@ -111,7 +111,7 @@ func referenceApply(model map[string]string, payload []byte) bool {
 	return true
 }
 
-// validLog returns the log that the store writes for a workload without compactions.
+// validLog returns the log that the store writes for a workload.
 var validLog = sync.OnceValue(func() []byte {
 	memory := newMemoryFileSystem(nil)
 	store, err := openOn(memory, "d")

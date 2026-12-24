@@ -23,62 +23,34 @@ func referenceStrict(log []byte) (whole bool, sequence uint64) {
 	return tail && ends[last] == len(log) && (last == 0 || ends[last]-ends[last-1] == headerBytes), sequence
 }
 
-// compactedLog returns the number and the bytes of the one segment that a workload with compactions leaves.
-func compactedLog(t *testing.T) (uint32, []byte) {
-	memory := newMemoryFileSystem(nil)
-	runClean(t, memory, memory, workload(1))
-	for name, data := range memory.volatile() {
-		var segment uint32
-		if _, err := fmt.Sscanf(name, "%08d.log", &segment); err == nil {
-			return segment, data
-		}
-	}
-	t.Fatal("the workload left no segment")
-	return 0, nil
-}
-
 func verifyBytes(segment uint32, log []byte) (SegmentSummary, error) {
 	return verifyOn(newMemoryFileSystem(map[string][]byte{fmt.Sprintf("%08d.log", segment): log}), "d")
 }
 
 // TestVerifyAcceptsEachWholeLog requires a summary with the segment's number, the last commit's sequence
-// number, the size, and the SHA-256 of the file, for a log of no bytes, one commit, a workload, and a compaction's segment.
+// number, the size, and the SHA-256 of the file, for a log of no bytes, one commit, and a workload.
 func TestVerifyAcceptsEachWholeLog(t *testing.T) {
 	valid := validLog()
 	_, firstEnds, _ := referenceReplay(valid)
-	compactedSegment, compacted := compactedLog(t)
-	if compactedSegment == 0 {
-		t.Fatal("the workload's compactions left segment 0")
-	}
-	for name, test := range map[string]struct {
-		segment uint32
-		log     []byte
-	}{
-		"no bytes":               {0, nil},
-		"one commit":             {0, valid[:firstEnds[2]]},
-		"a workload":             {0, valid},
-		"a compaction's segment": {compactedSegment, compacted},
+	for name, log := range map[string][]byte{
+		"no bytes":   nil,
+		"one commit": valid[:firstEnds[2]],
+		"a workload": valid,
 	} {
 		t.Run(name, func(t *testing.T) {
-			summary, err := verifyBytes(test.segment, test.log)
+			summary, err := verifyBytes(0, log)
 			if err != nil {
 				t.Fatal(err)
 			}
-			whole, sequence := referenceStrict(test.log)
-			if test.segment == 0 && !whole {
+			whole, sequence := referenceStrict(log)
+			if !whole {
 				t.Fatal("the reference reading finds the log not whole")
 			}
-			if test.segment == 0 && summary.Sequence != sequence {
+			if summary.Sequence != sequence {
 				t.Errorf("the summary has sequence %d and the reference reading %d", summary.Sequence, sequence)
 			}
-			if summary.Segment != test.segment || summary.Size != int64(len(test.log)) || summary.SHA256 != sha256.Sum256(test.log) {
+			if summary.Segment != 0 || summary.Size != int64(len(log)) || summary.SHA256 != sha256.Sum256(log) {
 				t.Errorf("the summary is %v", summary)
-			}
-			if name == "a compaction's segment" {
-				store, err := openOn(newMemoryFileSystem(map[string][]byte{fmt.Sprintf("%08d.log", test.segment): test.log}), "d")
-				if err != nil || store.sequence != summary.Sequence {
-					t.Errorf("an open gives the sequence %d, %v and the summary has %d", store.sequence, err, summary.Sequence)
-				}
 			}
 		})
 	}

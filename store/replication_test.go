@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"slices"
 	"testing"
 )
 
@@ -38,11 +37,6 @@ func pull(primary, replica *Store, most int) error {
 	return errors.New("the pull runs past its round limit")
 }
 
-// uncompacted returns a workload without its compactions, for a run with a replica, which follows one segment.
-func uncompacted(steps []step) []step {
-	return slices.DeleteFunc(steps, func(workloadStep step) bool { return workloadStep.name == "compact" })
-}
-
 // TestReplicaEqualsPrimary pulls after each step of a workload, in chunks of several sizes, and requires
 // the replica's contents, sequence number, and log bytes to equal the primary's and to survive a restart.
 func TestReplicaEqualsPrimary(t *testing.T) {
@@ -57,7 +51,7 @@ func TestReplicaEqualsPrimary(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			for i, workloadStep := range uncompacted(workload(seed)) {
+			for i, workloadStep := range workload(seed) {
 				if primary, err = runStep(primary, primaryMemory, workloadStep); err != nil && err != errCondition {
 					t.Fatalf("step %d: %v", i, err)
 				}

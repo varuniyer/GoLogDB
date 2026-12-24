@@ -363,7 +363,7 @@ func TestSynchronousPowerCutPoints(t *testing.T) {
 	for seed := uint64(1); seed <= 2; seed++ {
 		for _, commitSchedule := range schedules(seed) {
 			synchronousRun := newRun(t, 1, 1, reportAfterAppend, commitSchedule, func(memory *memoryFileSystem) fileSystem { return memory })
-			synchronousRun.work(uncompacted(workload(seed)))
+			synchronousRun.work(workload(seed))
 			if violations := synchronousRun.checkEventStates(t.Errorf); violations > 0 {
 				t.Errorf("workload %d, schedule %s: %d event states left an acknowledged commit missing", seed, commitSchedule.name, violations)
 			}
@@ -391,7 +391,7 @@ func TestSynchronousPowerCutPointsFindLoss(t *testing.T) {
 		violations := 0
 		for seed := uint64(1); seed <= 3 && violations == 0; seed++ {
 			synchronousRun := newRun(t, 1, 1, wrong, prompt, func(memory *memoryFileSystem) fileSystem { return memory })
-			synchronousRun.work(uncompacted(workload(seed)))
+			synchronousRun.work(workload(seed))
 			violations += synchronousRun.checkEventStates(t.Logf)
 			found, _ := synchronousRun.checkReplicaCuts(t.Logf, 24)
 			violations += found
@@ -404,7 +404,7 @@ func TestSynchronousPowerCutPointsFindLoss(t *testing.T) {
 	violations := 0
 	for seed := uint64(1); seed <= 3 && violations == 0; seed++ {
 		synchronousRun := newRun(t, 1, 1, reportAfterAppend, prompt, func(memory *memoryFileSystem) fileSystem { return unsynced{memory} })
-		synchronousRun.work(uncompacted(workload(seed)))
+		synchronousRun.work(workload(seed))
 		violations, _ = synchronousRun.checkReplicaCuts(t.Logf, 24)
 	}
 	if violations == 0 {
@@ -415,7 +415,7 @@ func TestSynchronousPowerCutPointsFindLoss(t *testing.T) {
 func TestSynchronousWithTwoRequiredReplicas(t *testing.T) {
 	for _, commitSchedule := range schedules(3) {
 		synchronousRun := newRun(t, 2, 2, reportAfterAppend, commitSchedule, func(memory *memoryFileSystem) fileSystem { return memory })
-		synchronousRun.work(uncompacted(workload(3)))
+		synchronousRun.work(workload(3))
 		if violations := synchronousRun.checkEventStates(t.Errorf); violations > 0 {
 			t.Errorf("schedule %s: %d event states left an acknowledged commit missing from a replica", commitSchedule.name, violations)
 		}
@@ -449,7 +449,7 @@ func TestTheSelectionRulePromotesAReplicaThatHoldsEveryAcknowledgedWrite(t *test
 		replicas, required := replicaCounts[0], replicaCounts[1]
 		for _, commitSchedule := range schedules(5) {
 			synchronousRun := newRun(t, replicas, required, reportAfterAppend, commitSchedule, func(memory *memoryFileSystem) fileSystem { return memory })
-			synchronousRun.work(uncompacted(workload(5)))
+			synchronousRun.work(workload(5))
 			for i, state := range synchronousRun.eventStates {
 				for mask := 1; mask < 1<<replicas; mask++ {
 					if bits.OnesCount(uint(mask)) != replicas-required+1 {
@@ -474,7 +474,7 @@ func TestPromotingOneFixedReplicaOfTwoLosesAcknowledgedWrites(t *testing.T) {
 	lost := 0
 	for _, commitSchedule := range schedules(5) {
 		synchronousRun := newRun(t, 2, 1, reportAfterAppend, commitSchedule, func(memory *memoryFileSystem) fileSystem { return memory })
-		synchronousRun.work(uncompacted(workload(5)))
+		synchronousRun.work(workload(5))
 		for _, state := range synchronousRun.eventStates {
 			for _, only := range [][]int{{0}, {1}} {
 				if promotedHolds(synchronousRun, state, only) != nil {

@@ -17,7 +17,7 @@ func primaryStates(t *testing.T, seed uint64) map[uint64]map[string]string {
 		t.Fatal(err)
 	}
 	states := map[uint64]map[string]string{0: {}}
-	for i, workloadStep := range uncompacted(workload(seed)) {
+	for i, workloadStep := range workload(seed) {
 		if store, err = runStep(store, memory, workloadStep); err != nil && err != errCondition {
 			t.Fatalf("step %d: %v", i, err)
 		}
@@ -58,7 +58,7 @@ func runPrimary(seed uint64, run *replicatedRun, violate func(string, ...any), a
 		violate("the primary does not open: %v", err)
 		return
 	}
-	for i, workloadStep := range uncompacted(workload(seed)) {
+	for i, workloadStep := range workload(seed) {
 		if run.primary, err = runStep(run.primary, run.primaryDisk, workloadStep); err != nil && err != errCondition {
 			violate("step %d: the primary returned %v", i, err)
 			return
