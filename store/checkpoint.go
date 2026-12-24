@@ -11,6 +11,9 @@ import (
 
 const treeName = "data.btree"
 
+// temporaryTreeName is the name under which a copy or a backup writes a tree before it takes treeName.
+const temporaryTreeName = treeName + ".tmp"
+
 var rootMagic = [4]byte{'G', 'L', 'B', '3'}
 
 // A rootRecord is a checkpoint: the tree's root page, the pages of the file that it covers, and the first page of its
@@ -48,10 +51,15 @@ func readRoot(pages *pager) (root rootRecord, found bool, err error) {
 	return root, found, nil
 }
 
-func writeRoot(pages *pager, root rootRecord) error {
-	number := uint32(root.Generation % 2)
+func rootPage(root rootRecord) (number uint32, page []byte) {
+	number = uint32(root.Generation % 2)
 	data, _ := binary.Append(nil, binary.BigEndian, root)
-	if _, err := pages.file.WriteAt(encodePage(number, pageLink{}, data), int64(number)*int64(pageBytes)); err != nil {
+	return number, encodePage(number, pageLink{}, data)
+}
+
+func writeRoot(pages *pager, root rootRecord) error {
+	number, page := rootPage(root)
+	if _, err := pages.file.WriteAt(page, int64(number)*int64(pageBytes)); err != nil {
 		return err
 	}
 	return pages.file.Sync()
@@ -103,6 +111,19 @@ func (store *Store) freeze(segment uint32) {
 	store.reading.Unlock()
 }
 
+// beingCopied reports whether a copy of the checkpoint is being read. Free pages, value files, and old segments
+// must stay as they are meanwhile.
+func (store *Store) beingCopied() bool {
+	store.holding.Lock()
+	defer store.holding.Unlock()
+	for retention := range store.retentions {
+		if retention.root != nil {
+			return true
+		}
+	}
+	return false
+}
+
 // merge writes the frozen changes into a new tree beside the present one, publishes it, and trims the log. The caller
 // holds checkpointing. A failed write leaves the changes frozen for a later attempt, and a failed sync stops the store.
 func (store *Store) merge() (err error) {
@@ -117,7 +138,7 @@ func (store *Store) merge() (err error) {
 	if err := store.reclaim(); err != nil {
 		return err
 	}
-	next := &rewriter{pages: store.pages, free: slices.Clone(store.free), pageCount: store.root.Pages,
+	next := &rewriter{pages: store.pages, free: slices.Clone(store.free), pageCount: store.root.Pages, reuse: !store.beingCopied(),
 		writer: valueWriter{pages: store.pages}, deadBytes: map[uint64]uint64{}}
 	published := false
 	defer func() {
@@ -272,10 +293,10 @@ func (store *Store) merge() (err error) {
 	if len(next.retired) > 0 {
 		store.retired = append(store.retired, retiredPages{root.Generation, next.retired})
 	}
-	if err := store.reclaim(); err != nil {
+	if err := store.reclaim(); err != nil || store.beingCopied() {
 		return err
 	}
-	// The segments that neither the checkpoint nor the retained bytes need are removed.
+	// Each reader of the log starts at keep or after it.
 	segments, err := logSegments(store.files, store.directory)
 	if err != nil {
 		return err
@@ -299,6 +320,13 @@ func (store *Store) merge() (err error) {
 		}
 		keep = segment
 	}
+	store.holding.Lock()
+	for retention := range store.retentions {
+		if retention.segment != nil {
+			keep = min(keep, *retention.segment)
+		}
+	}
+	store.holding.Unlock()
 	for _, segment := range segments {
 		if segment < keep {
 			if err := store.files.Remove(store.path(segment)); err != nil {
@@ -321,7 +349,8 @@ type retiredValues struct {
 	files      []uint64
 }
 
-// reclaim frees the retired pages that every read has left, and removes the retired value files. The caller holds checkpointing.
+// reclaim frees the retired pages that every read has left, and removes the retired value files unless a
+// copy of a checkpoint may still read one. The caller holds checkpointing.
 func (store *Store) reclaim() error {
 	// Every read of the store reaches a generation at or above the lowest that is pinned.
 	store.holding.Lock()
@@ -334,7 +363,7 @@ func (store *Store) reclaim() error {
 		store.free = append(store.free, store.retired[0].pages...)
 		store.retired = store.retired[1:]
 	}
-	for len(store.retiredFiles) > 0 && store.retiredFiles[0].generation <= oldest {
+	for len(store.retiredFiles) > 0 && store.retiredFiles[0].generation <= oldest && !store.beingCopied() {
 		for _, number := range store.retiredFiles[0].files {
 			store.pages.mutex.Lock()
 			if opened, held := store.pages.openValueFiles[number]; held {

@@ -26,7 +26,7 @@ var DefaultOptions = Options{CacheBytes: 512 << 20, CheckpointBytes: 128 << 20, 
 
 // A Store is one directory's tree and log. Goroutines lock viewing, checkpointing, writing, reading, and holding in that order.
 // checkpointing guards the free pages, value files, what is retired, and the frozen checkpoint. writing guards commits,
-// reading guards root, delta, frozen, and the log's place, and holding guards pinned. failed stops commits.
+// reading guards root, delta, frozen, and the log's place, and holding guards retentions and pinned. failed stops commits.
 type Store struct {
 	viewing                sync.RWMutex
 	checkpointing, writing sync.Mutex
@@ -55,6 +55,7 @@ type Store struct {
 	compression            *compression
 	dictionaries           sync.Map
 	holding                sync.Mutex
+	retentions             map[*Retention]bool
 	pinned                 map[uint64]int
 	lock                   *os.File
 }
@@ -82,7 +83,7 @@ func Open(directory string, options ...Options) (*Store, error) {
 }
 
 func openOn(files fileSystem, directory string, options ...Options) (*Store, error) {
-	store := &Store{directory: directory, files: files, options: DefaultOptions, changed: make(chan struct{}), pinned: map[uint64]int{}}
+	store := &Store{directory: directory, files: files, options: DefaultOptions, changed: make(chan struct{}), retentions: map[*Retention]bool{}, pinned: map[uint64]int{}}
 	if len(options) > 0 {
 		store.options = options[0]
 	}
@@ -206,6 +207,16 @@ func (store *Store) load() (err error) {
 		return err
 	}
 	if len(following) == 0 {
+		// A replica's copy of a checkpoint leaves older segments, which end before the checkpoint's segment.
+		// Their removal is durable before the checkpoint's segment exists, so a later open reads none of them.
+		for _, segment := range segments {
+			if err := store.files.Remove(store.path(segment)); err != nil {
+				return err
+			}
+		}
+		if err := store.files.SyncDirectory(store.directory); err != nil {
+			return err
+		}
 		following = []uint32{root.Segment}
 	}
 	// named collects the dictionaries that compressed values name.

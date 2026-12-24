@@ -10,14 +10,15 @@ import (
 )
 
 // These are the states of a ReadLog answer. LogData holds records, or none for a position that equals
-// the log's size. LogTrimmed says that the log has trimmed the segment asked for. LogDiverged says that the position belongs to another history than this log.
+// the log's size. LogTrimmed says that the log has trimmed the segment asked for, whose changes a
+// checkpoint holds. LogDiverged says that the position belongs to another history than this log.
 const (
 	LogData = iota
 	LogTrimmed
 	LogDiverged
 )
 
-// A LogRead is the answer of ReadLog, with the segment that Data belongs to, that segment's size, and the
+// A LogRead is the answer of ReadLog or of Retention.ReadCheckpoint, with the segment that Data belongs to, that segment's size, and the
 // sequence number that the store held when it answered. Data holds whole records that end at or below Size.
 type LogRead struct {
 	State    byte
@@ -45,7 +46,7 @@ func (store *Store) notify() {
 	store.changed = make(chan struct{})
 }
 
-// Changed returns a channel that closes when the log next grows or a segment starts.
+// Changed returns a channel that closes when the log next grows, a segment starts, or a copy of a checkpoint finishes.
 func (store *Store) Changed() <-chan struct{} {
 	store.reading.RLock()
 	defer store.reading.RUnlock()

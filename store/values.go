@@ -84,6 +84,13 @@ func (pages *pager) openValueFile(number uint64) (file, error) {
 	return opened, nil
 }
 
+// valueFilesOf returns the value files that a root names.
+func (pages *pager) valueFilesOf(root rootRecord) (valueFiles []valueFile, err error) {
+	defer guard(&err)
+	_, valueFiles, _ = pages.readMeta(root)
+	return valueFiles, nil
+}
+
 func (pages *pager) close() error {
 	pages.mutex.Lock()
 	defer pages.mutex.Unlock()

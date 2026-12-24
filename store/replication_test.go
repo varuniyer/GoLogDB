@@ -8,9 +8,11 @@ import (
 	"testing"
 )
 
-// pull copies what the primary holds into the replica through ReadLog and AppendLog in chunks of at most
-// most bytes.
+// pull copies what the primary holds into the replica through ReadLog and AppendLog in chunks of up to most
+// bytes, and through a copy of the checkpoint when the primary trimmed the log that the replica needs.
 func pull(primary, replica *Store, most int) error {
+	retention := primary.Retain()
+	defer retention.Release()
 	for range 100000 {
 		position, err := replica.LogPosition()
 		if err != nil {
@@ -24,7 +26,9 @@ func pull(primary, replica *Store, most int) error {
 		case LogDiverged:
 			return errors.New("the replica's log belongs to another history than the primary's")
 		case LogTrimmed:
-			return errors.New("the primary trimmed the log that the replica needs")
+			if err := copyCheckpoint(retention, replica, most); err != nil {
+				return err
+			}
 		default:
 			if read.AtEnd(position.Segment) {
 				return nil
@@ -35,6 +39,29 @@ func pull(primary, replica *Store, most int) error {
 		}
 	}
 	return errors.New("the pull runs past its round limit")
+}
+
+func copyCheckpoint(retention *Retention, replica *Store, most int) error {
+	checkpointCopy, err := replica.BeginCheckpointCopy()
+	if err != nil {
+		return err
+	}
+	for {
+		part, err := retention.ReadCheckpoint(checkpointCopy.Size(), max(most, 200))
+		if err == nil && len(part.Data) == 0 {
+			err = errors.New("the image of the checkpoint ends early")
+		}
+		if err == nil {
+			err = checkpointCopy.Append(part.Data)
+		}
+		if err != nil {
+			checkpointCopy.Abort()
+			return err
+		}
+		if checkpointCopy.Size() >= part.Size {
+			return checkpointCopy.Finish()
+		}
+	}
 }
 
 // TestReplicaEqualsPrimary pulls after each step of a workload, in chunks of several sizes, and requires
@@ -149,5 +176,66 @@ func TestAppendLogWritesOneRecordPerSync(t *testing.T) {
 	}
 	if replicaMemory.counts["write"]-writes != 6 || replicaMemory.counts["sync"]-syncs != 6 {
 		t.Fatalf("five commits took %d writes and %d syncs, and the test expects six of each", replicaMemory.counts["write"]-writes, replicaMemory.counts["sync"]-syncs)
+	}
+}
+
+// TestCheckpointCopy requires that only a complete copy, at the store's sequence or past it, replaces the store.
+func TestCheckpointCopy(t *testing.T) {
+	primaryMemory, replicaMemory := newMemoryFileSystem(nil), newMemoryFileSystem(nil)
+	primary, _ := openOn(primaryMemory, "d", Options{CacheBytes: 1 << 20, CheckpointBytes: 1 << 30})
+	replica, _ := openOn(replicaMemory, "f")
+	for i := range 20 {
+		commitStep(primary, step{changes: []change{{key: fmt.Sprint("k", i), value: make([]byte, 200)}}})
+	}
+	pull(primary, replica, 1<<20)
+	commitStep(primary, step{changes: []change{{key: "more", value: []byte("x")}}})
+	if err := primary.Checkpoint(); err != nil {
+		t.Fatal(err)
+	}
+	read, _ := primary.ReadLog(0, 0, nil, 1<<20)
+	if read.State != LogTrimmed {
+		t.Fatalf("the old segment answers state %d", read.State)
+	}
+	retention := primary.Retain()
+	defer retention.Release()
+	part, err := retention.ReadCheckpoint(0, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := retention.ReadCheckpoint(part.Size+1, 100); err == nil {
+		t.Error("a read past the end of the image returned no error")
+	}
+	checkpointCopy, err := replica.BeginCheckpointCopy()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := checkpointCopy.Append(part.Data); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkpointCopy.Finish(); err == nil {
+		t.Fatal("Finish took an incomplete copy")
+	}
+	if _, held := replicaMemory.volatile()[temporaryTreeName]; held {
+		t.Fatal("the refused copy left the temporary file")
+	}
+	if got, _ := contents(replica); len(got) != 20 || replica.segment != 0 {
+		t.Fatal("an incomplete copy changed the replica")
+	}
+	if err := copyCheckpoint(retention, replica, 500); err != nil {
+		t.Fatal(err)
+	}
+	names := replicaMemory.volatile()
+	if _, held := names["00000000.log"]; held || len(names) != 2 || replica.segment != 1 {
+		t.Fatalf("after the copy the replica's files are %d and its segment is %d", len(names), replica.segment)
+	}
+	if got, _ := contents(replica); len(got) != 21 || replica.sequence != 21 {
+		t.Fatalf("after the copy the replica holds %d keys at sequence %d", len(got), replica.sequence)
+	}
+	commitStep(replica, step{changes: []change{{key: "own", value: []byte("x")}}})
+	if err := copyCheckpoint(retention, replica, 500); err == nil {
+		t.Fatal("a copy behind the store's commits replaced it")
+	}
+	if got, _ := contents(replica); len(got) != 22 {
+		t.Fatalf("the refused copy left %d keys", len(got))
 	}
 }

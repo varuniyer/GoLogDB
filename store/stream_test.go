@@ -67,6 +67,32 @@ func TestReadLogStates(t *testing.T) {
 	}
 }
 
+// TestARetentionKeepsTheLogThatAReplicaReads checkpoints a store, whose LogRetainBytes is 0,
+// while a retention names a segment.
+func TestARetentionKeepsTheLogThatAReplicaReads(t *testing.T) {
+	memory := newMemoryFileSystem(nil)
+	store, _ := openOn(memory, "d", Options{CacheBytes: 1 << 20, CheckpointBytes: 1 << 30})
+	retention := store.Retain()
+	put(t, store, "a", []byte("v"))
+	retention.KeepSegments(0)
+	for range 2 {
+		if err := store.Checkpoint(); err != nil {
+			t.Fatal(err)
+		}
+		put(t, store, "a", []byte("v"))
+	}
+	if got, _ := store.ReadLog(0, 0, nil, 1<<20); got.State != LogData || got.Segment != 0 {
+		t.Fatalf("the held segment answers state %d", got.State)
+	}
+	retention.Release()
+	if err := store.Checkpoint(); err != nil {
+		t.Fatal(err)
+	}
+	if files := memory.volatile(); len(files) != 2 {
+		t.Fatalf("after the release the directory holds %d files", len(files))
+	}
+}
+
 // TestReadLogCutsAtWholeRecords reads in chunks that are smaller than each record and in chunks that end
 // inside one, and requires each chunk to hold whole records and the chunks to add up to the log.
 func TestReadLogCutsAtWholeRecords(t *testing.T) {
@@ -131,7 +157,7 @@ func TestReadLogStopsAtTheCommittedSize(t *testing.T) {
 	}
 }
 
-// TestChangedWakesAWaiter requires that a commit, a checkpoint, and an appended chunk each close the
+// TestChangedWakesAWaiter requires that a commit, a checkpoint, an appended chunk, and a checkpoint copy each close the
 // channel that Changed returned before them.
 func TestChangedWakesAWaiter(t *testing.T) {
 	primaryMemory, replicaMemory := newMemoryFileSystem(nil), newMemoryFileSystem(nil)
@@ -154,6 +180,12 @@ func TestChangedWakesAWaiter(t *testing.T) {
 		{"an appended chunk", replica, func() { pull(primary, replica, 1<<20) }},
 		{"a checkpoint", primary, func() { primary.Checkpoint() }},
 		{"a new segment", replica, func() { pull(primary, replica, 1<<20) }},
+		{"a copy of a checkpoint", replica, func() {
+			primary.options.LogRetainBytes = 0
+			put(t, primary, "b", []byte("2"))
+			primary.Checkpoint()
+			pull(primary, replica, 1<<20)
+		}},
 	} {
 		waiting := event.store.Changed()
 		if closed(waiting) {

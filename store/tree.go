@@ -322,19 +322,20 @@ func (pages *pager) walk(root pageLink, low, high string, bounded, reverse bool,
 	return true
 }
 
-// A rewriter builds the next tree beside the present one, with pages from free and then past
-// pageCount. retired collects the pages that the next tree drops, and deadBytes counts, per value
+// A rewriter builds the next tree beside the present one, with pages from free while reuse is set and past
+// pageCount otherwise. retired collects the pages that the next tree drops, and deadBytes counts, per value
 // file, the bytes of the records it drops.
 type rewriter struct {
 	pages         *pager
 	free, retired []uint32
 	pageCount     uint32
+	reuse         bool
 	writer        valueWriter
 	deadBytes     map[uint64]uint64
 }
 
 func (next *rewriter) allocate() uint32 {
-	if len(next.free) > 0 {
+	if next.reuse && len(next.free) > 0 {
 		number := next.free[len(next.free)-1]
 		next.free = next.free[:len(next.free)-1]
 		return number
