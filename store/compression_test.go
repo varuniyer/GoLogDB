@@ -6,7 +6,6 @@ import (
 	"encoding/binary"
 	"fmt"
 	"math/rand/v2"
-	"strings"
 	"testing"
 )
 
@@ -177,37 +176,6 @@ func TestValueConditionOnCompressedKey(t *testing.T) {
 	if !try("a", value) || try("a", value[1:]) || try("a", append(bytes.Clone(value), 'x')) || !try("raw", []byte("x")) || try("raw", []byte("y")) {
 		t.Error("a value condition disagrees with the stored values")
 	}
-}
-
-// TestCompressedValueBitFlips flips each bit of one compressed value in turn. A get must return only an error each time,
-// and the neighbors must still read.
-func TestCompressedValueBitFlips(t *testing.T) {
-	store, memory := compressedStore(t, 1, 5)
-	value := compressible(1500)
-	put(t, store, "a", []byte("neighbor"))
-	put(t, store, "b", value)
-	put(t, store, "c", []byte("neighbor"))
-	held, _ := store.find("b")
-	if !held.isCompressed {
-		t.Fatal("the value was stored raw")
-	}
-	for offset := held.offset; offset < held.offset+int64(held.length)+4; offset++ {
-		for bit := range 8 {
-			memory.mutex.Lock()
-			memory.names["00000000.log"].data[offset] ^= 1 << bit
-			memory.mutex.Unlock()
-			got, _, _, err := getFrom(store, "b")
-			if err == nil || !strings.Contains(err.Error(), "damaged") {
-				t.Fatalf("flipping bit %d of byte %d of the stored value gave %d bytes and the error %v", bit, offset-held.offset, len(got), err)
-			}
-			memory.mutex.Lock()
-			memory.names["00000000.log"].data[offset] ^= 1 << bit
-			memory.mutex.Unlock()
-		}
-	}
-	requireGet(t, store, "b", string(value), 2)
-	requireGet(t, store, "a", "neighbor", 1)
-	requireGet(t, store, "c", "neighbor", 3)
 }
 
 // logWithStoredValue returns a log of one commit that holds a compressed put of the given stored bytes under the key "a".

@@ -37,7 +37,7 @@ A compressed put is the byte 2 and the fields of a put, with the stored bytes of
 
 A delete is the byte 1, the key's length in 4 bytes, and the key.
 
-The checksum after a value lets a read verify one value with one positioned read of the file, without the rest of its record. The checksum covers the key, the version, and the value as stored, so a read returns a value only for the key and the version that the index holds for it, and a verification needs no inflation. A value that inflates past 64 MiB is a damaged record.
+The checksum after a value covers the key, the version, and the stored bytes, and replay verifies it. A value that inflates past 64 MiB is a damaged record.
 
 ## Dictionaries
 
@@ -45,13 +45,13 @@ A dictionary is bytes that deflate treats as text that came before a value, so a
 
 A commit compresses its values with the highest-numbered dictionary that the commits before it stored, and with none while the store holds none. A commit that stores a dictionary compresses its own values with the earlier one. A read finds the dictionary that a compressed put names by that put's number, through the index, and reads it once. A value keeps the dictionary that compressed it until a later put replaces the value.
 
-`Open` returns the damage error for a log that holds a compressed put that names a dictionary absent from the log. A read of a value whose dictionary is damaged returns the damaged-value error. The store keeps the keys that start with a zero byte for its own records.
+`Open` returns the damage error for a log that holds a compressed put that names a dictionary absent from the log. The store keeps the keys that start with a zero byte for its own records.
 
 ## How a Read Works
 
 The index is a treap ordered by key. It holds one node per key, and a node holds the key, the key's version, and the place of the key's latest value in the segment (see [Limits](limits.md) for its memory). `Open` builds the index from the segment (see [Replay](#replay)).
 
-A get walks the index to the key's node and then makes the positioned read of the previous section. `AppendValue` makes that read straight into the reply buffer that the server passes it. A key that the store lacks or has deleted leaves the index without a node, so the index answers a get for it.
+A get walks the index to the key's node and then makes one positioned read of the stored bytes. `AppendValue` makes that read straight into the reply buffer that the server passes it. A key that the store lacks or has deleted leaves the index without a node, so the index answers a get for it.
 
 A scan and a count walk the index in key order from the start of the range. A scan reads the segment for the values of the entries it returns, and [Operations](operations.md#reads) lists the reads that the index answers.
 

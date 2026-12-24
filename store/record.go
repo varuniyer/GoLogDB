@@ -34,7 +34,7 @@ func (currentChange change) logged() []byte {
 }
 
 // valueChecksum returns the checksum that a put carries after its value. It covers the key, the
-// version, and the value, so a read verifies what it returns from the index and one read of the file.
+// version, and the value.
 func valueChecksum(key string, version uint64, value []byte) uint32 {
 	covered := binary.BigEndian.AppendUint64([]byte(key), version)
 	return crc32.Update(crc32.Checksum(covered, castagnoli), castagnoli, value)

@@ -91,28 +91,25 @@ var storedBuffers = sync.Pool{New: func() any { return new([]byte) }}
 
 var inflaters sync.Pool
 
-// appendStored appends to destination the stored bytes of a key's item, which it reads from the log and verifies
-// against the checksum that follows them. A nil destination gives a new slice, which an empty value leaves distinct from nil.
-func (state snapshot) appendStored(destination []byte, key string, held item) ([]byte, error) {
-	start, size := len(destination), int(held.length)+4
+// appendStored appends the stored bytes of an item to destination, which it reads from the log. Replay verifies
+// their checksum, and a get takes them as the log holds them.
+func (state snapshot) appendStored(destination []byte, held item) ([]byte, error) {
+	start, size := len(destination), int(held.length)
 	destination = slices.Grow(destination, size)[:start+size]
 	if _, err := state.store.log.ReadAt(destination[start:], held.offset); err != nil {
 		return destination[:start], err
 	}
-	if valueChecksum(key, held.version, destination[start:start+int(held.length)]) != binary.BigEndian.Uint32(destination[start+int(held.length):]) {
-		return destination[:start], fmt.Errorf("the value of %q in segment %d at offset %d is damaged", key, state.store.segment, held.offset)
-	}
-	return destination[:start+int(held.length)], nil
+	return destination, nil
 }
 
 // appendValue appends the value of a key's item to destination, and inflates a compressed value.
 func (state snapshot) appendValue(destination []byte, key string, held item) ([]byte, error) {
 	if !held.isCompressed {
-		return state.appendStored(destination, key, held)
+		return state.appendStored(destination, held)
 	}
 	buffer := storedBuffers.Get().(*[]byte)
 	defer storedBuffers.Put(buffer)
-	stored, err := state.appendStored((*buffer)[:0], key, held)
+	stored, err := state.appendStored((*buffer)[:0], held)
 	*buffer = stored
 	if err != nil {
 		return destination, err

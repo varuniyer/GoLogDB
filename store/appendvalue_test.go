@@ -6,8 +6,7 @@ import (
 )
 
 // TestAppendValueMatchesGet appends a key's value to a prefix and requires the bytes that Get
-// returns after it, leaves the prefix alone for an absent key, for a version that the caller holds,
-// and for a damaged value, and returns the error of the damaged value.
+// returns after it, and leaves the prefix alone for an absent key and for a version that the caller holds.
 func TestAppendValueMatchesGet(t *testing.T) {
 	memory := newMemoryFileSystem(nil)
 	store, err := openOn(memory, "d")
@@ -22,10 +21,6 @@ func TestAppendValueMatchesGet(t *testing.T) {
 	if err := commitStep(store, step{changes: []change{{key: "empty", value: []byte{}}}}); err != nil {
 		t.Fatal(err)
 	}
-	memory.mutex.Lock()
-	data := memory.names["00000000.log"].data
-	data[bytes.Index(data, []byte("the value of b"))+4] ^= 0x10
-	memory.mutex.Unlock()
 	store.View(func(reader Reader) error {
 		prefix := []byte("prefix")
 		for _, key := range []string{"a", "c", "empty"} {
@@ -44,12 +39,6 @@ func TestAppendValueMatchesGet(t *testing.T) {
 		}
 		if extended, _, found, err := reader.AppendValue(prefix, []byte("missing")); !bytes.Equal(extended, prefix) || found || err != nil {
 			t.Errorf("AppendValue of a missing key returned %q, %v, %v", extended, found, err)
-		}
-		if extended, _, found, err := reader.AppendValue(prefix, []byte("b")); !bytes.Equal(extended, prefix) || !found || err == nil {
-			t.Errorf("AppendValue of the damaged value returned %q, %v, %v", extended, found, err)
-		}
-		if extended, _, _, err := reader.AppendValueIfVersionDiffers(prefix, []byte("b"), 0); !bytes.Equal(extended, prefix) || err == nil {
-			t.Errorf("AppendValueIfVersionDiffers of the damaged value returned %q, %v", extended, err)
 		}
 		return nil
 	})

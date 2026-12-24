@@ -28,7 +28,7 @@ func headerOf(t testing.TB, store *Store, key string) uint32 {
 	if !found || !held.isCompressed {
 		t.Fatalf("%q is not a compressed value", key)
 	}
-	stored, err := store.current().appendStored(nil, key, held)
+	stored, err := store.current().appendStored(nil, held)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -151,31 +151,5 @@ func TestOpenRefusesAValueWhoseDictionaryIsAbsent(t *testing.T) {
 	_, err := openOn(newMemoryFileSystem(map[string][]byte{"00000000.log": logWithStoredValue(stored)}), "d")
 	if err == nil || !strings.Contains(err.Error(), "damaged") || !strings.Contains(err.Error(), "dictionary 7") {
 		t.Errorf("open returned %v", err)
-	}
-}
-
-// TestDamagedDictionaryFailsEveryValueThatNamesIt opens a store, flips one bit of a stored dictionary under it, and
-// reads a value that names the dictionary, for each bit in turn. The read must return an error.
-func TestDamagedDictionaryFailsEveryValueThatNamesIt(t *testing.T) {
-	store, memory := compressedStore(t, 64, 5)
-	if err := setDictionary(t, store, 1, jsonLike(1, 200)); err != nil {
-		t.Fatal(err)
-	}
-	put(t, store, "a", jsonLike(3, 500))
-	currentNode := store.keys.mustFind(dictionaryKey(1))
-	for offset := currentNode.offset; offset < currentNode.offset+int64(currentNode.length); offset++ {
-		for bit := range 8 {
-			damagedMemory := newMemoryFileSystem(memory.volatile())
-			cold, err := openOn(damagedMemory, "d")
-			if err != nil {
-				t.Fatal(err)
-			}
-			damagedMemory.mutex.Lock()
-			damagedMemory.names["00000000.log"].data[offset] ^= 1 << bit
-			damagedMemory.mutex.Unlock()
-			if value, _, _, err := getFrom(cold, "a"); err == nil {
-				t.Fatalf("flipping bit %d of byte %d of the dictionary left a read that returned %d bytes", bit, offset-currentNode.offset, len(value))
-			}
-		}
 	}
 }

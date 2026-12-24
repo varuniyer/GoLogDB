@@ -5,7 +5,7 @@
 - The index holds every key in memory with its value's place, so memory grows with the number of keys and their lengths. Values stay on the disk.
 - `Open` reads the whole segment, so its time grows with the segment's size. With 25-byte random keys and 16-byte values on 2 processors, an `Open` took 2.4 s at 1 million keys and 24 s at 5 million.
 - Each commit costs two syncs of the file (see [Log Format and Replay](format.md)), whatever the number of changes it holds (see [Operations](operations.md)).
-- A read of a value is one positioned read of the file and one checksum, and one inflation for a compressed value. The store keeps each dictionary in memory after its first read.
+- A read of a value is one positioned read of the file, and one inflation for a compressed value. The store keeps each dictionary in memory after its first read.
 - A commit's record is built in memory before it is written.
 - A backup holds a read buffer of 1 MiB, a write buffer of 1 MiB, and one record in memory at a time, and its file is as large as the segment through its last marker (see [Backup](backup.md)).
 - The deleted-key table holds the newest 100,000 deletes, and a range condition scans at most 1,000,000 keys of the index and the table together, which are the limits of [Conditions on a Range](operations.md#conditions-on-a-range).

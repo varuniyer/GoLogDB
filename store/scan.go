@@ -29,8 +29,7 @@ func (selected Range) bounds() (start, end string, bounded bool) {
 }
 
 // Scan returns at most limit entries of a range in its order, and more reports whether the range
-// holds a key after them. With keysOnly it leaves each Value nil and reads the index alone, so it
-// lists a key whose value the disk damaged, and a Get of that key returns the error.
+// holds a key after them. With keysOnly it leaves each Value nil and reads the index alone.
 func (reader Reader) Scan(selected Range, keysOnly bool, limit int) (entries []Entry, more bool, err error) {
 	start, end, bounded := selected.bounds()
 	if after := string(selected.After); selected.Resume && selected.Reverse && (!bounded || after < end) {

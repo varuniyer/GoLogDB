@@ -53,35 +53,6 @@ func TestScanReturnsAPrefixInKeyOrder(t *testing.T) {
 	}
 }
 
-// TestKeysOnlyScanListsAKeyWithADamagedValue flips one bit of a stored value under a running store.
-func TestKeysOnlyScanListsAKeyWithADamagedValue(t *testing.T) {
-	memory := newMemoryFileSystem(nil)
-	store, err := openOn(memory, "d")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := store.Update(func(transaction *Transaction) error {
-		transaction.Put([]byte("k"), []byte("the value"))
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-	memory.mutex.Lock()
-	data := memory.names["00000000.log"].data
-	data[bytes.Index(data, []byte("the value"))] ^= 1
-	memory.mutex.Unlock()
-	store.View(func(reader Reader) error {
-		entries, _, err := reader.Scan(Range{}, true, 10)
-		if err != nil || len(entries) != 1 || string(entries[0].Key) != "k" || entries[0].Version != 1 {
-			t.Errorf("the keys-only scan returned %v, %v", entries, err)
-		}
-		if _, _, err := reader.Scan(Range{}, false, 10); err == nil {
-			t.Error("the scan with values returned the damaged value without an error")
-		}
-		return nil
-	})
-}
-
 // A prefixed holds a prefix and the model's entries whose keys start with it, in key order.
 type prefixed struct {
 	prefix  []byte
