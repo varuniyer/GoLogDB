@@ -65,7 +65,7 @@ A write or a sync that fails leaves the file's end unknown, so the store returns
 
 ## Replay
 
-`Open` first removes every file whose name ends in `.tmp`, which is a segment that a compaction left unfinished, or an index file that a `Close` left unfinished. It returns an error for a `.log` file whose name is other than eight decimal digits. With several segments it syncs the directory, keeps the segment with the highest number, and removes the others, because a compaction's segment holds every live record. It also removes each index file whose segment number differs from the kept segment's.
+`Open` first removes every file whose name ends in `.tmp`, which is a segment that a compaction left unfinished. It returns an error for a `.log` file whose name is other than eight decimal digits. With several segments it syncs the directory, keeps the segment with the highest number, and removes the others, because a compaction's segment holds every live record. It also removes each index file whose segment number differs from the kept segment's.
 
 `Open` then looks for the kept segment's index file. An index file that it accepts (see [Index File](#index-file)) gives it the index, the sequence number, and the chained checksum at the index file's covered position, and `Open` reads the segment from that position on. Otherwise `Open` reads the segment from its start. Either way it puts each record's changes into the index and stops at the first of these:
 
@@ -111,11 +111,7 @@ The deletions are the deleted-key table's entries after the segment's first sequ
 
 `Open` accepts an index file when all of these hold. Every record verifies, and nothing follows the last one. The keys increase, and their count equals the header's. Every value lies between the first record and the covered position. The segment holds at least the covered position and has a marker there. The test of the marker is one read of the 12 bytes that end at the covered position, whose header must be a marker's and whose checksum must equal the index file's chained checksum. The chained checksum makes an index file fit only the history that it covers, so an index file of another log, a log that a restore or a truncation changed before the covered position, and a log that ends earlier all fail it.
 
-The store writes an index file to the file's name with `.tmp` added, syncs it, and renames it, so a reader sees the old file or the new one. A commit leaves the index file alone. The store writes an index file at these times:
-
-- `Close` writes one when the segment has grown past the position that the last index file covers.
-
-After a crash, `Open` replays the segment from the covered position of the last index file.
+Commits and `Close` leave index files as they are, and a compaction removes the old segment's index file. `Open` reads one that is present.
 
 ## Compaction
 

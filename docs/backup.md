@@ -31,7 +31,7 @@ The command syncs the backup's file and `-to`, so the operator syncs the parent 
 
 ## Restore
 
-A backup holds only the segment, so the first open of a restored directory replays it whole, and its close writes an index file. A restore is a copy of the backup's file, with its name unchanged, into an empty directory that becomes a server's `-data-directory` directory. The server verifies every checksum when it opens the directory (see [Log Format and Replay](format.md)). A server that opens the backup directory itself appends its commits to the backup, so the restore copies first. The project credentials return with the data. The administrative password hash file and the TLS files lie outside the store, so each needs a backup of its own.
+A backup holds only the segment, so an open of a restored directory replays it whole. A restore is a copy of the backup's file, with its name unchanged, into an empty directory that becomes a server's `-data-directory` directory. The server verifies every checksum when it opens the directory (see [Log Format and Replay](format.md)). A server that opens the backup directory itself appends its commits to the backup, so the restore copies first. The project credentials return with the data. The administrative password hash file and the TLS files lie outside the store, so each needs a backup of its own.
 
 ## What a Backup Contains
 

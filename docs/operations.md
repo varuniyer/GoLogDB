@@ -1,6 +1,6 @@
 # Operations
 
-The package `store` is the store's interface. `store.Open` opens a directory, and `Close` releases it and writes an index file (see [Index File](format.md#index-file)). `Open` holds an exclusive advisory lock on the directory until `Close`, taken with `flock`, so a second store on the same directory fails to open, in the same process or another.
+The package `store` is the store's interface. `store.Open` opens a directory, and `Close` releases it. `Open` holds an exclusive advisory lock on the directory until `Close`, taken with `flock`, so a second store on the same directory fails to open, in the same process or another.
 
 Keys and values are arbitrary bytes. A key or a value is at most 4 GiB less one byte, and so is the record of one commit.
 

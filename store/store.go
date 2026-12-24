@@ -225,17 +225,13 @@ func (store *Store) Close() error {
 	defer store.writing.Unlock()
 	store.reading.Lock()
 	defer store.reading.Unlock()
-	var indexErr error
-	if store.failed == nil && store.useIndexFiles && (!store.hasIndexFile || store.covered < store.size) {
-		indexErr = store.replaceIndexFile()
-	}
 	if store.failed == nil {
 		store.failed = errors.New("the store is closed")
 	}
 	if store.lock != nil {
 		defer store.lock.Close()
 	}
-	return errors.Join(indexErr, store.log.Close())
+	return store.log.Close()
 }
 
 // A Reader reads one state of the store, which no commit changes while View runs.

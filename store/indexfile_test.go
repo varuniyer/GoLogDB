@@ -3,6 +3,7 @@ package store
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -35,7 +36,12 @@ func openedBothWays(t *testing.T, files map[string][]byte) bool {
 	return indexed.covered > 0
 }
 
-// closedCopy opens a copy of files, closes it so that it writes its index file, and returns the files that result.
+// closeWithIndexFile writes the store's index file, which the tests alone do, and closes the store.
+func closeWithIndexFile(store *Store) error {
+	return errors.Join(store.replaceIndexFile(), store.Close())
+}
+
+// closedCopy returns a copy of files that also holds the index file of the store that they make.
 func closedCopy(t *testing.T, files map[string][]byte) map[string][]byte {
 	t.Helper()
 	memory := newMemoryFileSystem(files)
@@ -43,7 +49,7 @@ func closedCopy(t *testing.T, files map[string][]byte) map[string][]byte {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.Close(); err != nil {
+	if err := closeWithIndexFile(store); err != nil {
 		t.Fatal(err)
 	}
 	return memory.volatile()
@@ -72,13 +78,13 @@ func smallStore(t *testing.T) map[string][]byte {
 			t.Fatal(err)
 		}
 	}
-	if err := store.Close(); err != nil {
+	if err := closeWithIndexFile(store); err != nil {
 		t.Fatal(err)
 	}
 	return memory.volatile()
 }
 
-// TestIndexFileOpenEqualsReplay opens the disk after each step of the workloads and after a close that writes an
+// TestIndexFileOpenEqualsReplay opens the disk after each step of the workloads and after a write of an
 // index file of it, by the index file and by replay, and requires equal states.
 func TestIndexFileOpenEqualsReplay(t *testing.T) {
 	used, opens := 0, 0
@@ -116,7 +122,7 @@ func TestIndexFileWithATail(t *testing.T) {
 	}
 	putKeys(t, store, "a", "b", "c")
 	deleteKeys(t, store, "b")
-	if err := store.Close(); err != nil {
+	if err := closeWithIndexFile(store); err != nil {
 		t.Fatal(err)
 	}
 	if store, err = openOn(memory, "d"); err != nil {
@@ -260,7 +266,7 @@ func TestIndexFileOfAnotherLogFallsBackToReplay(t *testing.T) {
 	for i := range 12 {
 		putKeys(t, store, fmt.Sprintf("key%02d", i), fmt.Sprintf("other%02d", i))
 	}
-	store.Close()
+	closeWithIndexFile(store)
 	second = other.volatile()
 	if openedBothWays(t, map[string][]byte{"00000000.log": second["00000000.log"], name: first[name]}) {
 		t.Error("the index file of one history was used with the log of another")
@@ -271,14 +277,14 @@ func TestIndexFileOfAnotherLogFallsBackToReplay(t *testing.T) {
 			t.Errorf("the index file was used with a log cut to %d of %d bytes", end, len(log))
 		}
 	}
-	// A compaction makes segment 1 and Close writes its index file, and an index file of segment 0 beside it is left over.
+	// A compaction makes segment 1, the test writes its index file, and an index file of segment 0 beside it is left over.
 	compacted := newMemoryFileSystem(first)
 	reopened, err := openOn(compacted, "d")
 	if err != nil {
 		t.Fatal(err)
 	}
 	reopened.Compact()
-	reopened.Close()
+	closeWithIndexFile(reopened)
 	files := compacted.volatile()
 	files[name] = first[name]
 	again := newMemoryFileSystem(files)
@@ -387,7 +393,7 @@ func FuzzIndexFile(f *testing.F) {
 				return nil
 			})
 		}
-		store.Close()
+		closeWithIndexFile(store)
 		return memory.volatile()
 	}()
 	name := "00000000" + indexFileSuffix
