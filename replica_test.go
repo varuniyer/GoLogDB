@@ -192,10 +192,20 @@ func TestAReplicaStopsWhereItsLogIsNotAPrefix(t *testing.T) {
 func TestAReplicaRefusesAPrimaryOfAnotherSegment(t *testing.T) {
 	_, address := startPrimary(t, nil, keepLimits)
 	directory := t.TempDir()
-	// A replica's directory that holds segment 3 meets a primary at segment 0.
-	if err := os.WriteFile(filepath.Join(directory, "00000003.log"), nil, 0o600); err != nil {
+	// A replica's directory whose checkpoints reached segment 3 meets a primary at segment 0.
+	ahead, err := store.Open(directory)
+	if err != nil {
 		t.Fatal(err)
 	}
+	for range 3 {
+		if err := ahead.Update(func(transaction *store.Transaction) error { transaction.Put([]byte("k"), nil); return nil }); err != nil {
+			t.Fatal(err)
+		}
+		if err := ahead.Checkpoint(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ahead.Close()
 	running := startReplica(t, directory, address, "")
 	select {
 	case err := <-running.ended:

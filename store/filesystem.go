@@ -1,6 +1,6 @@
-// Package store keeps keys and values in an append-only log, which is one numbered file, a segment.
-// A commit is one checksummed record that is written and synced before it is acknowledged. An index in
-// memory maps each key to its value's place.
+// Package store keeps keys and values in a B+tree on disk behind a write-ahead log. A commit is one
+// checksummed record of the log that is written and synced before it is acknowledged, and its changes
+// stay in memory until a checkpoint writes them into the tree and trims the log.
 package store
 
 import (
@@ -13,6 +13,7 @@ type file interface {
 	io.Reader
 	io.ReaderAt
 	io.Writer
+	io.WriterAt
 	io.Seeker
 	io.Closer
 	Sync() error
@@ -54,4 +55,13 @@ func (disk) SyncDirectory(directory string) error {
 	}
 	defer opened.Close()
 	return opened.Sync()
+}
+
+// rewoundSize returns a file's size and leaves its offset at the start.
+func rewoundSize(opened file) (int64, error) {
+	size, err := opened.Seek(0, io.SeekEnd)
+	if err == nil {
+		_, err = opened.Seek(0, io.SeekStart)
+	}
+	return size, err
 }

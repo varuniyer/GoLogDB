@@ -67,9 +67,10 @@ func (transaction *Transaction) Delete(key []byte) {
 
 // Update runs write and commits its changes as one record that starts at the next sequence number. The
 // record and its marker are synced when Update returns nil. An error from write commits nothing.
-func (store *Store) Update(write func(*Transaction) error) error {
+func (store *Store) Update(write func(*Transaction) error) (err error) {
 	store.writing.Lock()
 	defer store.writing.Unlock()
+	defer guard(&err)
 	if store.failed != nil {
 		return store.failed
 	}
@@ -103,10 +104,10 @@ func (store *Store) Update(write func(*Transaction) error) error {
 		store.failed = err
 		return err
 	}
-	keys := store.keys.clone()
-	applyChanges(keys, storedChanges)
+	delta := store.delta.clone()
+	applyChanges(delta, storedChanges)
 	store.reading.Lock()
-	store.keys, store.size, store.chainedChecksum, store.sequence = keys, store.size+int64(len(encoded))+headerBytes, chainedChecksum, transaction.sequence
+	store.delta, store.size, store.chainedChecksum, store.sequence = delta, store.size+int64(len(encoded))+headerBytes, chainedChecksum, transaction.sequence
 	store.notify()
 	store.reading.Unlock()
 	store.deleted.record(transaction.changes, transaction.sequence)

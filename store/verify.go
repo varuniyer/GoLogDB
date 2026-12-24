@@ -3,7 +3,6 @@ package store
 import (
 	"crypto/sha256"
 	"fmt"
-	"io"
 	"os"
 )
 
@@ -25,11 +24,7 @@ func (summary SegmentSummary) String() string {
 func Verify(directory string) (SegmentSummary, error) { return verifyOn(disk{}, directory) }
 
 func verifyOn(files fileSystem, directory string) (SegmentSummary, error) {
-	entries, err := files.ReadDirectory(directory)
-	if err != nil {
-		return SegmentSummary{}, err
-	}
-	segments, err := logSegments(entries)
+	segments, err := logSegments(files, directory)
 	if err != nil {
 		return SegmentSummary{}, err
 	}
@@ -46,10 +41,7 @@ func verifyOn(files fileSystem, directory string) (SegmentSummary, error) {
 
 func verifyFile(opened file, segment uint32) (SegmentSummary, error) {
 	summary := SegmentSummary{Segment: segment}
-	size, err := opened.Seek(0, io.SeekEnd)
-	if err == nil {
-		_, err = opened.Seek(0, io.SeekStart)
-	}
+	size, err := rewoundSize(opened)
 	if err != nil {
 		return summary, err
 	}

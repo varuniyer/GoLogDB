@@ -51,8 +51,9 @@ func (store *Store) compressChanges(changes []change) ([]change, error) {
 		}
 		if !looked {
 			var err error
-			if number, looked = store.current().highestDictionary(), true; number != 0 {
-				if dictionary, err = store.current().dictionary(number); err != nil {
+			state := store.current()
+			if number, looked = state.highestDictionary(), true; number != 0 {
+				if dictionary, err = state.dictionary(number); err != nil {
 					return nil, err
 				}
 			}
@@ -90,29 +91,36 @@ var storedBuffers = sync.Pool{New: func() any { return new([]byte) }}
 
 var inflaters sync.Pool
 
-// appendStored appends the stored bytes of an item to destination. A nil destination gives a new slice,
-// which an empty value leaves distinct from nil.
-func appendStored(destination []byte, held item) []byte {
+// appendStored appends to destination the stored bytes of a key's item, which it reads from a value file
+// where the item holds none. A nil destination gives a slice of the caller's own that is not nil.
+func (state snapshot) appendStored(destination []byte, key string, held item) ([]byte, error) {
 	if destination == nil {
-		destination = make([]byte, 0, len(held.logged))
+		destination = make([]byte, 0, held.length)
 	}
-	return append(destination, held.logged...)
+	if held.place == nil {
+		return append(destination, held.logged...), nil
+	}
+	return state.pages.readValue(destination, key, held)
 }
 
 // appendValue appends the value of a key's item to destination, and inflates a compressed value.
 func (state snapshot) appendValue(destination []byte, key string, held item) ([]byte, error) {
+	damaged := func(why error) error { return fmt.Errorf("the value of %q is damaged: %w", key, why) }
 	if !held.isCompressed {
-		return appendStored(destination, held), nil
+		extended, err := state.appendStored(destination, key, held)
+		if err != nil {
+			return destination, fmt.Errorf("the value of %q: %w", key, err)
+		}
+		return extended, nil
 	}
 	buffer := storedBuffers.Get().(*[]byte)
 	defer storedBuffers.Put(buffer)
-	stored := appendStored((*buffer)[:0], held)
+	stored, err := state.appendStored((*buffer)[:0], key, held)
 	*buffer = stored
-	damaged := func(why error) error { return fmt.Errorf("the value of %q is damaged: %w", key, why) }
-	var (
-		dictionary []byte
-		err        error
-	)
+	if err != nil {
+		return destination, fmt.Errorf("the value of %q: %w", key, err)
+	}
+	var dictionary []byte
 	if number := binary.BigEndian.Uint32(stored); number != 0 {
 		if dictionary, err = state.dictionary(number); err != nil {
 			return destination, damaged(err)

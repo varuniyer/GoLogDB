@@ -1,5 +1,7 @@
 package store
 
+import "encoding/binary"
+
 // deletedKeysCap is the number of deletions that the deleted-key table remembers. A test lowers it.
 var deletedKeysCap = 100_000
 
@@ -11,7 +13,7 @@ type deletion struct {
 
 // The deleted-key table holds each deleted key with the sequence number of its last delete, for the newest
 // deletedKeysCap deletes. It answers every question about a change after a sequence number at or above minimum,
-// the minimum accepted sequence. The table keeps its entries in memory and starts empty at each open.
+// the minimum accepted sequence. A checkpoint holds the table, and a replay adds the later deletes.
 type deletedKeys struct {
 	keys    *index
 	queue   []deletion
@@ -39,11 +41,21 @@ func (deleted *deletedKeys) record(changes []change, sequence uint64) {
 		deleted.queue[deleted.head] = deletion{}
 		deleted.head++
 		if node, found := deleted.keys.find(oldest.key); found && node.version == oldest.sequence {
-			deleted.keys.remove(oldest.key)
+			deleted.keys.root = deleted.keys.subtreeWithout(deleted.keys.root, oldest.key)
 		}
 		deleted.minimum = max(deleted.minimum, oldest.sequence)
 	}
 	if deleted.head > 1024 && deleted.head > len(deleted.queue)/2 {
 		deleted.queue, deleted.head = append([]deletion(nil), deleted.queue[deleted.head:]...), 0
 	}
+}
+
+// encode returns the table as a checkpoint holds it: the minimum, and each deletion's key and sequence number.
+func (deleted *deletedKeys) encode() []byte {
+	encoded := binary.AppendUvarint(nil, deleted.minimum)
+	for _, held := range deleted.queue[deleted.head:] {
+		encoded = binary.AppendUvarint(encoded, uint64(len(held.key)))
+		encoded = binary.AppendUvarint(append(encoded, held.key...), held.sequence)
+	}
+	return encoded
 }

@@ -59,11 +59,12 @@ func (transaction *Transaction) Batch(conditions []Condition, write func() error
 			continue
 		}
 		if condition.OnValue {
-			held := false
-			if at, changed := transaction.latest[string(condition.Key)]; changed {
+			held, key := false, string(condition.Key)
+			state := transaction.store.current()
+			if at, changed := transaction.latest[key]; changed {
 				held = !transaction.changes[at].isDelete && bytes.Equal(transaction.changes[at].value, condition.Value)
-			} else if candidate, found := transaction.store.find(string(condition.Key)); found && (candidate.isCompressed || len(candidate.logged) == len(condition.Value)) {
-				value, err := transaction.store.current().appendValue(nil, string(condition.Key), candidate)
+			} else if candidate, found := state.find(key); found && (candidate.isCompressed || int(candidate.length) == len(condition.Value)) {
+				value, err := state.appendValue(nil, key, candidate)
 				if err != nil {
 					return false, err
 				}

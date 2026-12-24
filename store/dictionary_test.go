@@ -42,8 +42,8 @@ func TestADictionaryShrinksTheValuesThatFollowIt(t *testing.T) {
 	if headerOf(t, store, "before") != 0 || headerOf(t, store, "after") != 4 {
 		t.Errorf("the values name the dictionaries %d and %d", headerOf(t, store, "before"), headerOf(t, store, "after"))
 	}
-	before, _ := store.keys.find("before")
-	after, _ := store.keys.find("after")
+	before, _ := store.find("before")
+	after, _ := store.find("after")
 	if len(after.logged) >= len(before.logged) {
 		t.Errorf("a value of %d bytes stores %d bytes without the dictionary and %d with it", len(sample), len(before.logged), len(after.logged))
 	}

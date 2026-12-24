@@ -5,12 +5,8 @@ import (
 	"math/rand/v2"
 )
 
-// An item is what the store holds under a key.
-type item struct {
-	version      uint64
-	logged       []byte
-	isCompressed bool
-}
+// nodeBytes is about the memory that a node takes besides its key and value.
+const nodeBytes = 128
 
 // An indexNode is one key of an index, in a treap. owner is that of the index that may change the node in place.
 type indexNode struct {
@@ -21,10 +17,12 @@ type indexNode struct {
 	owner       *byte
 }
 
-// An index is an ordered map in memory, a treap whose clones share nodes. A change to a clone copies the nodes on
-// its path, so reads of the index it was cloned from may run beside changes to a clone.
+// An index is an ordered map in memory, a treap whose clones share nodes. A change to a clone copies the nodes on its path,
+// so reads of the index it was cloned from may run beside changes to a clone. bytes is about the nodes' memory, count is the number of keys.
 type index struct {
 	root  *indexNode
+	bytes int
+	count int
 	owner *byte
 }
 
@@ -65,6 +63,8 @@ func (keys *index) set(key string, held item) { keys.root = keys.insertBelow(key
 
 func (keys *index) insertBelow(node *indexNode, key string, held item) *indexNode {
 	if node == nil {
+		keys.bytes += len(key) + len(held.logged) + nodeBytes
+		keys.count++
 		return &indexNode{key: key, item: held, priority: rand.Uint32(), owner: keys.owner}
 	}
 	node = keys.own(node)
@@ -82,20 +82,17 @@ func (keys *index) insertBelow(node *indexNode, key string, held item) *indexNod
 			return rotated
 		}
 	default:
+		keys.bytes += len(held.logged) - len(node.logged)
 		node.item = held
 	}
 	return node
 }
 
-func (keys *index) remove(key string) {
-	if _, ok := keys.find(key); ok {
-		keys.root = keys.subtreeWithout(keys.root, key)
-	}
-}
-
 // subtreeWithout returns the subtree at node, which holds key, without it.
 func (keys *index) subtreeWithout(node *indexNode, key string) *indexNode {
 	if node.key == key {
+		keys.bytes -= len(key) + len(node.logged) + nodeBytes
+		keys.count--
 		return keys.join(node.left, node.right)
 	}
 	node = keys.own(node)

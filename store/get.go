@@ -1,6 +1,6 @@
 package store
 
-// Exists reports whether the store holds a key. It reads the index alone.
+// Exists reports whether the store holds a key. It reads the changes in memory and the tree alone.
 func (reader Reader) Exists(key []byte) bool {
 	_, found := reader.find(string(key))
 	return found
@@ -27,25 +27,26 @@ func (reader Reader) MultiGet(keys [][]byte) (entries []Entry, missing [][]byte,
 // appends are the bytes that Get returns. A failed read or a damaged value returns the error and destination
 // as it was.
 func (reader Reader) AppendValue(destination, key []byte) (extended []byte, version uint64, found bool, err error) {
-	held, found := reader.find(string(key))
+	name := string(key)
+	held, found := reader.find(name)
 	if !found {
 		return destination, 0, false, nil
 	}
-	extended, err = reader.appendValue(destination, string(key), held)
+	extended, err = reader.appendValue(destination, name, held)
 	return extended, held.version, true, err
 }
 
 // AppendValueIfVersionDiffers does what AppendValue does, except that it returns destination unchanged when
-// the key's version equals the caller's, so a caller that holds that version's value reads only the
-// version from the index.
+// the key's version equals the caller's, so a caller that holds that version's value pays for the lookup alone.
 func (reader Reader) AppendValueIfVersionDiffers(destination, key []byte, version uint64) (extended []byte, current uint64, found bool, err error) {
-	held, found := reader.find(string(key))
+	name := string(key)
+	held, found := reader.find(name)
 	if !found {
 		return destination, 0, false, nil
 	}
 	if held.version == version {
 		return destination, held.version, true, nil
 	}
-	extended, err = reader.appendValue(destination, string(key), held)
+	extended, err = reader.appendValue(destination, name, held)
 	return extended, held.version, true, err
 }

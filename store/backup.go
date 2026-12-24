@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"slices"
 )
@@ -37,11 +36,7 @@ func backupSegment(source, destination fileSystem, data, to string) (summary Seg
 	var segmentFile file
 	// An open that removes an older segment between the listing and the open sends the backup back to the listing.
 	for attempt := 0; segmentFile == nil; attempt++ {
-		entries, err := source.ReadDirectory(data)
-		if err != nil {
-			return summary, err
-		}
-		segments, err := logSegments(entries)
+		segments, err := logSegments(source, data)
 		if err != nil {
 			return summary, err
 		}
@@ -57,10 +52,7 @@ func backupSegment(source, destination fileSystem, data, to string) (summary Seg
 		}
 	}
 	defer segmentFile.Close()
-	size, err := segmentFile.Seek(0, io.SeekEnd)
-	if err == nil {
-		_, err = segmentFile.Seek(0, io.SeekStart)
-	}
+	size, err := rewoundSize(segmentFile)
 	if err != nil {
 		return summary, err
 	}

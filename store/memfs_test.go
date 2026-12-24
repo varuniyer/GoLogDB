@@ -57,15 +57,16 @@ type inode struct {
 	id         int
 	data       []byte
 	syncFailed bool
+	readers    int
 }
 
 // A call is one call that a fault can replace. Its name is write, sync, rename, syncdir, truncate,
-// open, remove, read, readat, or readdir, and index counts the calls of that name from 0. isLog is
-// set when the file has a name that ends in .log.
+// open, remove, read, readat, or readdir, and index counts the calls of that name from 0. isLog and
+// isValues are set when the file has a name that ends in .log or .val.
 type call struct {
-	name  string
-	index int
-	isLog bool
+	name            string
+	index           int
+	isLog, isValues bool
 }
 
 // A fault is what a call returns in place of its result. A write with keepsHalf set writes the first
@@ -80,7 +81,7 @@ var errPowerCut = errors.New("the power is cut")
 
 // A memoryFileSystem is the test double for fileSystem. It holds one directory in memory, lists every operation
 // that changes the disk, and injects faults. With cutting set, the power is cut after cutAt
-// operations. retried holds each sync that followed a failed sync of the same file.
+// operations. retried holds each sync that followed a failed sync of the same file, and handles counts the open ones.
 type memoryFileSystem struct {
 	mutex      sync.Mutex
 	names      map[string]*inode
@@ -94,6 +95,7 @@ type memoryFileSystem struct {
 	cutAt      int
 	stopped    bool
 	retried    []string
+	handles    int
 }
 
 func newMemoryFileSystem(files map[string][]byte) *memoryFileSystem {
@@ -120,8 +122,9 @@ func (memory *memoryFileSystem) begin(name string, target *inode) *fault {
 	memory.counts[name]++
 	if target != nil {
 		for held, at := range memory.names {
-			if at == target && strings.HasSuffix(held, ".log") {
-				faultCall.isLog = true
+			if at == target {
+				faultCall.isLog = faultCall.isLog || strings.HasSuffix(held, ".log")
+				faultCall.isValues = faultCall.isValues || strings.HasSuffix(held, ".val")
 			}
 		}
 	}
@@ -169,11 +172,33 @@ func (memory *memoryFileSystem) restarted() {
 }
 
 type memoryFile struct {
-	m      *memoryFileSystem
-	at     *inode
-	name   string
-	offset int64
-	closed bool
+	m              *memoryFileSystem
+	at             *inode
+	name           string
+	offset         int64
+	closed, shared bool
+}
+
+// Share and Shared stand in for the advisory locks of the disk: a mark lasts until its handle closes.
+func (memory *memoryFileSystem) Share(opened file) error {
+	memory.mutex.Lock()
+	defer memory.mutex.Unlock()
+	handle := opened.(*memoryFile)
+	handle.shared = true
+	handle.at.readers++
+	return nil
+}
+
+func (memory *memoryFileSystem) Shared(opened file) bool {
+	memory.mutex.Lock()
+	defer memory.mutex.Unlock()
+	return opened.(*memoryFile).at.readers > 0
+}
+
+func (handle *memoryFile) WriteAt(from []byte, offset int64) (int, error) {
+	handle.m.mutex.Lock()
+	defer handle.m.mutex.Unlock()
+	return handle.write(from, offset)
 }
 
 func (memory *memoryFileSystem) OpenFile(name string, flag int, mode os.FileMode) (file, error) {
@@ -199,6 +224,7 @@ func (memory *memoryFileSystem) OpenFile(name string, flag int, mode os.FileMode
 		at.data = nil
 		memory.record(operation{action: actionTruncate, inode: at.id})
 	}
+	memory.handles++
 	return &memoryFile{m: memory, at: at, name: base}, nil
 }
 
@@ -305,6 +331,13 @@ func (handle *memoryFile) ReadAt(to []byte, offset int64) (int, error) {
 func (handle *memoryFile) Write(from []byte) (int, error) {
 	handle.m.mutex.Lock()
 	defer handle.m.mutex.Unlock()
+	written, err := handle.write(from, handle.offset)
+	handle.offset += int64(written)
+	return written, err
+}
+
+// The caller of write holds the file system's mutex.
+func (handle *memoryFile) write(from []byte, offset int64) (int, error) {
 	if handle.closed {
 		return 0, os.ErrClosed
 	}
@@ -317,9 +350,8 @@ func (handle *memoryFile) Write(from []byte) (int, error) {
 		from = from[:written]
 	}
 	if len(from) > 0 {
-		handle.at.data = writeAt(handle.at.data, handle.offset, from)
-		handle.m.record(operation{action: actionWrite, inode: handle.at.id, offset: handle.offset, data: append([]byte(nil), from...)})
-		handle.offset += int64(len(from))
+		handle.at.data = writeAt(handle.at.data, offset, from)
+		handle.m.record(operation{action: actionWrite, inode: handle.at.id, offset: offset, data: append([]byte(nil), from...)})
 	}
 	if injected != nil {
 		return len(from), injected.err
@@ -384,6 +416,12 @@ func (handle *memoryFile) Truncate(size int64) error {
 func (handle *memoryFile) Close() error {
 	handle.m.mutex.Lock()
 	defer handle.m.mutex.Unlock()
+	if handle.shared && !handle.closed {
+		handle.at.readers--
+	}
+	if !handle.closed {
+		handle.m.handles--
+	}
 	handle.closed = true
 	return nil
 }

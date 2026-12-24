@@ -2,6 +2,7 @@ package store
 
 import (
 	"encoding/binary"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -137,17 +138,43 @@ func TestOpenRefusesALogWithoutASegmentNumber(t *testing.T) {
 	}
 }
 
-func TestOpenKeepsTheSegmentWithTheHighestNumber(t *testing.T) {
-	older := encodeRecord(1, []change{{key: "k", value: []byte("old"), version: 1}}, 2)
-	newer := encodeRecord(1, []change{{key: "k", value: []byte("new"), version: 1}}, 10)
-	memory := newMemoryFileSystem(map[string][]byte{"00000002.log": older, "00000010.log": newer})
+// TestOpenReplaysTheSegmentsFromTheCheckpointOn gives the store a checkpoint at segment 2 beside two older
+// segments, and removes each segment in turn. The open needs neither older one, and it starts a lost newest
+// segment anew.
+func TestOpenReplaysTheSegmentsFromTheCheckpointOn(t *testing.T) {
+	memory := newMemoryFileSystem(nil)
 	store, err := openOn(memory, "d")
 	if err != nil {
 		t.Fatal(err)
 	}
-	requireGet(t, store, "k", "new", 1)
-	if files := memory.volatile(); len(files) != 1 || files["00000010.log"] == nil {
-		t.Errorf("the directory holds %d files after the open", len(files))
+	for _, key := range []string{"a", "b", "c"} {
+		put(t, store, key, []byte("v"))
+		if key != "c" {
+			if err := store.Checkpoint(); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	files := memory.volatile()
+	if len(files) != 4 {
+		t.Fatalf("the directory holds %d files", len(files))
+	}
+	for name, losesCommit := range map[string]bool{"00000000.log": false, "00000001.log": false, "00000002.log": true} {
+		held := maps.Clone(files)
+		delete(held, name)
+		opened, err := openOn(newMemoryFileSystem(held), "d")
+		if losesCommit {
+			// The newest segment's loss is undetectable, so the open starts it anew.
+			if err != nil {
+				t.Fatal(err)
+			}
+			requireAbsent(t, opened, "c")
+			continue
+		}
+		if err != nil {
+			t.Fatalf("without %s: %v", name, err)
+		}
+		requireGet(t, opened, "c", "v", 3)
 	}
 }
 
