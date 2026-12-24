@@ -33,13 +33,6 @@ func (currentChange change) logged() []byte {
 	return currentChange.value
 }
 
-// valueChecksum returns the checksum that a put carries after its value. It covers the key, the
-// version, and the value.
-func valueChecksum(key string, version uint64, value []byte) uint32 {
-	covered := binary.BigEndian.AppendUint64([]byte(key), version)
-	return crc32.Update(crc32.Checksum(covered, castagnoli), castagnoli, value)
-}
-
 // writeHeader fills the header of a record whose payload follows it. The checksum continues chainedChecksum,
 // the checksum of the record before it or the segment's number, so a record verifies only in its own
 // place in its own segment.
@@ -68,7 +61,6 @@ func encodeRecord(sequence uint64, changes []change, chainedChecksum uint32) []b
 			encoded = binary.BigEndian.AppendUint64(encoded, currentChange.version)
 			encoded = binary.BigEndian.AppendUint32(encoded, uint32(len(currentChange.logged())))
 			encoded = append(encoded, currentChange.logged()...)
-			encoded = binary.BigEndian.AppendUint32(encoded, valueChecksum(currentChange.key, currentChange.version, currentChange.logged()))
 		}
 	}
 	return writeHeader(encoded, chainedChecksum)
@@ -112,15 +104,12 @@ func decodeRecord(payload []byte) (sequence uint64, changes []change, whole bool
 			if start, end, whole = lengthPrefixed(payload, at+8); !whole {
 				return 0, nil, false
 			}
-			currentChange.value, at = payload[start:end], end+4
+			currentChange.value, at = payload[start:end], end
 			if isCompressed {
 				if len(currentChange.value) < compressedHeaderBytes {
 					return 0, nil, false
 				}
 				currentChange.value, currentChange.storedBytes = nil, payload[start:end]
-			}
-			if at > len(payload) || valueChecksum(currentChange.key, currentChange.version, payload[start:end]) != binary.BigEndian.Uint32(payload[end:]) {
-				return 0, nil, false
 			}
 		}
 		changes = append(changes, currentChange)

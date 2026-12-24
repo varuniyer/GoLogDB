@@ -53,7 +53,7 @@ func TestDecodeRecordRefusesCutPayloads(t *testing.T) {
 		if currentChange.isDelete {
 			end += 1 + 4 + len(currentChange.key)
 		} else {
-			end += 1 + 4 + len(currentChange.key) + 8 + 4 + len(currentChange.value) + 4
+			end += 1 + 4 + len(currentChange.key) + 8 + 4 + len(currentChange.value)
 		}
 		boundaries[end] = true
 	}
@@ -72,10 +72,7 @@ func TestDecodeRecordRefusesChangedPayloads(t *testing.T) {
 	payload := encoded[headerBytes:]
 	for name, place := range map[string]int{
 		"the byte that tells a put from a delete": 8,
-		"a key's length":     9,
-		"a version":          8 + 1 + 4 + 1 + 7,
-		"a value":            8 + 1 + 4 + 1 + 8 + 4,
-		"a value's checksum": 8 + 1 + 4 + 1 + 8 + 4 + len(recordChanges[0].value),
+		"a key's length": 9,
 	} {
 		changed := bytes.Clone(payload)
 		changed[place] ^= 0x40

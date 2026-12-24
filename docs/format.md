@@ -31,13 +31,12 @@ A put is the byte 0 and these fields:
 | 8 | the version, which is the commit's sequence number at the put |
 | 4 | the value's length |
 | | the value |
-| 4 | the CRC-32C of the key, the version, and the value |
 
 A compressed put is the byte 2 and the fields of a put, with the stored bytes of the value in the place of the value. The stored bytes are the number of the dictionary that compressed the value in 4 bytes, which is 0 for none, and a deflate stream (RFC 1951) of the value. The store writes a compressed put for a value that deflate shortens, and a put for any other value.
 
 A delete is the byte 1, the key's length in 4 bytes, and the key.
 
-The checksum after a value covers the key, the version, and the stored bytes, and replay verifies it. A value that inflates past 64 MiB is a damaged record.
+A value that inflates past 64 MiB is a damaged record.
 
 ## Dictionaries
 

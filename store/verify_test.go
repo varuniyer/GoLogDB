@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"fmt"
-	"strings"
 	"testing"
 )
 
@@ -106,18 +105,6 @@ func TestVerifyRefusesEveryFlippedBit(t *testing.T) {
 		}
 	}
 	t.Logf("Verify refused each of %d logs with one flipped bit.", logs)
-}
-
-// TestVerifyRefusesADamagedValue flips a bit inside each put's value, which only the value's checksum covers
-// once the record's checksum is made again.
-func TestVerifyRefusesADamagedValue(t *testing.T) {
-	encoded := encodeRecord(1, []change{{key: "k", value: []byte("value"), version: 1}}, 0)
-	encoded[bytes.Index(encoded, []byte("value"))] ^= 1
-	chainedChecksum := binary.BigEndian.Uint32(writeHeader(encoded, 0)[8:])
-	log := append(encoded, encodeMarker(chainedChecksum)...)
-	if summary, err := verifyBytes(0, log); err == nil || !strings.Contains(err.Error(), "damaged") {
-		t.Fatalf("verify returned %v, %v for a put whose value checksum fails", summary, err)
-	}
 }
 
 // TestVerifyTakesOneSegment gives verify directories that hold two segments, none, and a name that states no number.

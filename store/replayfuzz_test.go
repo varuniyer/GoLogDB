@@ -46,7 +46,7 @@ func referenceReplay(log []byte) (models []map[string]string, ends []int, tail b
 
 // referenceApply applies one payload's changes and reports whether the payload is well formed. A marker has
 // no payload. Each change starts with 0 for a put, 1 for a delete, or 2 for a compressed put, keeps its lengths
-// inside the payload, and verifies a put's checksum. A compressed put's value is the inflation of its stored bytes under its dictionary.
+// inside the payload. A compressed put's value is the inflation of its stored bytes under its dictionary.
 func referenceApply(model map[string]string, payload []byte) bool {
 	if len(payload) == 0 {
 		return true
@@ -81,13 +81,11 @@ func referenceApply(model map[string]string, payload []byte) bool {
 		if len(payload) < 8 {
 			return false
 		}
-		covered := append(bytes.Clone(key), payload[:8]...)
 		payload = payload[8:]
 		value, whole := field()
-		if !whole || len(payload) < 4 || crc32.Checksum(append(covered, value...), castagnoli) != binary.BigEndian.Uint32(payload) {
+		if !whole {
 			return false
 		}
-		payload = payload[4:]
 		if tag == 2 {
 			if len(value) < 4 {
 				return false

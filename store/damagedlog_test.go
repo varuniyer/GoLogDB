@@ -113,8 +113,13 @@ func TestAPartiallyWrittenRecordBeforeZeroBytesIsAnInterruptedCommit(t *testing.
 			if err != nil {
 				t.Fatalf("with %d bytes of entry %d kept and zeros after them the store refuses to open: %v", kept, entry, err)
 			}
-			if found, _ := contents(store); !maps.Equal(found, models[entry]) {
-				t.Fatalf("with %d bytes of entry %d kept the store holds %s, and the entries before it hold %s", kept, entry, short(found), short(models[entry]))
+			// An entry whose lost bytes are all zeros is whole again.
+			held := models[entry]
+			if bytes.Equal(partiallyWritten[:ends[entry+1]], valid[:ends[entry+1]]) {
+				held = models[entry+1]
+			}
+			if found, _ := contents(store); !maps.Equal(found, held) {
+				t.Fatalf("with %d bytes of entry %d kept the store holds %s, and the whole entries hold %s", kept, entry, short(found), short(held))
 			}
 			opened++
 		}
