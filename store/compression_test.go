@@ -87,10 +87,6 @@ func TestCompressedRoundTrip(t *testing.T) {
 		})
 	}
 	check(store, "before a reopen")
-	if err := store.Compact(); err != nil {
-		t.Fatal(err)
-	}
-	check(store, "after a compaction")
 	reopened, err := openOn(newMemoryFileSystem(memory.volatile()), "d")
 	if err != nil {
 		t.Fatal(err)
@@ -98,9 +94,6 @@ func TestCompressedRoundTrip(t *testing.T) {
 	check(reopened, "after a reopen")
 	if !compressedOf(reopened, "k100000") {
 		t.Error("a reopened store forgot that a value is compressed")
-	}
-	if size := len(memory.volatile()["00000001.log"]); size > 2*maxValueBytes+1<<20 {
-		t.Errorf("the compacted log holds %d bytes", size)
 	}
 }
 

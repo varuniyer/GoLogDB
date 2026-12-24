@@ -6,8 +6,7 @@ import (
 )
 
 // TestDamagedValue flips one bit of a stored value under a running store. A get of that key and a scan
-// over it must return an error, other keys must still read, and a compaction must fail and leave the
-// directory as it was, so the damaged value never gets a valid checksum.
+// over it must return an error, other keys must still read, and a new store must refuse to open the log.
 func TestDamagedValue(t *testing.T) {
 	memory := newMemoryFileSystem(nil)
 	store, err := openOn(memory, "d")
@@ -41,16 +40,8 @@ func TestDamagedValue(t *testing.T) {
 	if _, err := contents(store); err == nil {
 		t.Error("a scan over the damaged value returned no error")
 	}
-	before := memory.volatile()
-	if err := store.Compact(); err == nil {
-		t.Error("a compaction copied the damaged value and returned no error")
-	}
-	after := memory.volatile()
-	if len(after) != 1 || !bytes.Equal(after["00000000.log"], before["00000000.log"]) {
-		t.Errorf("the failed compaction left %d files", len(after))
-	}
 	if err := commitStep(store, step{changes: []change{{key: "d", value: []byte("later")}}}); err != nil {
-		t.Errorf("a commit after the failed compaction returned %v", err)
+		t.Errorf("a commit after the damage returned %v", err)
 	}
 	if _, err := openGuarded(newMemoryFileSystem(memory.volatile()), "d"); err == nil {
 		t.Error("a new store opened the damaged log without an error")

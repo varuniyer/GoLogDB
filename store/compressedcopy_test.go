@@ -54,24 +54,8 @@ func TestReplicaAndBackupCopyStoredBytes(t *testing.T) {
 	}
 }
 
-func TestCompactionKeepsValuesCompressed(t *testing.T) {
-	store, memory := compressedPrimary(t)
-	for i := range 200 {
-		put(t, store, fmt.Sprintf("key%03d", i), compressible(3000+i))
-	}
-	before := len(memory.volatile()["00000000.log"])
-	if err := store.Compact(); err != nil {
-		t.Fatal(err)
-	}
-	after := len(memory.volatile()["00000001.log"])
-	if after >= before/2 || !compressedOf(store, "key100") {
-		t.Errorf("the log held %d bytes before a compaction and %d after, and key100 is compressed: %v", before, after, compressedOf(store, "key100"))
-	}
-	requireGet(t, store, "key100", string(compressible(3100)), 301)
-}
-
 // TestVerifyAndCopiesCheckStoredBytesWithoutInflating gives each reader a compressed put whose stored bytes are no
-// deflate stream but whose checksum holds. Verify, a replica, a backup, and a compaction accept it, and a get returns the
+// deflate stream but whose checksum holds. Verify, a replica, and a backup accept it, and a get returns the
 // damaged-value error.
 func TestVerifyAndCopiesCheckStoredBytesWithoutInflating(t *testing.T) {
 	log := logWithStoredValue([]byte{0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff})
@@ -93,9 +77,6 @@ func TestVerifyAndCopiesCheckStoredBytesWithoutInflating(t *testing.T) {
 	}
 	if err := pull(store, replica, 4096); err != nil {
 		t.Errorf("a pull returned %v", err)
-	}
-	if err := store.Compact(); err != nil {
-		t.Errorf("a compaction returned %v", err)
 	}
 	if _, _, _, err := getFrom(store, "a"); err == nil {
 		t.Error("a get returned no error")

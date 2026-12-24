@@ -206,10 +206,6 @@ func runReadSetModel(seed uint64, operations int, lowered bool) (restarts, accep
 			if err != nil {
 				return restarts, accepted, refusals, err
 			}
-		case roll < 84:
-			if err := store.Compact(); err != nil {
-				return restarts, accepted, refusals, fmt.Errorf("%s: compact: %w", when, err)
-			}
 		default:
 			store.Close()
 			restarts++

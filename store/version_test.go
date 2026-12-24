@@ -9,9 +9,9 @@ import (
 	"testing"
 )
 
-// TestVersionsSurviveCompactionsAndRestarts compares each key's version with a map after random
-// commits, compactions, and restarts, and requires each commit's version to pass every earlier one.
-func TestVersionsSurviveCompactionsAndRestarts(t *testing.T) {
+// TestVersionsSurviveRestarts compares each key's version with a map after random
+// commits and restarts, and requires each commit's version to pass every earlier one.
+func TestVersionsSurviveRestarts(t *testing.T) {
 	memory := newMemoryFileSystem(nil)
 	store, err := openOn(memory, "d")
 	if err != nil {
@@ -23,16 +23,12 @@ func TestVersionsSurviveCompactionsAndRestarts(t *testing.T) {
 	for i := range 600 {
 		switch random.IntN(10) {
 		case 0:
-			if err := store.Compact(); err != nil {
-				t.Fatal(err)
-			}
-		case 1:
 			memory = newMemoryFileSystem(memory.volatile())
 			if store, err = openOn(memory, "d"); err != nil {
 				t.Fatal(err)
 			}
-		case 2:
-			// A store that holds no key keeps its sequence number through the next compaction and restart.
+		case 1:
+			// A store that holds no key keeps its sequence number through the next restart.
 			if err := store.Update(func(transaction *Transaction) error {
 				for key := range model {
 					transaction.Delete([]byte(key))

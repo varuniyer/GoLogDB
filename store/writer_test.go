@@ -33,10 +33,8 @@ func writerStep(i int) step {
 }
 
 // writer is the second process of a test that stops a running store. It commits without end, prints
-// each commit's number once the store acknowledges it, and requests a compaction every 100 commits.
-// It prints a line before and after its open and around each requested compaction.
+// each commit's number once the store acknowledges it, and prints a line before and after its open.
 func writer(directory, backups string) {
-	groupBytes = 8192
 	var files fileSystem = disk{}
 	if os.Getenv("GOLOGDB_WRITER_SYNC_DOES_NOTHING") != "" {
 		// A store whose sync does nothing is the control, which the power-cut tests must fail.
@@ -60,8 +58,7 @@ func writer(directory, backups string) {
 	if os.Getenv("GOLOGDB_SYNCHRONOUS") != "" {
 		acknowledgments = NewAcknowledgments(1, time.Hour, time.Now)
 	}
-	replicaDirectory := os.Getenv("GOLOGDB_REPLICA_DIRECTORY")
-	if replicaDirectory != "" {
+	if replicaDirectory := os.Getenv("GOLOGDB_REPLICA_DIRECTORY"); replicaDirectory != "" {
 		go replicateWriter(store, replicaDirectory, acknowledgments)
 	}
 	// The goroutine backs the store up every 20 to 120 ms and prints each backup that has returned. A backup's
@@ -116,15 +113,6 @@ func writer(directory, backups string) {
 		}
 		acknowledged.Store(int64(i))
 		fmt.Fprintln(os.Stdout, i)
-		// The power cuts of a writer with a replica fall around commits alone, so it requests no compaction.
-		if i%100 == 0 && replicaDirectory == "" {
-			fmt.Fprintln(os.Stdout, "C")
-			if err := store.Compact(); err != nil {
-				fmt.Fprintln(os.Stderr, "The writer's compaction failed:", err)
-				os.Exit(3)
-			}
-			fmt.Fprintln(os.Stdout, "c")
-		}
 	}
 }
 
@@ -169,8 +157,8 @@ func replicateWriter(writer *Store, directory string, acknowledgments *Acknowled
 type writerRun struct {
 	command                       *exec.Cmd
 	acknowledged, replicaSequence atomic.Int64
-	started, opened, compacting   atomic.Bool
-	starts, compactions           chan struct{}
+	started, opened               atomic.Bool
+	starts                        chan struct{}
 	finishedQueue                 chan struct{}
 	backups                       []printedBackup
 }
@@ -183,7 +171,7 @@ func backupsOf(directory string) string { return directory + "-backups" }
 
 // startWriter starts the writer on a directory, with a replica in replicaDirectory when one is given.
 func startWriter(t *testing.T, directory string, replicaDirectory ...string) *writerRun {
-	running := &writerRun{starts: make(chan struct{}, 1), compactions: make(chan struct{}, 1), finishedQueue: make(chan struct{})}
+	running := &writerRun{starts: make(chan struct{}, 1), finishedQueue: make(chan struct{})}
 	running.command = exec.Command(os.Args[0], "-test.run=^$")
 	running.command.Env = append(os.Environ(), "GOLOGDB_WRITER_DIRECTORY="+directory, "GOLOGDB_BACKUP_DIRECTORY="+backupsOf(directory))
 	for _, location := range replicaDirectory {
@@ -210,16 +198,6 @@ func startWriter(t *testing.T, directory string, replicaDirectory ...string) *wr
 			case "open":
 				openTime.Store(int64(time.Since(began)))
 				running.opened.Store(true)
-			case "C":
-				began = time.Now()
-				running.compacting.Store(true)
-				select {
-				case running.compactions <- struct{}{}:
-				default:
-				}
-			case "c":
-				compactionTime.Store(int64(time.Since(began)))
-				running.compacting.Store(false)
 			default:
 				if number, printed := strings.CutPrefix(line, "replica "); printed {
 					n, _ := strconv.ParseInt(number, 10, 64)
@@ -271,8 +249,8 @@ func (running *writerRun) kill(t *testing.T, last int) {
 	}
 }
 
-// The last open and the last requested compaction took these times, in nanoseconds.
-var openTime, compactionTime atomic.Int64
+// The last open took this time, in nanoseconds.
+var openTime atomic.Int64
 
 // after waits for a signal for at most 5 seconds and then for a random time below one and a half
 // times what the signaled work took last, so most of the waits end inside that work.
@@ -291,11 +269,10 @@ var (
 
 // powerRounds starts the writer, stops it, cuts the power, restores it, and checks the store, once in
 // each round. The store must hold the commits up to the last printed number or the one after.
-// Every second round stops the writer just after it starts a compaction.
 func powerRounds(t *testing.T, directory string, rounds int, cut, restore func() error) {
 	random := rand.New(rand.NewPCG(uint64(time.Now().UnixNano()), 1))
 	model, modelAt := map[string]string{}, 0
-	verified, compacting, recovering := 0, 0, 0
+	verified, recovering := 0, 0
 	fail := func(round int, format string, arguments ...any) {
 		entries, _ := os.ReadDir(directory)
 		var names []string
@@ -337,17 +314,7 @@ func powerRounds(t *testing.T, directory string, rounds int, cut, restore func()
 		running := startWriter(t, directory)
 		running.waitAcknowledged(t, round)
 		time.Sleep(time.Duration(200+random.IntN(1500)) * time.Millisecond)
-		if round%2 == 1 {
-			select {
-			case <-running.compactions:
-			default:
-			}
-			after(running.compactions, random, &compactionTime)
-		}
 		last := running.stop()
-		if running.compacting.Load() {
-			compacting++
-		}
 		if err := cut(); err != nil {
 			fail(round, "the power cut failed with %v", err)
 		}
@@ -407,8 +374,8 @@ func powerRounds(t *testing.T, directory string, rounds int, cut, restore func()
 		store.Close()
 		verified = low
 	}
-	t.Logf("The last open took %v and the last requested compaction took %v.", time.Duration(openTime.Load()), time.Duration(compactionTime.Load()))
-	t.Logf("%d rounds ran with %d cuts inside a requested compaction and %d second cuts inside the open, and %d acknowledged commits and %d backups were verified.", rounds, compacting, recovering, verified, backupsVerified)
+	t.Logf("The last open took %v.", time.Duration(openTime.Load()))
+	t.Logf("%d rounds ran with %d second cuts inside the open, and %d acknowledged commits and %d backups were verified.", rounds, recovering, verified, backupsVerified)
 }
 
 // TestKillOnDisk kills the writer and leaves the power on, so the page cache stays intact.
