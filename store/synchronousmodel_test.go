@@ -1,7 +1,6 @@
 package store
 
 import (
-	"fmt"
 	"maps"
 	"math/bits"
 	"math/rand/v2"
@@ -73,18 +72,15 @@ const (
 	reportAfterAppend rule = iota
 	// reportBeforeAppend reports the sequence number of a chunk before AppendLog writes it.
 	reportBeforeAppend
-	// reportSegmentCopyPosition reports the sequence number of a segment copy's temporary file.
-	reportSegmentCopyPosition
 	// acknowledgeAtCommit acknowledges each commit as the primary's commit returns.
 	acknowledgeAtCommit
 )
 
-// A simulatedReplica is a replica store on a disk of its own, with the segment copy that it receives.
+// A simulatedReplica is a replica store on a disk of its own.
 type simulatedReplica struct {
-	memory      *memoryFileSystem
-	store       *Store
-	identity    ReplicaIdentity
-	segmentCopy *SegmentCopy
+	memory   *memoryFileSystem
+	store    *Store
+	identity ReplicaIdentity
 }
 
 // A replicatedCommit is a commit that changed the primary's store. It holds the commit's sequence number, the model
@@ -213,38 +209,11 @@ func (synchronousRun *run) advanceClock() {
 	synchronousRun.record()
 }
 
-// stepReplica lets a replica take one chunk of the primary's log, or one chunk of a segment copy.
+// stepReplica lets a replica take one chunk of the primary's log.
 func (synchronousRun *run) stepReplica(replica *simulatedReplica) {
 	n := synchronousRun.chunks
 	synchronousRun.chunks++
 	if synchronousRun.schedule.chunk(n) == isLost {
-		return
-	}
-	if replica.segmentCopy != nil {
-		segmentCopy := replica.segmentCopy
-		_, size, tail := segmentCopy.Position()
-		part, err := synchronousRun.primary.ReadLog(segmentCopy.segment, size, tail, 200)
-		if err != nil {
-			synchronousRun.t.Fatal(err)
-		}
-		if part.State != LogData || len(part.Data) == 0 {
-			segmentCopy.Abort()
-			replica.segmentCopy = nil
-			return
-		}
-		if err := segmentCopy.Append(part.Data); err != nil {
-			synchronousRun.t.Fatal(err)
-		}
-		if synchronousRun.rule == reportSegmentCopyPosition {
-			synchronousRun.sendReport(replica, segmentCopy.sequence)
-		}
-		if segmentCopy.Complete() {
-			if err := segmentCopy.Finish(); err != nil {
-				synchronousRun.t.Fatal(err)
-			}
-			replica.segmentCopy = nil
-			synchronousRun.reportStored(replica)
-		}
 		return
 	}
 	position, err := replica.store.LogPosition()
@@ -258,12 +227,6 @@ func (synchronousRun *run) stepReplica(replica *simulatedReplica) {
 	switch read.State {
 	case LogDiverged:
 		synchronousRun.t.Fatal("a replica's log diverged from the primary's")
-	case LogSegmentGone:
-		var err error
-		if replica.segmentCopy, err = replica.store.BeginSegmentCopy(read.Segment); err != nil {
-			synchronousRun.t.Fatal(err)
-		}
-		return
 	}
 	if len(read.Data) == 0 {
 		return
@@ -400,7 +363,7 @@ func TestSynchronousPowerCutPoints(t *testing.T) {
 	for seed := uint64(1); seed <= 2; seed++ {
 		for _, commitSchedule := range schedules(seed) {
 			synchronousRun := newRun(t, 1, 1, reportAfterAppend, commitSchedule, func(memory *memoryFileSystem) fileSystem { return memory })
-			synchronousRun.work(workload(seed))
+			synchronousRun.work(uncompacted(workload(seed)))
 			if violations := synchronousRun.checkEventStates(t.Errorf); violations > 0 {
 				t.Errorf("workload %d, schedule %s: %d event states left an acknowledged commit missing", seed, commitSchedule.name, violations)
 			}
@@ -422,14 +385,13 @@ func TestSynchronousPowerCutPoints(t *testing.T) {
 func TestSynchronousPowerCutPointsFindLoss(t *testing.T) {
 	prompt := schedules(1)[0]
 	for name, wrong := range map[string]rule{
-		"acknowledging at the primary's commit":     acknowledgeAtCommit,
-		"reporting a chunk before it is appended":   reportBeforeAppend,
-		"reporting a segment copy's temporary file": reportSegmentCopyPosition,
+		"acknowledging at the primary's commit":   acknowledgeAtCommit,
+		"reporting a chunk before it is appended": reportBeforeAppend,
 	} {
 		violations := 0
 		for seed := uint64(1); seed <= 3 && violations == 0; seed++ {
 			synchronousRun := newRun(t, 1, 1, wrong, prompt, func(memory *memoryFileSystem) fileSystem { return memory })
-			synchronousRun.work(workload(seed))
+			synchronousRun.work(uncompacted(workload(seed)))
 			violations += synchronousRun.checkEventStates(t.Logf)
 			found, _ := synchronousRun.checkReplicaCuts(t.Logf, 24)
 			violations += found
@@ -442,7 +404,7 @@ func TestSynchronousPowerCutPointsFindLoss(t *testing.T) {
 	violations := 0
 	for seed := uint64(1); seed <= 3 && violations == 0; seed++ {
 		synchronousRun := newRun(t, 1, 1, reportAfterAppend, prompt, func(memory *memoryFileSystem) fileSystem { return unsynced{memory} })
-		synchronousRun.work(workload(seed))
+		synchronousRun.work(uncompacted(workload(seed)))
 		violations, _ = synchronousRun.checkReplicaCuts(t.Logf, 24)
 	}
 	if violations == 0 {
@@ -453,7 +415,7 @@ func TestSynchronousPowerCutPointsFindLoss(t *testing.T) {
 func TestSynchronousWithTwoRequiredReplicas(t *testing.T) {
 	for _, commitSchedule := range schedules(3) {
 		synchronousRun := newRun(t, 2, 2, reportAfterAppend, commitSchedule, func(memory *memoryFileSystem) fileSystem { return memory })
-		synchronousRun.work(workload(3))
+		synchronousRun.work(uncompacted(workload(3)))
 		if violations := synchronousRun.checkEventStates(t.Errorf); violations > 0 {
 			t.Errorf("schedule %s: %d event states left an acknowledged commit missing from a replica", commitSchedule.name, violations)
 		}
@@ -487,7 +449,7 @@ func TestTheSelectionRulePromotesAReplicaThatHoldsEveryAcknowledgedWrite(t *test
 		replicas, required := replicaCounts[0], replicaCounts[1]
 		for _, commitSchedule := range schedules(5) {
 			synchronousRun := newRun(t, replicas, required, reportAfterAppend, commitSchedule, func(memory *memoryFileSystem) fileSystem { return memory })
-			synchronousRun.work(workload(5))
+			synchronousRun.work(uncompacted(workload(5)))
 			for i, state := range synchronousRun.eventStates {
 				for mask := 1; mask < 1<<replicas; mask++ {
 					if bits.OnesCount(uint(mask)) != replicas-required+1 {
@@ -512,7 +474,7 @@ func TestPromotingOneFixedReplicaOfTwoLosesAcknowledgedWrites(t *testing.T) {
 	lost := 0
 	for _, commitSchedule := range schedules(5) {
 		synchronousRun := newRun(t, 2, 1, reportAfterAppend, commitSchedule, func(memory *memoryFileSystem) fileSystem { return memory })
-		synchronousRun.work(workload(5))
+		synchronousRun.work(uncompacted(workload(5)))
 		for _, state := range synchronousRun.eventStates {
 			for _, only := range [][]int{{0}, {1}} {
 				if promotedHolds(synchronousRun, state, only) != nil {
@@ -525,30 +487,4 @@ func TestPromotingOneFixedReplicaOfTwoLosesAcknowledgedWrites(t *testing.T) {
 		t.Fatal("promoting a single replica of two with N equal to 1 kept every acknowledged write, so the schedules cannot show why the selection rule takes F - N + 1 replicas")
 	}
 	t.Logf("%d event states lost an acknowledged write when one replica of two was promoted alone.", lost)
-}
-
-// TestASegmentCopyAcknowledgesNothingBeforeItFinishes requires that, while a replica receives a segment copy, its
-// reports stay at the sequence number of its stored log.
-func TestASegmentCopyAcknowledgesNothingBeforeItFinishes(t *testing.T) {
-	synchronousRun := newRun(t, 1, 1, reportAfterAppend, schedules(1)[0], func(memory *memoryFileSystem) fileSystem { return memory })
-	replica := synchronousRun.replicas[0]
-	for i := range 30 {
-		synchronousRun.advance([]step{{name: "commit", changes: []change{{key: fmt.Sprint("k", i%5), value: make([]byte, 100)}}}})
-	}
-	synchronousRun.drain()
-	synchronousRun.advance([]step{{name: "compact"}, {name: "commit", changes: []change{{key: "after", value: []byte("x")}}}})
-	// The primary's new commit sits above the segment copy, so the commit cannot be acknowledged until Finish ran.
-	if synchronousRun.commits[len(synchronousRun.commits)-1].acknowledged && replica.store.segment == 0 {
-		t.Fatal("a commit was acknowledged while the replica still held the old segment")
-	}
-	for round := 0; round < 200 && replica.store.segment == 0; round++ {
-		synchronousRun.stepReplica(replica)
-		synchronousRun.advanceClock()
-		if last := synchronousRun.commits[len(synchronousRun.commits)-1]; last.acknowledged && replica.store.segment == 0 {
-			t.Fatalf("the last commit was acknowledged at round %d while the replica held the old segment", round)
-		}
-	}
-	if replica.store.segment == 0 {
-		t.Fatal("the replica never finished the segment copy")
-	}
 }

@@ -2,9 +2,7 @@ package store
 
 import (
 	"bytes"
-	"errors"
 	"fmt"
-	"os"
 )
 
 // checkRecords reads a chunk of whole records whose first record's checksum continues chainedChecksum. It returns the
@@ -62,104 +60,4 @@ func (store *Store) AppendLog(chunk []byte) error {
 		store.deleted.record(record.changes, record.sequence)
 	}
 	return nil
-}
-
-// A SegmentCopy is a segment that a replica receives in place of its own, because the primary compacted.
-// It holds the records in a temporary file and its own index until Finish swaps them in. One goroutine
-// uses it, and Store calls may run beside it.
-type SegmentCopy struct {
-	store               *Store
-	segment             uint32
-	temporary           string
-	file                file
-	keys                index
-	deleted             *deletedKeys
-	size                int64
-	chainedChecksum     uint32
-	sequence            uint64
-	tail                []byte
-	sawMarker, atMarker bool
-	started             bool
-}
-
-// BeginSegmentCopy starts a segment copy by segment, which is the number of the primary's new segment.
-func (store *Store) BeginSegmentCopy(segment uint32) (*SegmentCopy, error) {
-	temporary := store.path(segment) + ".tmp"
-	opened, err := store.files.OpenFile(temporary, os.O_CREATE|os.O_TRUNC|os.O_RDWR, 0o600)
-	if err != nil {
-		return nil, err
-	}
-	return &SegmentCopy{store: store, segment: segment, temporary: temporary, file: opened, keys: newIndex(), deleted: newDeletedKeys(), chainedChecksum: segment}, nil
-}
-
-// Position returns the number of the segment, the bytes received, and the last 12 of them, which are what
-// a ReadLog request names to continue.
-func (segmentCopy *SegmentCopy) Position() (segment uint32, size int64, tail []byte) {
-	return segmentCopy.segment, segmentCopy.size, segmentCopy.tail
-}
-
-func (segmentCopy *SegmentCopy) Append(chunk []byte) error {
-	records, chainedChecksum, sequence, err := checkRecords(chunk, segmentCopy.segment, segmentCopy.chainedChecksum, segmentCopy.sequence)
-	if err != nil || len(records) == 0 {
-		return err
-	}
-	if _, err := segmentCopy.file.Write(chunk); err != nil {
-		return err
-	}
-	for _, record := range records {
-		applyChanges(&segmentCopy.keys, record.changes, record.offsets, segmentCopy.size+record.start)
-		if !record.isMarker {
-			if !segmentCopy.started {
-				segmentCopy.deleted.minimum = record.sequence
-			}
-			segmentCopy.started = true
-			segmentCopy.deleted.record(record.changes, record.sequence)
-		}
-		segmentCopy.sawMarker, segmentCopy.atMarker = segmentCopy.sawMarker || record.isMarker, record.isMarker
-	}
-	segmentCopy.size, segmentCopy.chainedChecksum, segmentCopy.sequence, segmentCopy.tail = segmentCopy.size+int64(len(chunk)), chainedChecksum, sequence, bytes.Clone(chunk[len(chunk)-headerBytes:])
-	return nil
-}
-
-// Complete reports whether the bytes received end at a marker after the first marker, which is a state
-// that the primary acknowledged.
-func (segmentCopy *SegmentCopy) Complete() bool { return segmentCopy.sawMarker && segmentCopy.atMarker }
-
-func (segmentCopy *SegmentCopy) Abort() {
-	segmentCopy.file.Close()
-	segmentCopy.store.files.Remove(segmentCopy.temporary)
-}
-
-// Finish syncs the new segment, renames it into place, and makes it the store's log in place of the old
-// segment. A failure before the rename leaves the store as it was, and one after it stops the store.
-func (segmentCopy *SegmentCopy) Finish() error {
-	if !segmentCopy.Complete() {
-		return errors.New("the segment copy ends before a marker")
-	}
-	store := segmentCopy.store
-	store.writing.Lock()
-	defer store.writing.Unlock()
-	if store.failed != nil {
-		return store.failed
-	}
-	err := segmentCopy.file.Sync()
-	if err == nil {
-		if err = store.files.Rename(segmentCopy.temporary, store.path(segmentCopy.segment)); err == nil {
-			err = store.files.SyncDirectory(store.directory)
-		}
-	}
-	if err != nil {
-		segmentCopy.file.Close()
-		store.failed = err
-		return err
-	}
-	store.reading.Lock()
-	old, obsolete := store.log, store.path(store.segment)
-	store.log, store.keys, store.deleted, store.segment, store.size, store.chainedChecksum, store.sequence = segmentCopy.file, segmentCopy.keys, segmentCopy.deleted, segmentCopy.segment, segmentCopy.size, segmentCopy.chainedChecksum, segmentCopy.sequence
-	store.dictionaries.Clear()
-	store.notify()
-	store.reading.Unlock()
-	old.Close()
-	store.files.Remove(obsolete)
-	return store.files.SyncDirectory(store.directory)
 }

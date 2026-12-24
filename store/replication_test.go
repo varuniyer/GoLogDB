@@ -5,12 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"testing"
 )
 
 // pull copies what the primary holds into the replica through ReadLog and AppendLog in chunks of at most
-// most bytes, and through a segment copy when the primary's segment changed. A segment copy that the primary's
-// next compaction outdates is dropped, and the next round starts another.
+// most bytes.
 func pull(primary, replica *Store, most int) error {
 	for range 100000 {
 		position, err := replica.LogPosition()
@@ -25,33 +25,7 @@ func pull(primary, replica *Store, most int) error {
 		case LogDiverged:
 			return errors.New("the replica's log belongs to another history than the primary's")
 		case LogSegmentGone:
-			segmentCopy, err := replica.BeginSegmentCopy(read.Segment)
-			if err != nil {
-				return err
-			}
-			for !segmentCopy.Complete() {
-				_, size, tail := segmentCopy.Position()
-				part, err := primary.ReadLog(read.Segment, size, tail, most)
-				if err != nil || part.State != LogData || len(part.Data) == 0 {
-					segmentCopy.Abort()
-					if err == nil && part.State != LogSegmentGone {
-						err = fmt.Errorf("the primary answered state %d with %d bytes before the segment copy was complete", part.State, len(part.Data))
-					}
-					if err != nil {
-						return err
-					}
-					break
-				}
-				if err := segmentCopy.Append(part.Data); err != nil {
-					segmentCopy.Abort()
-					return err
-				}
-			}
-			if segmentCopy.Complete() {
-				if err := segmentCopy.Finish(); err != nil {
-					return err
-				}
-			}
+			return errors.New("the primary's segment is gone")
 		default:
 			if len(read.Data) == 0 {
 				return nil
@@ -64,10 +38,14 @@ func pull(primary, replica *Store, most int) error {
 	return errors.New("the pull runs past its round limit")
 }
 
+// uncompacted returns a workload without its compactions, for a run with a replica, which follows one segment.
+func uncompacted(steps []step) []step {
+	return slices.DeleteFunc(steps, func(workloadStep step) bool { return workloadStep.name == "compact" })
+}
+
 // TestReplicaEqualsPrimary pulls after each step of a workload, in chunks of several sizes, and requires
 // the replica's contents, sequence number, and log bytes to equal the primary's and to survive a restart.
 func TestReplicaEqualsPrimary(t *testing.T) {
-	segmentCopies := 0
 	for seed := uint64(1); seed <= 3; seed++ {
 		for _, most := range []int{1, 100, 1 << 20} {
 			primaryMemory, replicaMemory := newMemoryFileSystem(nil), newMemoryFileSystem(nil)
@@ -79,15 +57,13 @@ func TestReplicaEqualsPrimary(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			for i, workloadStep := range workload(seed) {
-				segment := primary.segment
+			for i, workloadStep := range uncompacted(workload(seed)) {
 				if primary, err = runStep(primary, primaryMemory, workloadStep); err != nil && err != errCondition {
 					t.Fatalf("step %d: %v", i, err)
 				}
 				if err := pull(primary, replica, most); err != nil {
 					t.Fatalf("workload %d, chunks of %d, step %d (%s): %v", seed, most, i, workloadStep.name, err)
 				}
-				segmentCopies += int(replica.segment - segment)
 				if i%5 == 4 {
 					replica.Close()
 					if replica, err = openGuarded(replicaMemory, "f"); err != nil {
@@ -96,18 +72,14 @@ func TestReplicaEqualsPrimary(t *testing.T) {
 				}
 				want, _ := contents(primary)
 				got, err := contents(replica)
-				if err != nil || !maps.Equal(got, want) || replica.sequence != primary.sequence || replica.segment != primary.segment ||
+				if err != nil || !maps.Equal(got, want) || replica.sequence != primary.sequence ||
 					!bytes.Equal(logOf(replicaMemory, replica), logOf(primaryMemory, primary)) {
-					t.Fatalf("workload %d, chunks of %d, step %d (%s): the replica holds %s at sequence %d, segment %d, and the primary %s at %d, %d (%v)",
-						seed, most, i, workloadStep.name, short(got), replica.sequence, replica.segment, short(want), primary.sequence, primary.segment, err)
+					t.Fatalf("workload %d, chunks of %d, step %d (%s): the replica holds %s at sequence %d and the primary %s at %d (%v)",
+						seed, most, i, workloadStep.name, short(got), replica.sequence, short(want), primary.sequence, err)
 				}
 			}
 		}
 	}
-	if segmentCopies == 0 {
-		t.Fatal("no compaction made a replica take a new segment")
-	}
-	t.Logf("The replicas took %d new segments after compactions of the primary.", segmentCopies)
 }
 
 // TestAppendLogRefusesWhatItCannotVerify gives a replica chunks that break each check and requires that
@@ -179,49 +151,5 @@ func TestAppendLogWritesOneRecordPerSync(t *testing.T) {
 	}
 	if replicaMemory.counts["write"]-writes != 6 || replicaMemory.counts["sync"]-syncs != 6 {
 		t.Fatalf("five commits took %d writes and %d syncs, and the test expects six of each", replicaMemory.counts["write"]-writes, replicaMemory.counts["sync"]-syncs)
-	}
-}
-
-// TestSegmentCopy checks the steps of a segment copy: it is incomplete until the first marker, Finish
-// refuses it then, Abort removes its file, and a finished one leaves a single segment.
-func TestSegmentCopy(t *testing.T) {
-	primaryMemory, replicaMemory := newMemoryFileSystem(nil), newMemoryFileSystem(nil)
-	primary, _ := openOn(primaryMemory, "d")
-	replica, _ := openOn(replicaMemory, "f")
-	for i := range 20 {
-		commitStep(primary, step{changes: []change{{key: fmt.Sprint("k", i), value: make([]byte, 200)}}})
-	}
-	pull(primary, replica, 1<<20)
-	if err := primary.Compact(); err != nil {
-		t.Fatal(err)
-	}
-	read, _ := primary.ReadLog(0, 0, nil, 1<<20)
-	if read.State != LogSegmentGone {
-		t.Fatalf("the old segment answers state %d", read.State)
-	}
-	segmentCopy, err := replica.BeginSegmentCopy(read.Segment)
-	if err != nil {
-		t.Fatal(err)
-	}
-	first, _ := primary.ReadLog(read.Segment, 0, nil, 1)
-	if err := segmentCopy.Append(first.Data); err != nil || segmentCopy.Complete() {
-		t.Fatalf("the first record of the base appended with %v and left Complete as %v", err, segmentCopy.Complete())
-	}
-	if err := segmentCopy.Finish(); err == nil {
-		t.Fatal("Finish took a segment copy that ends before the first marker")
-	}
-	segmentCopy.Abort()
-	if _, held := replicaMemory.volatile()["00000001.log.tmp"]; held {
-		t.Fatal("Abort left the temporary file")
-	}
-	if got, _ := contents(replica); len(got) != 20 || replica.segment != 0 {
-		t.Fatal("an aborted segment copy changed the replica")
-	}
-	if err := pull(primary, replica, 500); err != nil {
-		t.Fatal(err)
-	}
-	names := replicaMemory.volatile()
-	if _, held := names["00000000.log"]; held || len(names) != 1 || replica.segment != 1 {
-		t.Fatalf("after the segment copy the replica's files are %d and its segment is %d", len(names), replica.segment)
 	}
 }

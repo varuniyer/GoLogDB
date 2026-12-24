@@ -113,31 +113,6 @@ func TestAReplicaServesTheReadsOfItsPrimary(t *testing.T) {
 	}
 }
 
-func TestAReplicaReplicatesACompactionOfItsPrimary(t *testing.T) {
-	primary, address := startPrimary(t, nil, keepLimits)
-	client := newProject(t, address, nil, "one")
-	running := startReplica(t, t.TempDir(), address, "")
-	var last uint64
-	for round := range 5 {
-		for i := range 30 {
-			last = client.must(t, statusOK, putRequest(fmt.Sprint("k", i%7), strings.Repeat(fmt.Sprint(round), 100+i))).uint64()
-		}
-		if err := primary.store.Compact(); err != nil {
-			t.Fatal(err)
-		}
-		last = client.must(t, statusOK, putRequest("after", fmt.Sprint(round))).uint64()
-		running.waitFor(t, last)
-	}
-	want, got := client.scan(t, "", 0, "", everything), login(t, running.address, nil, "one", "one password").scan(t, "", 0, "", everything)
-	if !slices.Equal(want.keys, got.keys) || !slices.Equal(want.values, got.values) || len(got.keys) != 8 {
-		t.Fatalf("the primary lists %q and the replica %q", want.keys, got.keys)
-	}
-	primaryPosition, _ := primary.store.LogPosition()
-	if position, _ := running.store.LogPosition(); position.Segment != primaryPosition.Segment || position.Segment != 5 || position.Size != primaryPosition.Size {
-		t.Fatalf("the replica is at segment %d, size %d, and the primary at %d, %d", position.Segment, position.Size, primaryPosition.Segment, primaryPosition.Size)
-	}
-}
-
 func TestAReplicaLoadsTheCredentialsThatItsPrimaryChanges(t *testing.T) {
 	_, address := startPrimary(t, nil, keepLimits)
 	admin := login(t, address, nil, adminName, adminPassword)
@@ -214,7 +189,7 @@ func TestAReplicaStopsWhereItsLogIsNotAPrefix(t *testing.T) {
 	}
 }
 
-func TestAReplicaRefusesAPrimaryOfAnOlderSegment(t *testing.T) {
+func TestAReplicaRefusesAPrimaryOfAnotherSegment(t *testing.T) {
 	_, address := startPrimary(t, nil, keepLimits)
 	directory := t.TempDir()
 	// A replica's directory that holds segment 3 meets a primary at segment 0.
@@ -224,11 +199,11 @@ func TestAReplicaRefusesAPrimaryOfAnOlderSegment(t *testing.T) {
 	running := startReplica(t, directory, address, "")
 	select {
 	case err := <-running.ended:
-		if err == nil || !strings.Contains(err.Error(), "older than or equal to") {
+		if err == nil || !strings.Contains(err.Error(), "follows one segment") {
 			t.Fatalf("the replica stopped with %v", err)
 		}
 	case <-time.After(10 * time.Second):
-		t.Fatal("the replica took an older segment")
+		t.Fatal("the replica took another segment")
 	}
 }
 

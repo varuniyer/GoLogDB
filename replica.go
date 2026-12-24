@@ -313,12 +313,7 @@ func (replica *replica) connect(ctx context.Context) error {
 			return fatalError{fmt.Errorf("the replica holds %d bytes of segment %d at sequence %d, and the primary's segment %d holds %d bytes at sequence %d, which differ from a continuation of the replica's log",
 				position.Size, position.Segment, position.Sequence, received.segment, received.size, received.sequence)}
 		case store.LogSegmentGone:
-			if received.segment <= position.Segment {
-				return fatalError{fmt.Errorf("the primary's segment is %d, which is older than or equal to the replica's %d", received.segment, position.Segment)}
-			}
-			if err := replica.copySegment(ctx, call, received.segment); err != nil {
-				return err
-			}
+			return fatalError{fmt.Errorf("the primary's segment is %d and the replica's is %d, and a replica follows one segment", received.segment, position.Segment)}
 		default:
 			if len(received.data) == 0 {
 				continue
@@ -349,7 +344,6 @@ func (replica *replica) ask(call func([]byte, uint32) ([]byte, error), segment u
 	body := streamRequest(segment, offset, tail)
 	var stored uint64
 	if replica.synchronous {
-		// The stored log stays the old segment's until a segment copy finishes, so a segment copy's offsets claim nothing.
 		position, err := replica.store.LogPosition()
 		if err != nil {
 			return answer{}, fatalError{err}
@@ -392,40 +386,4 @@ func (replica *replica) record(state synchronousState) {
 		return
 	}
 	replica.reported, replica.recorded = state, true
-}
-
-// copySegment receives the primary's segment from its start into a segment copy and swaps it in at the first
-// marker. It returns to the caller when the primary compacts again, which starts the segment copy over.
-func (replica *replica) copySegment(ctx context.Context, call func([]byte, uint32) ([]byte, error), segment uint32) error {
-	segmentCopy, err := replica.store.BeginSegmentCopy(segment)
-	if err != nil {
-		return fatalError{err}
-	}
-	for !segmentCopy.Complete() && ctx.Err() == nil {
-		_, size, tail := segmentCopy.Position()
-		received, err := replica.ask(call, segment, uint64(size), tail)
-		if err != nil {
-			segmentCopy.Abort()
-			return err
-		}
-		if received.state != store.LogData || len(received.data) == 0 {
-			segmentCopy.Abort()
-			if received.state == store.LogSegmentGone {
-				return nil
-			}
-			return fatalError{fmt.Errorf("the primary's segment %d answered state %d with %d bytes before its first marker", segment, received.state, len(received.data))}
-		}
-		if err := segmentCopy.Append(received.data); err != nil {
-			segmentCopy.Abort()
-			return fatalError{err}
-		}
-	}
-	if !segmentCopy.Complete() {
-		segmentCopy.Abort()
-		return ctx.Err()
-	}
-	if err := segmentCopy.Finish(); err != nil {
-		return fatalError{err}
-	}
-	return replica.server.reloadCredentials()
 }

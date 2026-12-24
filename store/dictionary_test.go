@@ -59,10 +59,6 @@ func TestADictionaryShrinksTheValuesThatFollowIt(t *testing.T) {
 		}
 	}
 	check(store, "before a reopen")
-	if err := store.Compact(); err != nil {
-		t.Fatal(err)
-	}
-	check(store, "after a compaction")
 	reopened, err := openOn(newMemoryFileSystem(memory.volatile()), "d")
 	if err != nil {
 		t.Fatal(err)

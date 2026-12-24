@@ -6,7 +6,7 @@ A replica is a server that holds a copy of another server's store, which is the 
 
 A replica appends the primary's records to its own segment byte for byte, and it verifies every record's length and chained checksum before it writes (see [Log Format and Replay](format.md)). It receives a commit only after the primary acknowledged it, so each state that a replica serves is a state that the primary held after a commit.
 
-The replica logs how far it lags the primary once a minute. It reconnects after a lost connection, after 1 second at first and then after at most 30 seconds, and it stops with an error when its log diverged from the primary's or the primary's segment is older than its own.
+The replica logs how far it lags the primary once a minute. It reconnects after a lost connection, after 1 second at first and then after at most 30 seconds, and it stops with an error when its log diverged from the primary's or the primary's segment differs from its own.
 
 ## Command Lines
 
@@ -57,11 +57,9 @@ An operator who prefers availability restarts the primary without `-synchronous-
 
 With F replicas, the replica with the highest sequence number among any F - N + 1 of them holds every acknowledged write. With F equal to N, any one replica holds them. With 2 replicas and N equal to 1, the operator reads both replicas' sequence numbers and promotes the higher one. The operator stops the old primary before promoting, and builds it again as a replica on an empty directory.
 
-### Restarts and Compactions
+### Restarts
 
 A replica that restarts leaves the count when its connection ends, and it counts again after it caught up, so writes get status 10 meanwhile when it is the only replica. The writes that the primary acknowledged before a restart are on the replicas already.
-
-A compaction of the primary writes a new segment, which a replica receives into a temporary file. The replica's stored log stays the old segment until the segment copy finishes, so its reported sequence number stays where it was and each write that arrives meanwhile waits. Writes get status 11 when the segment copy takes longer than `-synchronous-timeout`. The segment copy transfers the live data once, so it takes about the live bytes over the link's rate plus the sync of the temporary file. An operator sets `-synchronous-timeout` above that time for the store's size.
 
 ## The Role File
 
@@ -86,7 +84,3 @@ Promotion is manual. A promoted replica holds the primary's commits through its 
 ## Two Primaries
 
 Two primaries can run at once. A primary that stays up after an operator promotes its replica goes on accepting commits that the promoted server never receives, and the two stores hold different histories above their shared prefix. The operator stops the old primary before promoting.
-
-## The Primary's Compaction
-
-A compaction of the primary writes a new segment. The replica then streams that segment from its first byte into a temporary file, syncs it, renames it over the old segment's name, and swaps its in-memory index for the one that it built beside the old one. Reads continue on the old segment until the swap. The replica takes a new segment only after it holds a marker at the end of what it received, and its segment changes only through the primary's compactions.

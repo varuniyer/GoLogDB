@@ -222,8 +222,8 @@ func TestOpeningAnUncompactedLogRebuildsTheTable(t *testing.T) {
 	}
 }
 
-// TestReplicaTablesEqualTheirOwnLogs pulls into a replica through records and through a segment copy
-// after a compaction, and requires the replica's table to equal the one that its log gives.
+// TestReplicaTablesEqualTheirOwnLogs pulls into a replica and requires the replica's table to equal the one
+// that its log gives.
 func TestReplicaTablesEqualTheirOwnLogs(t *testing.T) {
 	withDeletedKeysCap(t, 5)
 	primary, err := openOn(newMemoryFileSystem(nil), "p")
@@ -239,20 +239,12 @@ func TestReplicaTablesEqualTheirOwnLogs(t *testing.T) {
 			putKeys(t, primary, fmt.Sprintf("k%d%d", round, i))
 			deleteKeys(t, primary, fmt.Sprintf("k%d%d", round, i/2))
 		}
-		if round == 1 {
-			if err := primary.Compact(); err != nil {
-				t.Fatal(err)
-			}
-		}
 		if err := pull(primary, replica, 1<<20); err != nil {
 			t.Fatal(err)
 		}
 		if err := checkDeletedKeys(replica); err != nil {
 			t.Fatalf("round %d: %v", round, err)
 		}
-	}
-	if replica.segment != 1 {
-		t.Fatalf("the replica stayed at segment %d, so no segment copy ran", replica.segment)
 	}
 }
 
