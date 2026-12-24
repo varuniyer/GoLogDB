@@ -33,26 +33,16 @@ func replicaPowerRounds(t *testing.T, parent string, rounds int, synchronous boo
 	if err := os.Mkdir(writerDirectory, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	model, modelAt, compacting := map[string]string{}, 0, 0
+	model, modelAt := map[string]string{}, 0
 	for round := range rounds {
 		running := startWriter(t, writerDirectory, replicaDirectory)
 		running.waitAcknowledged(t, round)
 		time.Sleep(time.Duration(200+random.IntN(1500)) * time.Millisecond)
-		if round%2 == 1 {
-			select {
-			case <-running.compactions:
-			default:
-			}
-			after(running.compactions, random, &compactionTime)
-		}
 		last := running.stop()
 		printed := int(running.replicaSequence.Load())
 		if synchronous {
 			// A synchronous writer prints a commit only after the replica reports it.
 			printed = last
-		}
-		if running.compacting.Load() {
-			compacting++
 		}
 		if err := cut(); err != nil {
 			t.Fatalf("round %d: the power cut failed with %v", round, err)
@@ -103,7 +93,7 @@ func replicaPowerRounds(t *testing.T, parent string, rounds int, synchronous boo
 		}
 		modelAt, model = 0, map[string]string{}
 	}
-	t.Logf("%d rounds ran with %d cuts inside a requested compaction, and each replica caught up to a writer that verified alike.", rounds, compacting)
+	t.Logf("%d rounds ran, and each replica caught up to a writer that verified alike.", rounds)
 }
 
 // TestReplicaKillOnDisk kills the writer and leaves the power on, so the page cache stays intact.

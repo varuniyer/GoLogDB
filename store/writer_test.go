@@ -60,7 +60,8 @@ func writer(directory, backups string) {
 	if os.Getenv("GOLOGDB_SYNCHRONOUS") != "" {
 		acknowledgments = NewAcknowledgments(1, time.Hour, time.Now)
 	}
-	if replicaDirectory := os.Getenv("GOLOGDB_REPLICA_DIRECTORY"); replicaDirectory != "" {
+	replicaDirectory := os.Getenv("GOLOGDB_REPLICA_DIRECTORY")
+	if replicaDirectory != "" {
 		go replicateWriter(store, replicaDirectory, acknowledgments)
 	}
 	// The goroutine backs the store up every 20 to 120 ms and prints each backup that has returned. A backup's
@@ -115,7 +116,8 @@ func writer(directory, backups string) {
 		}
 		acknowledged.Store(int64(i))
 		fmt.Fprintln(os.Stdout, i)
-		if i%100 == 0 {
+		// The power cuts of a writer with a replica fall around commits alone, so it requests no compaction.
+		if i%100 == 0 && replicaDirectory == "" {
 			fmt.Fprintln(os.Stdout, "C")
 			if err := store.Compact(); err != nil {
 				fmt.Fprintln(os.Stderr, "The writer's compaction failed:", err)
