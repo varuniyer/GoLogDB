@@ -32,34 +32,19 @@ func (selected Range) bounds() (start, end string, bounded bool) {
 // holds a key after them. With keysOnly it leaves each Value nil and reads the index alone, so it
 // lists a key whose value the disk damaged, and a Get of that key returns the error.
 func (reader Reader) Scan(selected Range, keysOnly bool, limit int) (entries []Entry, more bool, err error) {
-	keys := &reader.store.keys
 	start, end, bounded := selected.bounds()
-	currentNode, following := keys.atOrAfter(start), func(fromNode *node) *node { return fromNode.next[0] }
-	if selected.Reverse {
-		currentNode, following = keys.head, func(fromNode *node) *node { return fromNode.previous }
-		if bounded {
-			currentNode = keys.nodesBefore(end)[0]
-		}
-		for level := skipListLevels - 1; level >= 0 && !bounded; level-- {
-			for currentNode.next[level] != nil {
-				currentNode = currentNode.next[level]
-			}
-		}
-	}
-	if after := string(selected.After); selected.Resume && selected.Reverse && after <= currentNode.key {
-		currentNode = keys.nodesBefore(after)[0]
+	if after := string(selected.After); selected.Resume && selected.Reverse && (!bounded || after < end) {
+		end, bounded = after, true
 	} else if selected.Resume && !selected.Reverse && after >= start {
-		if currentNode = keys.atOrAfter(after); currentNode != nil && currentNode.key == after {
-			currentNode = currentNode.next[0]
-		}
+		start = after + "\x00"
 	}
-	for ; currentNode != nil && currentNode != keys.head && currentNode.key >= start && (!bounded || currentNode.key < end); currentNode = following(currentNode) {
+	for key, held := range reader.ascend(start, end, bounded, selected.Reverse) {
 		if len(entries) == limit {
 			return entries, true, nil
 		}
-		entry := Entry{Key: []byte(currentNode.key), Version: currentNode.version}
+		entry := Entry{Key: []byte(key), Version: held.version}
 		if !keysOnly {
-			if entry.Value, err = reader.store.value(currentNode); err != nil {
+			if entry.Value, err = reader.appendValue(nil, key, held); err != nil {
 				return nil, false, err
 			}
 		}

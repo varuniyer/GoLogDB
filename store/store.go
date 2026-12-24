@@ -20,7 +20,7 @@ import (
 type Store struct {
 	writing         sync.Mutex
 	reading         sync.RWMutex
-	keys            index
+	keys            *index
 	deleted         *deletedKeys
 	directory       string
 	files           fileSystem
@@ -167,7 +167,7 @@ func (store *Store) replay(size int64) (good int64, marked bool, err error) {
 				named[binary.BigEndian.Uint32(currentChange.storedBytes)] = true
 			}
 		}
-		applyChanges(&store.keys, record.changes, record.offsets, record.start)
+		applyChanges(store.keys, record.changes, record.offsets, record.start)
 		if first && store.segment > 0 {
 			// Deletes from before a segment above 0 are unknown, so its first record's sequence is the minimum.
 			store.deleted.minimum = record.sequence
@@ -191,7 +191,7 @@ func applyChanges(keys *index, changes []change, offsets []int64, base int64) {
 		if currentChange.isDelete {
 			keys.remove(currentChange.key)
 		} else {
-			keys.set(currentChange.key, base+offsets[i], uint32(len(currentChange.logged())), currentChange.version, currentChange.storedBytes != nil)
+			keys.set(currentChange.key, item{offset: base + offsets[i], length: uint32(len(currentChange.logged())), version: currentChange.version, isCompressed: currentChange.storedBytes != nil})
 		}
 	}
 }
@@ -212,43 +212,24 @@ func (store *Store) Close() error {
 }
 
 // A Reader reads one state of the store, which no commit changes while View runs.
-type Reader struct{ store *Store }
+type Reader struct{ snapshot }
 
 // CommittedSequence returns the sequence number of the store's last commit, which is 0 for a store without one.
-func (reader Reader) CommittedSequence() uint64 { return reader.store.sequence }
+func (reader Reader) CommittedSequence() uint64 { return reader.sequence }
 
 // View runs read on the store's state after its last commit.
 func (store *Store) View(read func(Reader) error) error {
 	store.reading.RLock()
 	defer store.reading.RUnlock()
-	return read(Reader{store})
-}
-
-// value returns a node's value as Get returns it.
-func (store *Store) value(currentNode *node) ([]byte, error) {
-	return store.appendValue(nil, currentNode)
-}
-
-// appendStored appends a node's stored bytes to destination after it reads them from the log and verifies them
-// against the checksum that follows them.
-func (store *Store) appendStored(destination []byte, currentNode *node) ([]byte, error) {
-	start, size := len(destination), int(currentNode.length)+4
-	destination = slices.Grow(destination, size)[:start+size]
-	if _, err := store.log.ReadAt(destination[start:], currentNode.offset); err != nil {
-		return destination[:start], err
-	}
-	if valueChecksum(currentNode.key, currentNode.version, destination[start:start+int(currentNode.length)]) != binary.BigEndian.Uint32(destination[start+int(currentNode.length):]) {
-		return destination[:start], fmt.Errorf("the value of %q in segment %d at offset %d is damaged", currentNode.key, store.segment, currentNode.offset)
-	}
-	return destination[:start+int(currentNode.length)], nil
+	return read(Reader{store.current()})
 }
 
 // Get returns the value of a key and its version, the sequence number of its commit at the put.
 func (reader Reader) Get(key []byte) (value []byte, version uint64, found bool, err error) {
-	currentNode, found := reader.store.keys.find(string(key))
+	held, found := reader.find(string(key))
 	if !found {
 		return nil, 0, false, nil
 	}
-	value, err = reader.store.value(currentNode)
-	return value, currentNode.version, true, err
+	value, err = reader.appendValue(nil, string(key), held)
+	return value, held.version, true, err
 }

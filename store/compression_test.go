@@ -45,11 +45,11 @@ func getFrom(store *Store, key string) (value []byte, version uint64, found bool
 }
 
 func compressedOf(store *Store, key string) bool {
-	currentNode, found := store.keys.find(key)
+	held, found := store.find(key)
 	if !found {
 		return false
 	}
-	return currentNode.isCompressed
+	return held.isCompressed
 }
 
 func TestSetCompressionRefusesBadSettings(t *testing.T) {
@@ -187,18 +187,18 @@ func TestCompressedValueBitFlips(t *testing.T) {
 	put(t, store, "a", []byte("neighbor"))
 	put(t, store, "b", value)
 	put(t, store, "c", []byte("neighbor"))
-	currentNode, _ := store.keys.find("b")
-	if !currentNode.isCompressed {
+	held, _ := store.find("b")
+	if !held.isCompressed {
 		t.Fatal("the value was stored raw")
 	}
-	for offset := currentNode.offset; offset < currentNode.offset+int64(currentNode.length)+4; offset++ {
+	for offset := held.offset; offset < held.offset+int64(held.length)+4; offset++ {
 		for bit := range 8 {
 			memory.mutex.Lock()
 			memory.names["00000000.log"].data[offset] ^= 1 << bit
 			memory.mutex.Unlock()
 			got, _, _, err := getFrom(store, "b")
 			if err == nil || !strings.Contains(err.Error(), "damaged") {
-				t.Fatalf("flipping bit %d of byte %d of the stored value gave %d bytes and the error %v", bit, offset-currentNode.offset, len(got), err)
+				t.Fatalf("flipping bit %d of byte %d of the stored value gave %d bytes and the error %v", bit, offset-held.offset, len(got), err)
 			}
 			memory.mutex.Lock()
 			memory.names["00000000.log"].data[offset] ^= 1 << bit

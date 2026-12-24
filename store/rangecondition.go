@@ -21,23 +21,35 @@ func (transaction *Transaction) changedSince(start, end string, bounded bool, si
 	if since < transaction.store.deleted.minimum {
 		return true, nil
 	}
-	for _, listed := range []*index{&transaction.store.keys, &transaction.store.deleted.keys} {
-		for currentNode := listed.atOrAfter(start); currentNode != nil && (!bounded || currentNode.key < end); currentNode = currentNode.next[0] {
-			if currentNode.version > since {
-				return true, nil
-			}
-			if *scanned++; *scanned > maxScannedKeys {
-				return false, ErrScanLimit
-			}
+	// examine reports a change after since, and counts a key against the scan's allowance.
+	examine := func(held item) (bool, error) {
+		if held.version > since {
+			return true, nil
+		}
+		if *scanned++; *scanned > maxScannedKeys {
+			return false, ErrScanLimit
+		}
+		return false, nil
+	}
+	for _, held := range transaction.store.current().ascend(start, end, bounded, false) {
+		if changed, err := examine(held); changed || err != nil {
+			return changed, err
+		}
+	}
+	for deleted := range transaction.store.deleted.keys.within(start, end, bounded) {
+		if changed, err := examine(deleted.item); changed || err != nil {
+			return changed, err
 		}
 	}
 	if transaction.changedKeys == nil {
 		changed := newIndex()
 		for key := range transaction.latest {
-			changed.set(key, 0, 0, 0, false)
+			changed.set(key, item{})
 		}
-		transaction.changedKeys = &changed
+		transaction.changedKeys = changed
 	}
-	currentNode := transaction.changedKeys.atOrAfter(start)
-	return currentNode != nil && (!bounded || currentNode.key < end), nil
+	for range transaction.changedKeys.within(start, end, bounded) {
+		return true, nil
+	}
+	return false, nil
 }

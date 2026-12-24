@@ -24,11 +24,11 @@ func setDictionary(t testing.TB, store *Store, number uint32, dictionary []byte)
 // headerOf returns the dictionary number that a stored value names.
 func headerOf(t testing.TB, store *Store, key string) uint32 {
 	t.Helper()
-	currentNode, found := store.keys.find(key)
-	if !found || !currentNode.isCompressed {
+	held, found := store.find(key)
+	if !found || !held.isCompressed {
 		t.Fatalf("%q is not a compressed value", key)
 	}
-	stored, err := store.appendStored(nil, currentNode)
+	stored, err := store.current().appendStored(nil, key, held)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,7 +129,7 @@ func TestSetCompressionDictionaryRefusesWhatItCannotStore(t *testing.T) {
 	if err := setDictionary(t, store, 6, make([]byte, 32<<10)); err != nil {
 		t.Errorf("a dictionary of 32 KiB returned %v", err)
 	}
-	if got := store.highestDictionary(); got != 6 {
+	if got := store.current().highestDictionary(); got != 6 {
 		t.Errorf("the highest dictionary is %d", got)
 	}
 }

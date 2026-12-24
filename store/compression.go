@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"sync"
 )
 
@@ -51,8 +52,8 @@ func (store *Store) compressChanges(changes []change) ([]change, error) {
 		}
 		if !looked {
 			var err error
-			if number, looked = store.highestDictionary(), true; number != 0 {
-				if dictionary, err = store.dictionary(number); err != nil {
+			if number, looked = store.current().highestDictionary(), true; number != 0 {
+				if dictionary, err = store.current().dictionary(number); err != nil {
 					return nil, err
 				}
 			}
@@ -90,25 +91,38 @@ var storedBuffers = sync.Pool{New: func() any { return new([]byte) }}
 
 var inflaters sync.Pool
 
-// appendValue appends a node's value to destination after it reads the value from the log and verifies it
-// against the checksum that follows it, and inflates a compressed value.
-func (store *Store) appendValue(destination []byte, currentNode *node) ([]byte, error) {
-	if !currentNode.isCompressed {
-		return store.appendStored(destination, currentNode)
+// appendStored appends to destination the stored bytes of a key's item, which it reads from the log and verifies
+// against the checksum that follows them. A nil destination gives a new slice, which an empty value leaves distinct from nil.
+func (state snapshot) appendStored(destination []byte, key string, held item) ([]byte, error) {
+	start, size := len(destination), int(held.length)+4
+	destination = slices.Grow(destination, size)[:start+size]
+	if _, err := state.store.log.ReadAt(destination[start:], held.offset); err != nil {
+		return destination[:start], err
+	}
+	if valueChecksum(key, held.version, destination[start:start+int(held.length)]) != binary.BigEndian.Uint32(destination[start+int(held.length):]) {
+		return destination[:start], fmt.Errorf("the value of %q in segment %d at offset %d is damaged", key, state.store.segment, held.offset)
+	}
+	return destination[:start+int(held.length)], nil
+}
+
+// appendValue appends the value of a key's item to destination, and inflates a compressed value.
+func (state snapshot) appendValue(destination []byte, key string, held item) ([]byte, error) {
+	if !held.isCompressed {
+		return state.appendStored(destination, key, held)
 	}
 	buffer := storedBuffers.Get().(*[]byte)
 	defer storedBuffers.Put(buffer)
-	stored, err := store.appendStored((*buffer)[:0], currentNode)
+	stored, err := state.appendStored((*buffer)[:0], key, held)
 	*buffer = stored
 	if err != nil {
 		return destination, err
 	}
 	damaged := func(why error) error {
-		return fmt.Errorf("the value of %q in segment %d at offset %d is damaged: %w", currentNode.key, store.segment, currentNode.offset, why)
+		return fmt.Errorf("the value of %q in segment %d at offset %d is damaged: %w", key, state.store.segment, held.offset, why)
 	}
 	var dictionary []byte
 	if number := binary.BigEndian.Uint32(stored); number != 0 {
-		if dictionary, err = store.dictionary(number); err != nil {
+		if dictionary, err = state.dictionary(number); err != nil {
 			return destination, damaged(err)
 		}
 	}

@@ -25,7 +25,7 @@ func TestIndexMatchesMap(t *testing.T) {
 			delete(model, key)
 		} else {
 			at := place{random.Int64N(1 << 40), random.Uint32N(1 << 10), uint64(step + 1)}
-			keys.set(key, at.offset, at.length, at.version, false)
+			keys.set(key, item{offset: at.offset, length: at.length, version: at.version})
 			model[key] = at
 		}
 		expected, present := model[key]

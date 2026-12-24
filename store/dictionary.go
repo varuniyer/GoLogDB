@@ -28,7 +28,7 @@ func (transaction *Transaction) SetCompressionDictionary(number uint32, dictiona
 	if number == 0 || len(dictionary) == 0 || len(dictionary) > maxDictionaryBytes {
 		return fmt.Errorf("a dictionary needs a number of at least 1 and a size of 1 to %d bytes: %w", maxDictionaryBytes, ErrDictionary)
 	}
-	highest := transaction.store.highestDictionary()
+	highest := transaction.store.current().highestDictionary()
 	for _, currentChange := range transaction.changes {
 		if isDictionaryKey(currentChange.key) {
 			highest = max(highest, dictionaryNumber(currentChange.key))
@@ -41,28 +41,30 @@ func (transaction *Transaction) SetCompressionDictionary(number uint32, dictiona
 	return nil
 }
 
-// highestDictionary returns the number of the highest-numbered dictionary that the index holds, which is 0 for a store without one.
-func (store *Store) highestDictionary() uint32 {
-	last := store.keys.nodesBefore("\x01")[0]
-	if last == store.keys.head || !isDictionaryKey(last.key) {
-		return 0
+// highestDictionary returns the number of the highest-numbered dictionary that the store holds, which is 0 for a store without one.
+func (state snapshot) highestDictionary() uint32 {
+	for key := range state.ascend("", "\x01", true, true) {
+		if isDictionaryKey(key) {
+			return dictionaryNumber(key)
+		}
+		break
 	}
-	return dictionaryNumber(last.key)
+	return 0
 }
 
-// dictionary returns the dictionary with a number, which it reads from the log once and keeps.
-func (store *Store) dictionary(number uint32) ([]byte, error) {
-	if kept, ok := store.dictionaries.Load(number); ok {
+// dictionary returns the dictionary with a number, which it reads once and keeps.
+func (state snapshot) dictionary(number uint32) (dictionary []byte, err error) {
+	if kept, ok := state.store.dictionaries.Load(number); ok {
 		return kept.([]byte), nil
 	}
-	currentNode, found := store.keys.find(dictionaryKey(number))
-	if !found || currentNode.isCompressed {
+	key := dictionaryKey(number)
+	held, found := state.find(key)
+	if !found || held.isCompressed {
 		return nil, fmt.Errorf("the store holds no dictionary numbered %d", number)
 	}
-	dictionary, err := store.appendStored(nil, currentNode)
-	if err != nil {
+	if dictionary, err = state.appendStored(nil, key, held); err != nil {
 		return nil, err
 	}
-	store.dictionaries.Store(number, dictionary)
+	state.store.dictionaries.Store(number, dictionary)
 	return dictionary, nil
 }

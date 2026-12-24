@@ -13,7 +13,7 @@ type deletion struct {
 // deletedKeysCap deletes. It answers every question about a change after a sequence number at or above minimum,
 // the minimum accepted sequence. The table keeps its entries in memory and starts empty at each open.
 type deletedKeys struct {
-	keys    index
+	keys    *index
 	queue   []deletion
 	head    int
 	minimum uint64
@@ -30,7 +30,7 @@ func (deleted *deletedKeys) record(changes []change, sequence uint64) {
 			continue
 		}
 		if node, found := deleted.keys.find(currentChange.key); !found || node.version != sequence {
-			deleted.keys.set(currentChange.key, 0, 0, sequence, false)
+			deleted.keys.set(currentChange.key, item{version: sequence})
 			deleted.queue = append(deleted.queue, deletion{currentChange.key, sequence})
 		}
 	}

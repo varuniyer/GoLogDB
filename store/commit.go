@@ -26,7 +26,7 @@ func (transaction *Transaction) Get(key []byte) (value []byte, version uint64, f
 	if at, changed := transaction.latest[string(key)]; changed {
 		return transaction.changes[at].value, transaction.changes[at].version, !transaction.changes[at].isDelete, nil
 	}
-	return Reader{transaction.store}.Get(key)
+	return Reader{transaction.store.current()}.Get(key)
 }
 
 // Version returns the version of a key once the transaction's changes so far are committed, and whether the key is
@@ -35,11 +35,8 @@ func (transaction *Transaction) Version(key []byte) (version uint64, found bool)
 	if at, changed := transaction.latest[string(key)]; changed {
 		return transaction.changes[at].version, !transaction.changes[at].isDelete
 	}
-	currentNode, found := transaction.store.keys.find(string(key))
-	if !found {
-		return 0, false
-	}
-	return currentNode.version, true
+	held, found := transaction.store.find(string(key))
+	return held.version, found
 }
 
 // Sequence returns the commit's last sequence number, which is the version of each key that it
@@ -54,7 +51,7 @@ func (transaction *Transaction) Advance() { transaction.sequence++ }
 func (transaction *Transaction) Put(key, value []byte) {
 	transaction.latest[string(key)] = len(transaction.changes)
 	if transaction.changedKeys != nil {
-		transaction.changedKeys.set(string(key), 0, 0, 0, false)
+		transaction.changedKeys.set(string(key), item{})
 	}
 	transaction.changes = append(transaction.changes, change{key: string(key), value: bytes.Clone(value), version: transaction.sequence})
 }
@@ -63,7 +60,7 @@ func (transaction *Transaction) Put(key, value []byte) {
 func (transaction *Transaction) Delete(key []byte) {
 	transaction.latest[string(key)] = len(transaction.changes)
 	if transaction.changedKeys != nil {
-		transaction.changedKeys.set(string(key), 0, 0, 0, false)
+		transaction.changedKeys.set(string(key), item{})
 	}
 	transaction.changes = append(transaction.changes, change{key: string(key), isDelete: true})
 }
@@ -107,7 +104,7 @@ func (store *Store) Update(write func(*Transaction) error) error {
 		return err
 	}
 	store.reading.Lock()
-	applyChanges(&store.keys, storedChanges, offsets, store.size)
+	applyChanges(store.keys, storedChanges, offsets, store.size)
 	store.size, store.chainedChecksum, store.sequence = store.size+int64(len(encoded))+headerBytes, chainedChecksum, transaction.sequence
 	store.notify()
 	store.reading.Unlock()
