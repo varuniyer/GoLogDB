@@ -44,7 +44,7 @@ The minimum accepted sequence is the lowest `Since` for which the table's answer
 
 ## Replication
 
-`ReadLog` returns whole records of the current segment after a position, and `AppendLog` appends a chunk of them to a replica (see [Replication](replication.md)).
+`ReadLog` returns whole records after a position of the log, and `AppendLog` appends a chunk of them to a replica (see [Replication](replication.md)).
 
 ## Backup
 

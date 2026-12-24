@@ -14,7 +14,7 @@ func logOf(memory *memoryFileSystem, store *Store) []byte {
 // TestReadLogStates asks for each state that ReadLog answers.
 func TestReadLogStates(t *testing.T) {
 	memory := newMemoryFileSystem(nil)
-	store, _ := openOn(memory, "d")
+	store, _ := openOn(memory, "d", Options{CacheBytes: 1 << 20, CheckpointBytes: 1 << 30})
 	for _, workloadStep := range workload(1)[:6] {
 		commitStep(store, workloadStep)
 	}
@@ -37,12 +37,33 @@ func TestReadLogStates(t *testing.T) {
 		"no tail past offset 0":      {0, store.size, nil, LogDiverged},
 		"an offset inside a header":  {0, 5, tail, LogDiverged},
 		"a negative offset":          {0, -1, nil, LogDiverged},
-		"another segment":            {1, 0, nil, LogSegmentGone},
-		"another segment with place": {7, store.size, tail, LogSegmentGone},
+		"a later segment":            {1, 0, nil, LogDiverged},
+		"a later segment with place": {7, store.size, tail, LogDiverged},
 	} {
 		if got, err := store.ReadLog(ask.segment, ask.offset, ask.tail, 1<<20); err != nil || got.State != ask.state || (got.State != LogData && len(got.Data) != 0) {
 			t.Errorf("%s: state %d with %d bytes, %v, and the test expects state %d", name, got.State, len(got.Data), err, ask.state)
 		}
+	}
+	// A checkpoint keeps the segment that it ends, so a read at its end continues with the next segment.
+	end := store.size
+	store.options.LogRetainBytes = 1 << 20
+	if err := store.Checkpoint(); err != nil {
+		t.Fatal(err)
+	}
+	put(t, store, "next", []byte("segment"))
+	if got, err := store.ReadLog(0, 0, nil, 1<<20); err != nil || got.State != LogData || got.Segment != 0 || got.Size != end || !bytes.Equal(got.Data, full.Data) {
+		t.Fatalf("after a checkpoint the retained segment answers state %d, segment %d, size %d, %v", got.State, got.Segment, got.Size, err)
+	}
+	if got, err := store.ReadLog(0, end, tail, 1<<20); err != nil || got.State != LogData || got.Segment != 1 || !bytes.Equal(got.Data, logOf(memory, store)) {
+		t.Fatalf("a read at the end of the retained segment answers state %d, segment %d, %v", got.State, got.Segment, err)
+	}
+	// Without retention the next checkpoint removes both earlier segments.
+	store.options.LogRetainBytes = 0
+	if err := store.Checkpoint(); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := store.ReadLog(0, 0, nil, 1<<20); got.State != LogTrimmed || got.Segment != 2 || got.Size != 0 {
+		t.Fatalf("a trimmed segment answers state %d, segment %d, size %d", got.State, got.Segment, got.Size)
 	}
 }
 
@@ -110,11 +131,11 @@ func TestReadLogStopsAtTheCommittedSize(t *testing.T) {
 	}
 }
 
-// TestChangedWakesAWaiter requires that a commit and an appended chunk each close the
+// TestChangedWakesAWaiter requires that a commit, a checkpoint, and an appended chunk each close the
 // channel that Changed returned before them.
 func TestChangedWakesAWaiter(t *testing.T) {
 	primaryMemory, replicaMemory := newMemoryFileSystem(nil), newMemoryFileSystem(nil)
-	primary, _ := openOn(primaryMemory, "d")
+	primary, _ := openOn(primaryMemory, "d", Options{CacheBytes: 1 << 20, CheckpointBytes: 1 << 30, LogRetainBytes: 1 << 20})
 	replica, _ := openOn(replicaMemory, "f")
 	closed := func(channel <-chan struct{}) bool {
 		select {
@@ -131,6 +152,8 @@ func TestChangedWakesAWaiter(t *testing.T) {
 	}{
 		{"a commit", primary, func() { commitStep(primary, step{changes: []change{{key: "a", value: []byte("1")}}}) }},
 		{"an appended chunk", replica, func() { pull(primary, replica, 1<<20) }},
+		{"a checkpoint", primary, func() { primary.Checkpoint() }},
+		{"a new segment", replica, func() { pull(primary, replica, 1<<20) }},
 	} {
 		waiting := event.store.Changed()
 		if closed(waiting) {

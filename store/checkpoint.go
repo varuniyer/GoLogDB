@@ -351,41 +351,48 @@ func (store *Store) reclaim() error {
 	return nil
 }
 
+// rotate moves the log to segment and freezes the changes so far. The caller holds checkpointing and writing, and
+// the log ends at a marker. The store refuses commits after a failed sync of the new segment's name.
+func (store *Store) rotate(segment uint32) error {
+	if store.failed != nil {
+		return store.failed
+	}
+	opened, err := store.files.OpenFile(store.path(segment), os.O_CREATE|os.O_TRUNC|os.O_RDWR, 0o600)
+	if err != nil {
+		return err
+	}
+	if err := store.files.SyncDirectory(store.directory); err != nil {
+		opened.Close()
+		store.failed = err
+		return err
+	}
+	store.reading.Lock()
+	ended := store.log
+	store.log, store.segment, store.size = opened, segment, 0
+	store.notify()
+	store.reading.Unlock()
+	if err := ended.Close(); err != nil {
+		return err
+	}
+	store.freeze(segment)
+	return nil
+}
+
 // Checkpoint writes every change in memory into the tree and trims the log. It starts a segment after a marker,
-// so only a primary calls it. The store refuses commits after a failed sync of the new segment's name.
+// so only a primary calls it, and AppendLog checkpoints a replica.
 func (store *Store) Checkpoint() error {
 	store.checkpointing.Lock()
 	defer store.checkpointing.Unlock()
 	if err := store.merge(); err != nil {
 		return err
 	}
-	if err := func() error {
-		store.writing.Lock()
-		defer store.writing.Unlock()
-		if store.failed != nil || store.delta.count == 0 {
-			return store.failed
-		}
-		segment := store.segment + 1
-		opened, err := store.files.OpenFile(store.path(segment), os.O_CREATE|os.O_TRUNC|os.O_RDWR, 0o600)
-		if err != nil {
-			return err
-		}
-		if err := store.files.SyncDirectory(store.directory); err != nil {
-			opened.Close()
-			store.failed = err
-			return err
-		}
-		store.reading.Lock()
-		ended := store.log
-		store.log, store.segment, store.size = opened, segment, 0
-		store.notify()
-		store.reading.Unlock()
-		if err := ended.Close(); err != nil {
-			return err
-		}
-		store.freeze(segment)
-		return nil
-	}(); err != nil {
+	store.writing.Lock()
+	err := store.failed
+	if err == nil && store.delta.count > 0 {
+		err = store.rotate(store.segment + 1)
+	}
+	store.writing.Unlock()
+	if err != nil {
 		return err
 	}
 	return store.merge()

@@ -205,13 +205,15 @@ A replica sends this operation (see [Credentials](credentials.md) and [Replicati
 | 8 bytes | the offset in that segment |
 | bytes | the last 12 bytes of the segment before the offset, or zero bytes at offset 0 |
 
-The OK reply holds a state in 1 byte, the primary's segment number in 4 bytes, the primary's committed size of that segment in 8 bytes, the primary's last sequence number in 8 bytes, and the data as bytes. The states are 0, data, 1, segment gone, and 2, diverged.
+The OK reply holds a state in 1 byte, a segment number in 4 bytes, a size in 8 bytes, a sequence number in 8 bytes, and the data as bytes. The states are 0, data, 1, trimmed log, and 2, diverged.
 
-- State 0 carries whole records of the primary's segment that start at the offset and end at or before the committed size, and no bytes when the offset equals the committed size after the wait.
-- State 1 answers a request whose segment differs from the primary's current one. It carries no data, and the request's next offset is 0 in the segment that the reply names.
-- State 2 answers a request whose offset lies past the committed size, whose tail is other than 12 bytes at a positive offset, or whose tail differs from the primary's bytes before the offset. It carries no data.
+- State 0 carries whole records of the named segment that start at the offset and end at or before the size, which is that segment's committed size, and the sequence number is the primary's last. A request at the end of an earlier segment gets the records from offset 0 of the next one. The reply's data is empty when the offset equals the size of the current segment after the wait.
+- State 1 answers a request for a segment that the primary's log has trimmed. Its data field is empty.
+- State 2 answers a request for a segment after the current one, an offset past the segment's size or from 1 to 11, a tail at offset 0, a tail other than 12 bytes at a positive offset, or a tail that differs from the primary's bytes before the offset. Its data field is empty.
 
-The server holds a request that would carry an empty data field for at most 5 seconds, and it answers at once when a commit arrives. The reply is Malformed for a tail of another length than 0 or 12 bytes. A reply holds at most one chunk (see [Limits](limits.md)).
+The server holds a request for the log that would carry an empty data field for at most 5 seconds, and it answers at once when a commit or a new segment arrives.
+
+The reply is Malformed for a tail of another length than 0 or 12 bytes. A reply holds at most one chunk (see [Limits](limits.md)).
 
 ## Synchronous Stream, Operation 21
 

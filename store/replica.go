@@ -22,18 +22,51 @@ func checkRecords(chunk []byte, segment, chainedChecksum uint32, sequence uint64
 	return records, after, last, err
 }
 
-// AppendLog appends a chunk of the primary's records to the log, which they must continue. It checks every
-// record's checksum against the log's chained checksum, and it leaves the log as it was for a chunk that fails a check. One
-// write holds the records up to each commit's record, so a power cut leaves a partially written record last.
-func (store *Store) AppendLog(chunk []byte) error {
+// AppendLog appends a chunk of the primary's records of a segment, the log's present one or the one after it, which must
+// continue the log. It checks each record against the chained checksum and leaves the log as it was for a chunk that fails.
+// One write holds the records up to each commit's record, so a power cut leaves a partially written record last.
+func (store *Store) AppendLog(segment uint32, chunk []byte) error {
+	store.writing.Lock()
+	present, chainedChecksum, sequence, failed := store.segment, store.chainedChecksum, store.sequence, store.failed
+	store.writing.Unlock()
+	if failed != nil {
+		return failed
+	}
+	if segment != present && segment != present+1 {
+		return fmt.Errorf("the segment %d does not follow the store's %d", segment, present)
+	}
+	records, chainedChecksum, sequence, err := checkRecords(chunk, segment, chainedChecksum, sequence)
+	if err != nil {
+		return err
+	}
+	if segment != present {
+		store.checkpointing.Lock()
+		err := store.merge()
+		store.writing.Lock()
+		if err == nil && !store.marked {
+			err = fmt.Errorf("the segment %d ends before a marker", store.segment)
+		}
+		if err == nil {
+			err = store.rotate(segment)
+		}
+		store.writing.Unlock()
+		if err != nil {
+			store.checkpointing.Unlock()
+			return err
+		}
+		// A failed checkpoint keeps the frozen changes, which the next segment's checkpoint writes first.
+		go func() {
+			defer store.checkpointing.Unlock()
+			store.merge()
+		}()
+	}
+	if len(records) == 0 {
+		return nil
+	}
 	store.writing.Lock()
 	defer store.writing.Unlock()
 	if store.failed != nil {
 		return store.failed
-	}
-	records, chainedChecksum, sequence, err := checkRecords(chunk, store.segment, store.chainedChecksum, store.sequence)
-	if err != nil || len(records) == 0 {
-		return err
 	}
 	start := 0
 	for i, record := range records {

@@ -4,9 +4,9 @@
 
 A replica is a server that holds a copy of another server's store, which is the primary. It serves reads from its copy and answers each write and administrative request with the status Replica (see [Protocol](protocol.md)). The copy may lag the primary by the commits that the replica has yet to receive, so a read on a replica can return a state that the primary left earlier.
 
-A replica appends the primary's records to its own segment byte for byte, and it verifies every record's length and chained checksum before it writes (see [Log Format and Replay](format.md)). It receives a commit only after the primary acknowledged it, so each state that a replica serves is a state that the primary held after a commit.
+A replica appends the primary's records to its own segments byte for byte, and it verifies every record's length and chained checksum before it writes (see [Log Format and Replay](format.md)). It receives a commit only after the primary acknowledged it, so each state that a replica serves is a state that the primary held after a commit.
 
-The replica logs how far it lags the primary once a minute. It reconnects after a lost connection, after 1 second at first and then after at most 30 seconds, and it stops with an error when its log diverged from the primary's or the primary's segment differs from its own.
+The replica logs how far it lags the primary once a minute. It reconnects after a lost connection, after 1 second at first and then after at most 30 seconds, and it stops with an error when its log diverged from the primary's, when the primary's segment is older than its own, or when the primary trimmed the log that it needs.
 
 ## Command Lines
 
@@ -84,3 +84,7 @@ Promotion is manual. A promoted replica holds the primary's commits through its 
 ## Two Primaries
 
 Two primaries can run at once. A primary that stays up after an operator promotes its replica goes on accepting commits that the promoted server never receives, and the two stores hold different histories above their shared prefix. The operator stops the old primary before promoting.
+
+## Segments and Checkpoints
+
+A replica appends the primary's records to segments with the primary's numbers. When the primary starts a segment, the replica starts it too and writes a checkpoint of its own from the changes before it.

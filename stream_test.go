@@ -64,7 +64,7 @@ func TestStreamAnswersTheThreeStates(t *testing.T) {
 		"another tail":           {0, size, make([]byte, headerBytes), store.LogDiverged},
 		"an offset past the end": {0, size + 1, tail, store.LogDiverged},
 		"an offset above 2^63":   {0, 1 << 63, tail, store.LogDiverged},
-		"another segment":        {2, 0, nil, store.LogSegmentGone},
+		"a later segment":        {2, 0, nil, store.LogDiverged},
 	} {
 		if got, _, _, _, rest := streamed(t, replicaClient, ask.segment, ask.offset, ask.tail); got != ask.state || len(rest) != 0 {
 			t.Errorf("%s: state %d with %d bytes, and the test expects %d", name, got, len(rest), ask.state)

@@ -312,13 +312,13 @@ func (replica *replica) connect(ctx context.Context) error {
 		case store.LogDiverged:
 			return fatalError{fmt.Errorf("the replica holds %d bytes of segment %d at sequence %d, and the primary's segment %d holds %d bytes at sequence %d, which differ from a continuation of the replica's log",
 				position.Size, position.Segment, position.Sequence, received.segment, received.size, received.sequence)}
-		case store.LogSegmentGone:
-			return fatalError{fmt.Errorf("the primary's segment is %d and the replica's is %d, and a replica follows one segment", received.segment, position.Segment)}
+		case store.LogTrimmed:
+			return fatalError{fmt.Errorf("the primary trimmed segment %d, which the replica needs", position.Segment)}
 		default:
-			if len(received.data) == 0 {
+			if (store.LogRead{Segment: received.segment, Data: received.data}).AtEnd(position.Segment) {
 				continue
 			}
-			if err := replica.store.AppendLog(received.data); err != nil {
+			if err := replica.store.AppendLog(received.segment, received.data); err != nil {
 				return fatalError{err}
 			}
 			if err := replica.server.reloadCredentials(); err != nil {

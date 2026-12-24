@@ -23,7 +23,7 @@ func (server *server) stream(incomingRequest *request, connectedReplica *replica
 	}
 	changed := server.store.Changed()
 	read, err := server.readLog(incomingRequest)
-	if err == nil && read.State == store.LogData && len(read.Data) == 0 {
+	if err == nil && read.State == store.LogData && read.AtEnd(incomingRequest.segment) {
 		select {
 		case <-changed:
 		case <-time.After(server.limits.streamWait):

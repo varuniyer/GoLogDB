@@ -228,13 +228,13 @@ func (synchronousRun *run) stepReplica(replica *simulatedReplica) {
 	case LogDiverged:
 		synchronousRun.t.Fatal("a replica's log diverged from the primary's")
 	}
-	if len(read.Data) == 0 {
+	if read.AtEnd(position.Segment) {
 		return
 	}
 	if synchronousRun.rule == reportBeforeAppend {
 		synchronousRun.sendReport(replica, read.Sequence)
 	}
-	if err := replica.store.AppendLog(read.Data); err != nil {
+	if err := replica.store.AppendLog(read.Segment, read.Data); err != nil {
 		synchronousRun.t.Fatal(err)
 	}
 	synchronousRun.reportStored(replica)

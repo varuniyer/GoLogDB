@@ -23,13 +23,13 @@ func pull(primary, replica *Store, most int) error {
 		switch read.State {
 		case LogDiverged:
 			return errors.New("the replica's log belongs to another history than the primary's")
-		case LogSegmentGone:
-			return errors.New("the primary's segment is gone")
+		case LogTrimmed:
+			return errors.New("the primary trimmed the log that the replica needs")
 		default:
-			if len(read.Data) == 0 {
+			if read.AtEnd(position.Segment) {
 				return nil
 			}
-			if err := replica.AppendLog(read.Data); err != nil {
+			if err := replica.AppendLog(read.Segment, read.Data); err != nil {
 				return err
 			}
 		}
@@ -101,7 +101,7 @@ func TestAppendLogRefusesWhatItCannotVerify(t *testing.T) {
 		"a flipped byte":                       flipped,
 		"a flipped length":                     flippedLength,
 		"a record of another chained checksum": record(12345, "x", "y"),
-		"a record that continues segment 1":    record(1, "k0", "value0"),
+		"a record of another history's start":  record(1, "k0", "value0"),
 		"a chunk that skips a record":          records[ends[0]:cutAt],
 		"a chunk that ends inside a record":    records[:cutAt-1],
 		"a chunk that ends inside a header":    records[:ends[0]+5],
@@ -109,14 +109,19 @@ func TestAppendLogRefusesWhatItCannotVerify(t *testing.T) {
 	} {
 		before, sequence := bytes.Clone(logOf(replicaMemory, replica)), replica.sequence
 		writes := replicaMemory.counts["write"]
-		if err := replica.AppendLog(chunk); err == nil {
+		if err := replica.AppendLog(0, chunk); err == nil {
 			t.Errorf("%s: the replica accepted the chunk", name)
 		}
 		if got, _ := contents(replica); len(got) != 0 || replica.sequence != sequence || !bytes.Equal(logOf(replicaMemory, replica), before) || replicaMemory.counts["write"] != writes {
 			t.Errorf("%s: the refused chunk changed the replica", name)
 		}
 	}
-	if err := replica.AppendLog(records[:cutAt]); err != nil {
+	for name, segment := range map[string]uint32{"a segment past the next": 2, "the last segment number": 1<<32 - 1} {
+		if err := replica.AppendLog(segment, records[:cutAt]); err == nil {
+			t.Errorf("%s: the replica accepted the chunk", name)
+		}
+	}
+	if err := replica.AppendLog(0, records[:cutAt]); err != nil {
 		t.Fatalf("the replica refused the right chunk: %v", err)
 	}
 	if err := pull(primary, replica, 1<<20); err != nil {

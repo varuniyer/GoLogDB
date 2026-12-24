@@ -32,7 +32,7 @@ func FuzzChunk(f *testing.F) {
 		combined := append(bytes.Clone(valid[:held]), chunk...)
 		combinedModels, combinedEnds, _ := referenceReplay(combined)
 		whole := slices.Index(combinedEnds, len(combined))
-		err = replica.AppendLog(chunk)
+		err = replica.AppendLog(0, chunk)
 		if (whole >= 0) != (err == nil) {
 			t.Fatalf("the reference reading finds the records whole: %v, and AppendLog returned %v", whole >= 0, err)
 		}
