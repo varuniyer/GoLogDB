@@ -36,6 +36,12 @@ func lazyFS(t *testing.T, rounds func(directory string, cut, restore func() erro
 	if directory == "" || pipe == "" {
 		t.Skip("this test needs GOLOGDB_LAZYFS_DIRECTORY inside a LazyFS mount and GOLOGDB_LAZYFS_FIFO, that mount's command pipe")
 	}
+	// A control leaves its store damaged on the mount that the runs share, so each starts from an empty directory.
+	for _, left := range []string{directory, backupsOf(directory)} {
+		if err := os.RemoveAll(left); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if err := os.MkdirAll(directory, 0o700); err != nil {
 		t.Fatal(err)
 	}

@@ -67,7 +67,7 @@ func entriesOf(store *Store) (entries []Entry, err error) {
 	return entries, err
 }
 
-// TestBackupBetweenCalls runs one step of a workload, a commit or a reopen, between each two
+// TestBackupBetweenCalls runs one step of a workload, a commit, a checkpoint, or a reopen, between each two
 // calls that a backup makes to the source. The backup must succeed and hold what the source held when the
 // backup took the size of its last segment.
 func TestBackupBetweenCalls(t *testing.T) {

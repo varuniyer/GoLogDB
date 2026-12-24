@@ -312,6 +312,13 @@ func fileHolding(t *testing.T, files map[string][]byte, held []byte) (name strin
 	return "", 0
 }
 
+// flipBit flips one bit of a file's byte at offset under a store that is open on the disk.
+func flipBit(memory *memoryFileSystem, name string, offset int) {
+	memory.mutex.Lock()
+	defer memory.mutex.Unlock()
+	memory.names[name].data[offset] ^= 0x10
+}
+
 // checkpointedBytes returns the size of the tree's file and the value files.
 func checkpointedBytes(files map[string][]byte) (size int) {
 	for name, data := range files {

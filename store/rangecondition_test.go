@@ -85,7 +85,8 @@ func TestRangeConditionSeesTheCommitsOwnChanges(t *testing.T) {
 
 func TestRangeConditionRefusesBelowTheMinimumAcceptedSequence(t *testing.T) {
 	withDeletedKeysCap(t, 2)
-	store, err := openOn(newMemoryFileSystem(nil), "d")
+	memory := newMemoryFileSystem(nil)
+	store, err := openOn(memory, "d")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,6 +99,30 @@ func TestRangeConditionRefusesBelowTheMinimumAcceptedSequence(t *testing.T) {
 	// The cap dropped the delete at 2, so the minimum is 2.
 	requireRange(t, store, "x", "", 1, false, "a sequence below the minimum")
 	requireRange(t, store, "x", "", 2, true, "the minimum")
+	if err := store.Checkpoint(); err != nil {
+		t.Fatal(err)
+	}
+	requireRange(t, store, "x", "", 3, true, "after a checkpoint, which keeps the table")
+	reopened, err := openOn(newMemoryFileSystem(memory.volatile()), "d")
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireRange(t, reopened, "x", "", 1, false, "a sequence below the minimum after an open")
+	requireRange(t, reopened, "x", "", 2, true, "the minimum after an open")
+}
+
+func TestACheckpointKeepsTheMinimumAcceptedSequenceAtZero(t *testing.T) {
+	store, err := openOn(newMemoryFileSystem(nil), "d")
+	if err != nil {
+		t.Fatal(err)
+	}
+	putKeys(t, store, "a")
+	deleteKeys(t, store, "a")
+	if err := store.Checkpoint(); err != nil {
+		t.Fatal(err)
+	}
+	requireRange(t, store, "b", "", 0, true, "a sequence from before the checkpoint, in an unchanged range")
+	requireRange(t, store, "a", "b", 1, false, "a sequence before the delete of the range's key")
 }
 
 func TestRangeConditionErrors(t *testing.T) {
@@ -125,11 +150,11 @@ func TestRangeConditionErrors(t *testing.T) {
 	}
 }
 
-// TestRangeConditionMatchesAnOracle commits random changes with restarts and checks each range
+// TestRangeConditionMatchesAnOracle commits random changes with restarts and checkpoints and checks each range
 // condition against a list of every change. A condition at or above the minimum holds when no listed change
 // in the range is later, a delete takes its commit's last sequence number, and a commit's own changes count.
 func TestRangeConditionMatchesAnOracle(t *testing.T) {
-	withDeletedKeysCap(t, 10)
+	withDeletedKeysCap(t, 30)
 	for seed := uint64(1); seed <= 40; seed++ {
 		random := rand.New(rand.NewPCG(seed, 7))
 		memory := newMemoryFileSystem(nil)
@@ -149,6 +174,11 @@ func TestRangeConditionMatchesAnOracle(t *testing.T) {
 			case 0:
 				memory = newMemoryFileSystem(memory.volatile())
 				if store, err = openOn(memory, "d"); err != nil {
+					t.Fatal(err)
+				}
+				continue
+			case 1:
+				if err := store.Checkpoint(); err != nil {
 					t.Fatal(err)
 				}
 				continue
@@ -175,7 +205,7 @@ func TestRangeConditionMatchesAnOracle(t *testing.T) {
 						if random.IntN(4) == 0 {
 							end = ""
 						}
-						since := store.sequence - uint64(random.IntN(int(min(store.sequence, 40))+1))
+						since := store.sequence - uint64(random.IntN(int(min(store.sequence, 120))+1))
 						expected := since >= store.deleted.minimum
 						for _, currentEvent := range events[:base] {
 							if currentEvent.sequence > since && currentEvent.key >= start && (end == "" || currentEvent.key < end) {

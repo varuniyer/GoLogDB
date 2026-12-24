@@ -22,12 +22,14 @@ func twoRecords() (log []byte, second int) {
 // openLog opens a store on a directory whose one segment holds the given bytes, and returns the
 // segment's path.
 func openLog(t *testing.T, log []byte) (*Store, string, error) {
-	path := filepath.Join(t.TempDir(), "00000000.log")
-	if err := os.WriteFile(path, log, 0o600); err != nil {
-		t.Fatal(err)
+	directory := t.TempDir()
+	for name, data := range withLog(log) {
+		if err := os.WriteFile(filepath.Join(directory, name), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
-	store, err := Open(filepath.Dir(path))
-	return store, path, err
+	store, err := Open(directory)
+	return store, filepath.Join(directory, "00000000.log"), err
 }
 
 func requireGet(t *testing.T, store *Store, key, value string, version uint64) {
@@ -175,6 +177,14 @@ func TestOpenReplaysTheSegmentsFromTheCheckpointOn(t *testing.T) {
 			t.Fatalf("without %s: %v", name, err)
 		}
 		requireGet(t, opened, "c", "v", 3)
+	}
+}
+
+// TestOpenRefusesALogWithoutATree opens a log that holds commits and has no tree.
+func TestOpenRefusesALogWithoutATree(t *testing.T) {
+	log, _ := twoRecords()
+	if _, err := openOn(newMemoryFileSystem(map[string][]byte{"00000000.log": log}), "d"); err == nil {
+		t.Error("a store opened a log that has no tree")
 	}
 }
 

@@ -27,12 +27,29 @@ type keyValueState struct {
 }
 
 // linearizable requires an order of the clients' calls that a map explains, with each call placed
-// between its start and its return.
+// between its start and its return. Checkpoints run beside the clients.
 func linearizable(t *testing.T, store *Store, clients, each int) {
 	var mutex sync.Mutex
 	var history []porcupine.Operation
 	var group sync.WaitGroup
 	started := time.Now()
+	stop, stopped := make(chan struct{}), make(chan struct{})
+	checkpoints := 0
+	go func() {
+		defer close(stopped)
+		for {
+			select {
+			case <-stop:
+				return
+			case <-time.After(200 * time.Microsecond):
+				if err := store.Checkpoint(); err != nil {
+					t.Error(err)
+					return
+				}
+				checkpoints++
+			}
+		}
+	}()
 	for clientNumber := range clients {
 		group.Add(1)
 		go func() {
@@ -73,6 +90,8 @@ func linearizable(t *testing.T, store *Store, clients, each int) {
 		}()
 	}
 	group.Wait()
+	close(stop)
+	<-stopped
 	result := porcupine.CheckOperationsTimeout(porcupine.Model{
 		Partition: func(history []porcupine.Operation) [][]porcupine.Operation {
 			byKey := map[string][]porcupine.Operation{}
@@ -107,7 +126,7 @@ func linearizable(t *testing.T, store *Store, clients, each int) {
 	if result != porcupine.Ok {
 		t.Errorf("porcupine's verdict on %d operations is %v", len(history), result)
 	}
-	t.Logf("%d clients ran %d operations, and porcupine's verdict is %v.", clients, len(history), result)
+	t.Logf("%d clients ran %d operations across %d checkpoints, and porcupine's verdict is %v.", clients, len(history), checkpoints, result)
 }
 
 func TestLinearizable(t *testing.T) {

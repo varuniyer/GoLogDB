@@ -228,6 +228,10 @@ func runModel(seed uint64, operations int, directory string, onDisk, compress bo
 			if found := mustContents(replica); !maps.Equal(found, held) || replica.sequence != heldSequence {
 				return restarts, fmt.Errorf("%s: the replica held %s at sequence %d and holds %s at %d after a restart", when, short(held), heldSequence, short(found), replica.sequence)
 			}
+		case percentile < 88:
+			if err := store.Checkpoint(); err != nil {
+				return restarts, fmt.Errorf("%s: checkpoint: %w", when, err)
+			}
 		case percentile < 92 || onDisk:
 			if percentile < 92 {
 				store.Close()
@@ -250,6 +254,12 @@ func runModel(seed uint64, operations int, directory string, onDisk, compress bo
 			memory.mutex.Unlock()
 			var uncertain *step
 			for uncertain == nil {
+				if random.IntN(5) == 0 {
+					if store.Checkpoint() != nil {
+						break
+					}
+					continue
+				}
 				workloadStep := commit()
 				err := commitStep(store, workloadStep)
 				if err == nil {

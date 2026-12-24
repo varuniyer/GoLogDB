@@ -62,7 +62,7 @@ A write or a sync that fails leaves the file's end unknown, so the store returns
 
 ## Replay
 
-`Open` first removes every file whose name ends in `.tmp`. It returns an error for a `.log` file whose name is other than eight decimal digits. It replays the segments from the last checkpoint's on.
+`Open` first removes every file whose name ends in `.tmp`. It returns an error for a `.log` file whose name is other than eight decimal digits. It replays the segments from the last checkpoint's on. A directory without a root may hold only empty segments, which a crash during the first open leaves. A segment with bytes beside no root is damage.
 
 `Open` then reads those segments in order. It puts each record's changes into memory and stops at the first of these:
 

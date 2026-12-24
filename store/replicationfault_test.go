@@ -54,12 +54,14 @@ func checkReplica(store *Store, states map[uint64]map[string]string) string {
 func runPrimary(seed uint64, run *replicatedRun, violate func(string, ...any), after func(step int) bool) {
 	*run = replicatedRun{primaryDisk: newMemoryFileSystem(nil)}
 	var err error
-	if run.primary, err = openOn(run.primaryDisk, "d"); err != nil {
+	options := primaryOptions(seed)
+	if run.primary, err = openOn(run.primaryDisk, "d", options); err != nil {
 		violate("the primary does not open: %v", err)
 		return
 	}
 	for i, workloadStep := range workload(seed) {
-		if run.primary, err = runStep(run.primary, run.primaryDisk, workloadStep); err != nil && err != errCondition {
+		run.primary, err = runStep(run.primary, run.primaryDisk, workloadStep, options)
+		if err != nil && err != errCondition {
 			violate("step %d: the primary returned %v", i, err)
 			return
 		}
@@ -75,7 +77,14 @@ func replicaWorkload(seed uint64, replicaDisk *memoryFileSystem, most int, state
 	var run replicatedRun
 	var err error
 	var replica *Store
+	// stop closes the replica, which waits for its checkpoint, so every checkpoint ends before a restart.
+	stop := func() {
+		if replica != nil {
+			replica.Close()
+		}
+	}
 	restart := func(when string) {
+		stop()
 		for range 3 {
 			replicaDisk.restarted()
 			if replica, err = openGuarded(replicaDisk, "f"); err == nil {
@@ -102,6 +111,7 @@ func replicaWorkload(seed uint64, replicaDisk *memoryFileSystem, most int, state
 		}
 		return true
 	})
+	stop()
 	replicaDisk.inject = nil
 	restart("the end")
 	if replica == nil {

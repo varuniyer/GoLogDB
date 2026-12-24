@@ -5,6 +5,7 @@ import (
 	"maps"
 	"math/bits"
 	"math/rand/v2"
+	"slices"
 	"testing"
 	"time"
 )
@@ -73,6 +74,8 @@ const (
 	reportAfterAppend rule = iota
 	// reportBeforeAppend reports the sequence number of a chunk before AppendLog writes it.
 	reportBeforeAppend
+	// reportCopiedCheckpoint reports the sequence number of a checkpoint before its copy finished.
+	reportCopiedCheckpoint
 	// acknowledgeAtCommit acknowledges each commit as the primary's commit returns.
 	acknowledgeAtCommit
 )
@@ -123,7 +126,7 @@ type run struct {
 
 func newRun(t *testing.T, replicas, required int, commitRule rule, commitSchedule schedule, wrap func(*memoryFileSystem) fileSystem) *run {
 	primaryMem := newMemoryFileSystem(nil)
-	primary, err := openOn(primaryMem, "d")
+	primary, err := openOn(primaryMem, "d", Options{CacheBytes: 1 << 20, CheckpointBytes: 1 << 30})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -227,6 +230,9 @@ func (synchronousRun *run) stepReplica(replica *simulatedReplica) {
 		if err := replica.checkpointCopy.Append(part.Data); err != nil {
 			synchronousRun.t.Fatal(err)
 		}
+		if synchronousRun.rule == reportCopiedCheckpoint {
+			synchronousRun.sendReport(replica, part.Sequence)
+		}
 		if replica.checkpointCopy.Size() >= part.Size {
 			if err := replica.checkpointCopy.Finish(); err != nil {
 				synchronousRun.t.Fatal(err)
@@ -292,6 +298,13 @@ func (synchronousRun *run) advance(steps []step) {
 			// A restart empties the primary's acknowledgments, and the replicas report again.
 			synchronousRun.acks = NewAcknowledgments(synchronousRun.required, time.Hour, newClock().now)
 			synchronousRun.connections++
+			// A restart also ends each replica's connection, and a copy of a checkpoint with it.
+			for _, replica := range synchronousRun.replicas {
+				if replica.checkpointCopy != nil {
+					replica.checkpointCopy.Abort()
+					replica.checkpointCopy = nil
+				}
+			}
 		}
 		synchronousRun.primary, err = runStep(synchronousRun.primary, synchronousRun.primaryMem, workloadStep)
 		if err == errCondition {
@@ -410,14 +423,21 @@ func TestSynchronousPowerCutPoints(t *testing.T) {
 
 // TestSynchronousPowerCutPointsFindLoss requires that each rule that acknowledges too early fails the enumeration.
 func TestSynchronousPowerCutPointsFindLoss(t *testing.T) {
-	prompt := schedules(1)[0]
+	planned := schedules(1)
+	prompt := planned[0]
 	for name, wrong := range map[string]rule{
-		"acknowledging at the primary's commit":   acknowledgeAtCommit,
-		"reporting a chunk before it is appended": reportBeforeAppend,
+		"acknowledging at the primary's commit":       acknowledgeAtCommit,
+		"reporting a chunk before it is appended":     reportBeforeAppend,
+		"reporting a checkpoint that is being copied": reportCopiedCheckpoint,
 	} {
 		violations := 0
 		for seed := uint64(1); seed <= 3 && violations == 0; seed++ {
-			synchronousRun := newRun(t, 1, 1, wrong, prompt, func(memory *memoryFileSystem) fileSystem { return memory })
+			followed := prompt
+			if wrong == reportCopiedCheckpoint {
+				// A replica copies a checkpoint only after it falls behind, which the partition makes it do.
+				followed = planned[slices.IndexFunc(planned, func(found schedule) bool { return found.name == "partition" })]
+			}
+			synchronousRun := newRun(t, 1, 1, wrong, followed, func(memory *memoryFileSystem) fileSystem { return memory })
 			synchronousRun.work(workload(seed))
 			violations += synchronousRun.checkEventStates(t.Logf)
 			found, _ := synchronousRun.checkReplicaCuts(t.Logf, 24)

@@ -6,6 +6,7 @@ import (
 	"io"
 	"maps"
 	"math/rand/v2"
+	"os"
 	"slices"
 	"testing"
 )
@@ -27,35 +28,45 @@ func heldDeletions(deletedKeySet *deletedKeys) (held map[string]uint64, minimum 
 	return held, deletedKeySet.minimum
 }
 
-// deletionsInLog derives the table from the store's own log with a list and a map, as a reader of the
-// format would: each delete takes its record's sequence number, the list keeps the newest deletedKeysCap,
-// and each dropped delete raises the minimum, which a segment above 0 starts at its first record's sequence.
-func deletionsInLog(store *Store) (held map[string]uint64, minimum uint64, err error) {
-	data := make([]byte, store.size)
-	if n, err := store.log.ReadAt(data, 0); err != nil && !(err == io.EOF && n == len(data)) {
-		return nil, 0, err
+// deletionsInLog derives the table from the store's log with a list and a map, as a reader of the format
+// would: each delete takes its record's sequence number, the list keeps the newest deletedKeysCap, and each
+// dropped delete raises the minimum. It needs the log from segment 0 on, and complete is false without it.
+func deletionsInLog(store *Store) (held map[string]uint64, minimum uint64, complete bool, err error) {
+	segments, err := logSegments(store.files, store.directory)
+	if err != nil || len(segments) == 0 || segments[0] != 0 {
+		return nil, 0, false, err
 	}
 	var list []deletion
-	first := true
-	if _, err = readRecords(bytes.NewReader(data), store.segment, store.segment, store.size, func(record logRecord) error {
-		if record.isMarker {
-			return nil
+	chainedChecksum := uint32(0)
+	for _, segment := range segments {
+		opened, err := store.files.OpenFile(store.path(segment), os.O_RDONLY, 0)
+		if err != nil {
+			return nil, 0, false, err
 		}
-		if first && store.segment > 0 {
-			minimum = record.sequence
+		size, err := opened.Seek(0, io.SeekEnd)
+		data := make([]byte, size)
+		if err == nil {
+			_, err = opened.ReadAt(data, 0)
 		}
-		first = false
-		firstOfRecord := len(list)
-		for _, currentChange := range record.changes {
-			if currentChange.isDelete {
-				if !slices.Contains(list[firstOfRecord:], deletion{currentChange.key, record.sequence}) {
+		opened.Close()
+		if err != nil && err != io.EOF {
+			return nil, 0, false, err
+		}
+		if segment == store.segment {
+			data = data[:store.size]
+		}
+		if _, err = readRecords(bytes.NewReader(data), segment, chainedChecksum, int64(len(data)), func(record logRecord) error {
+			chainedChecksum = record.chainedChecksum
+			firstOfRecord := len(list)
+			for _, currentChange := range record.changes {
+				if currentChange.isDelete && !slices.Contains(list[firstOfRecord:], deletion{currentChange.key, record.sequence}) {
 					list = append(list, deletion{currentChange.key, record.sequence})
 				}
 			}
+			return nil
+		}); err != nil {
+			return nil, 0, false, err
 		}
-		return nil
-	}); err != nil {
-		return nil, 0, err
 	}
 	for len(list) > deletedKeysCap {
 		minimum, list = max(minimum, list[0].sequence), list[1:]
@@ -64,13 +75,13 @@ func deletionsInLog(store *Store) (held map[string]uint64, minimum uint64, err e
 	for _, deletedEntry := range list {
 		held[deletedEntry.key] = deletedEntry.sequence
 	}
-	return held, minimum, nil
+	return held, minimum, true, nil
 }
 
 // checkDeletedKeys returns an error when the store's table differs from the one its log gives.
 func checkDeletedKeys(store *Store) error {
-	expected, expectedMinimum, err := deletionsInLog(store)
-	if err != nil {
+	expected, expectedMinimum, complete, err := deletionsInLog(store)
+	if err != nil || !complete {
 		return err
 	}
 	if held, minimum := heldDeletions(store.deleted); !maps.Equal(held, expected) || minimum != expectedMinimum {
@@ -151,7 +162,36 @@ func TestDeletedKeysDropTheOldestPastTheCap(t *testing.T) {
 	}
 }
 
-func TestOpeningALogRebuildsTheTable(t *testing.T) {
+func TestACheckpointKeepsTheTable(t *testing.T) {
+	memory := newMemoryFileSystem(nil)
+	store, err := openOn(memory, "d", Options{CacheBytes: 1 << 20, CheckpointBytes: 1 << 30})
+	if err != nil {
+		t.Fatal(err)
+	}
+	putKeys(t, store, "a", "b")
+	deleteKeys(t, store, "a")
+	putKeys(t, store, "c")
+	deleteKeys(t, store, "b")
+	before, _ := heldDeletions(store.deleted)
+	if err := store.Checkpoint(); err != nil {
+		t.Fatal(err)
+	}
+	if held, minimum := heldDeletions(store.deleted); !maps.Equal(held, before) || minimum != 0 {
+		t.Fatalf("the checkpoint left the table at %v with the minimum %d, from %v", held, minimum, before)
+	}
+	// The open reads the table of the checkpoint and adds the delete that the log holds after it.
+	deleteKeys(t, store, "c")
+	live, _ := heldDeletions(store.deleted)
+	reopened, err := openOn(newMemoryFileSystem(memory.volatile()), "d")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if held, minimum := heldDeletions(reopened.deleted); !maps.Equal(held, live) || minimum != 0 || len(live) != 3 {
+		t.Fatalf("the store opened with %v and the minimum %d, and the live table held %v", held, minimum, live)
+	}
+}
+
+func TestReplayRebuildsTheDeletedKeyTable(t *testing.T) {
 	withDeletedKeysCap(t, 40)
 	random := rand.New(rand.NewPCG(3, 4))
 	memory := newMemoryFileSystem(nil)
@@ -190,11 +230,11 @@ func TestOpeningALogRebuildsTheTable(t *testing.T) {
 	}
 }
 
-// TestReplicaTablesEqualTheirOwnLogs pulls into a replica and requires the replica's table to equal the one
-// that its log gives.
-func TestReplicaTablesEqualTheirOwnLogs(t *testing.T) {
+// TestReplicaTablesEqualThePrimarys pulls into a replica through records and through a copy of a checkpoint,
+// and requires the replica's table to equal the primary's.
+func TestReplicaTablesEqualThePrimarys(t *testing.T) {
 	withDeletedKeysCap(t, 5)
-	primary, err := openOn(newMemoryFileSystem(nil), "p")
+	primary, err := openOn(newMemoryFileSystem(nil), "p", Options{CacheBytes: 1 << 20, CheckpointBytes: 1 << 30})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -202,17 +242,27 @@ func TestReplicaTablesEqualTheirOwnLogs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	copies := checkpointCopies
 	for round := range 4 {
 		for i := range 4 {
 			putKeys(t, primary, fmt.Sprintf("k%d%d", round, i))
 			deleteKeys(t, primary, fmt.Sprintf("k%d%d", round, i/2))
 		}
+		if round == 1 {
+			if err := primary.Checkpoint(); err != nil {
+				t.Fatal(err)
+			}
+		}
 		if err := pull(primary, replica, 1<<20); err != nil {
 			t.Fatal(err)
 		}
-		if err := checkDeletedKeys(replica); err != nil {
-			t.Fatalf("round %d: %v", round, err)
+		held, minimum := heldDeletions(replica.deleted)
+		if expected, expectedMinimum := heldDeletions(primary.deleted); !maps.Equal(held, expected) || minimum != expectedMinimum {
+			t.Fatalf("round %d: the replica's table holds %v with the minimum %d, and the primary's %v with %d", round, held, minimum, expected, expectedMinimum)
 		}
+	}
+	if checkpointCopies == copies {
+		t.Fatal("no copy of a checkpoint ran")
 	}
 }
 

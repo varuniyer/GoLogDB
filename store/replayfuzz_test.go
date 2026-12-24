@@ -109,7 +109,7 @@ func referenceApply(model map[string]string, payload []byte) bool {
 	return true
 }
 
-// validLog returns the log that the store writes for a workload.
+// validLog returns the log that the store writes for a workload without checkpoints.
 var validLog = sync.OnceValue(func() []byte {
 	memory := newMemoryFileSystem(nil)
 	store, err := openOn(memory, "d")
@@ -143,7 +143,7 @@ func replayed(t *testing.T, log []byte) (map[string]string, error) {
 	models, _, tail := referenceReplay(log)
 	var before, after runtime.MemStats
 	runtime.ReadMemStats(&before)
-	store, err := openOn(newMemoryFileSystem(map[string][]byte{"00000000.log": log}), "d")
+	store, err := openOn(newMemoryFileSystem(withLog(log)), "d")
 	runtime.ReadMemStats(&after)
 	if allocated := after.TotalAlloc - before.TotalAlloc; allocated > 64<<20+16*uint64(len(log)) {
 		t.Fatalf("open allocated %d bytes for a log of %d bytes", allocated, len(log))

@@ -171,6 +171,21 @@ func (store *Store) load() (err error) {
 		return err
 	}
 	if !found {
+		// A crash during the first open leaves no checkpoint and at most an empty segment.
+		for _, segment := range segments {
+			logFile, err := store.files.OpenFile(store.path(segment), os.O_RDONLY, 0)
+			if err != nil {
+				return err
+			}
+			size, err := logFile.Seek(0, io.SeekEnd)
+			logFile.Close()
+			if err != nil {
+				return err
+			}
+			if size > 0 {
+				return fmt.Errorf("%s holds a log and no checkpoint, so its tree is damaged or missing", store.directory)
+			}
+		}
 		root = rootRecord{Magic: rootMagic, Generation: 1, Pages: 2}
 	}
 	// The root may be in the page cache alone, after a sync of it that failed or a kill. The write makes it

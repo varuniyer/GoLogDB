@@ -8,6 +8,9 @@ import (
 	"testing"
 )
 
+// checkpointCopies counts the copies of a checkpoint that pull finished.
+var checkpointCopies int
+
 // pull copies what the primary holds into the replica through ReadLog and AppendLog in chunks of up to most
 // bytes, and through a copy of the checkpoint when the primary trimmed the log that the replica needs.
 func pull(primary, replica *Store, most int) error {
@@ -59,6 +62,7 @@ func copyCheckpoint(retention *Retention, replica *Store, most int) error {
 			return err
 		}
 		if checkpointCopy.Size() >= part.Size {
+			checkpointCopies++
 			return checkpointCopy.Finish()
 		}
 	}
@@ -67,10 +71,12 @@ func copyCheckpoint(retention *Retention, replica *Store, most int) error {
 // TestReplicaEqualsPrimary pulls after each step of a workload, in chunks of several sizes, and requires
 // the replica's contents, sequence number, and log bytes to equal the primary's and to survive a restart.
 func TestReplicaEqualsPrimary(t *testing.T) {
-	for seed := uint64(1); seed <= 3; seed++ {
+	copies, followed := checkpointCopies, 0
+	for seed := uint64(1); seed <= 4; seed++ {
+		options := primaryOptions(seed)
 		for _, most := range []int{1, 100, 1 << 20} {
 			primaryMemory, replicaMemory := newMemoryFileSystem(nil), newMemoryFileSystem(nil)
-			primary, err := openOn(primaryMemory, "d")
+			primary, err := openOn(primaryMemory, "d", options)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -79,12 +85,19 @@ func TestReplicaEqualsPrimary(t *testing.T) {
 				t.Fatal(err)
 			}
 			for i, workloadStep := range workload(seed) {
-				if primary, err = runStep(primary, primaryMemory, workloadStep); err != nil && err != errCondition {
+				segment := replica.segment
+				primary, err = runStep(primary, primaryMemory, workloadStep, options)
+				if err != nil && err != errCondition {
 					t.Fatalf("step %d: %v", i, err)
+				}
+				// With seeds 3 and 4, every second step is left for the next pull, so a pull can meet two checkpoints.
+				if i%2 == 1 && seed > 2 {
+					continue
 				}
 				if err := pull(primary, replica, most); err != nil {
 					t.Fatalf("workload %d, chunks of %d, step %d (%s): %v", seed, most, i, workloadStep.name, err)
 				}
+				followed += int(replica.segment - segment)
 				if i%5 == 4 {
 					replica.Close()
 					if replica, err = openGuarded(replicaMemory, "f"); err != nil {
@@ -93,13 +106,16 @@ func TestReplicaEqualsPrimary(t *testing.T) {
 				}
 				want, _ := contents(primary)
 				got, err := contents(replica)
-				if err != nil || !maps.Equal(got, want) || replica.sequence != primary.sequence ||
+				if err != nil || !maps.Equal(got, want) || replica.sequence != primary.sequence || replica.segment != primary.segment ||
 					!bytes.Equal(logOf(replicaMemory, replica), logOf(primaryMemory, primary)) {
-					t.Fatalf("workload %d, chunks of %d, step %d (%s): the replica holds %s at sequence %d and the primary %s at %d (%v)",
-						seed, most, i, workloadStep.name, short(got), replica.sequence, short(want), primary.sequence, err)
+					t.Fatalf("workload %d, chunks of %d, step %d (%s): the replica holds %s at sequence %d, segment %d, and the primary %s at %d, %d (%v)",
+						seed, most, i, workloadStep.name, short(got), replica.sequence, replica.segment, short(want), primary.sequence, primary.segment, err)
 				}
 			}
 		}
+	}
+	if checkpointCopies == copies || followed == 0 {
+		t.Fatalf("%d copies of a checkpoint ran and the replicas moved %d segments", checkpointCopies-copies, followed)
 	}
 }
 

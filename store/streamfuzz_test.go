@@ -23,7 +23,7 @@ func FuzzChunk(f *testing.F) {
 	f.Add(encodeMarker(0))
 	f.Add([]byte{0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0, 1, 2, 3, 4, 5})
 	f.Fuzz(func(t *testing.T, chunk []byte) {
-		memory := newMemoryFileSystem(map[string][]byte{"00000000.log": valid[:held]})
+		memory := newMemoryFileSystem(withLog(valid[:held]))
 		replica, err := openOn(memory, "f")
 		if err != nil {
 			t.Fatal(err)

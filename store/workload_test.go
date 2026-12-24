@@ -14,10 +14,9 @@ import (
 	"testing"
 )
 
-// A step of a workload is a commit or a reopen, as its name says. A commit with
-// a condition changes the store only when the store holds the condition's value under its key, or
-// when absent is set and the store lacks the key. A commit with a range deletes the range's first
-// limit keys after its changes, the keys that the changes put included.
+// A step of a workload is a commit, a checkpoint, or a reopen, as its name says. A commit with a condition changes the store
+// only when the store holds the condition's value under its key, or when absent is set and the store lacks the key.
+// A commit with a range deletes the range's first limit keys after its changes, the keys that the changes put included.
 type step struct {
 	name      string
 	changes   []change
@@ -70,11 +69,13 @@ func commitStep(store *Store, workloadStep step) error {
 }
 
 // runStep runs a step on a store and returns the store that the step leaves open.
-func runStep(store *Store, files fileSystem, workloadStep step) (*Store, error) {
+func runStep(store *Store, files fileSystem, workloadStep step, options ...Options) (*Store, error) {
 	switch workloadStep.name {
+	case "checkpoint":
+		return store, store.Checkpoint()
 	case "reopen":
 		store.Close()
-		return openOn(files, "d")
+		return openOn(files, "d", options...)
 	}
 	return store, commitStep(store, workloadStep)
 }
@@ -180,7 +181,7 @@ func short(model map[string]string) string {
 }
 
 // workload returns a fixed sequence with puts, deletes, overwrites, conditional batches that hold and
-// that fail, values of several sizes, and two reopens.
+// that fail, values of several sizes, requested checkpoints, and two reopens.
 func workload(seed uint64) []step {
 	random := rand.New(rand.NewPCG(seed, 1))
 	var steps []step
@@ -220,6 +221,7 @@ func workload(seed uint64) []step {
 		deletion: &rangeDeletion{start: "rd/", end: "rd0", hasEnd: true, limit: 2}})
 	commit(put("k02", 300), put("big", 2000))
 	batch()
+	steps = append(steps, step{name: "checkpoint"})
 	commit(put("k03", 17))
 	commit(change{key: "k04", isDelete: true}, put("k10", 0), put("k11", 64))
 	batch()
@@ -227,11 +229,22 @@ func workload(seed uint64) []step {
 	commit(put("k12", 8))
 	steps = append(steps, step{name: "commit", deletion: &rangeDeletion{start: "batch/1", end: "batch/3", hasEnd: true, limit: 100}})
 	commit(change{key: "missing", isDelete: true})
+	steps = append(steps, step{name: "checkpoint"})
+	steps = append(steps, step{name: "checkpoint"})
 	batch()
 	commit(put("k00", 40), change{key: "k00", isDelete: true}, put("k00", 5))
+	// These overwrites supersede the large value that the last checkpoint wrote, so the next checkpoint leaves its record dead.
 	for i := range 14 {
 		commit(put("big", 2000-i))
 	}
+	steps = append(steps, step{name: "checkpoint"})
+	// Three of four large values of one value file die, so the checkpoint after the next moves the fourth.
+	commit(put("g0", 600), put("g1", 600), put("g2", 600), put("g3", 600))
+	steps = append(steps, step{name: "checkpoint"})
+	commit(put("g0", 600), put("g1", 600), put("g2", 600))
+	steps = append(steps, step{name: "checkpoint"})
+	commit(put("k14", 4))
+	steps = append(steps, step{name: "checkpoint"})
 	batch()
 	steps = append(steps, step{name: "reopen"})
 	commit(put("k13", 21))
@@ -241,6 +254,9 @@ func workload(seed uint64) []step {
 }
 
 func TestMain(m *testing.M) {
+	// Small pages give a small workload a tree of several levels and values that go to value files. The writer process
+	// takes them too, because a test reads the stores that it leaves.
+	pageBytes = 512
 	if directory := os.Getenv("GOLOGDB_WRITER_DIRECTORY"); directory != "" {
 		writer(directory, os.Getenv("GOLOGDB_BACKUP_DIRECTORY"))
 	}
@@ -263,7 +279,7 @@ type acknowledgement struct {
 
 // runClean runs a workload without faults, compares the store with the model after each step, and
 // returns the commits that changed the store.
-func runClean(t *testing.T, memory *memoryFileSystem, files fileSystem, steps []step) []acknowledgement {
+func runClean(t testing.TB, memory *memoryFileSystem, files fileSystem, steps []step) []acknowledgement {
 	store, err := openOn(files, "d")
 	if err != nil {
 		t.Fatal(err)
@@ -295,12 +311,27 @@ func runClean(t *testing.T, memory *memoryFileSystem, files fileSystem, steps []
 	return commits
 }
 
-// TestWorkloadOnMemFS runs each workload on the test double and requires commits that change the store.
+// TestWorkloadOnMemFS runs each workload on the test double and requires that its checkpoints free pages.
 func TestWorkloadOnMemFS(t *testing.T) {
 	for seed := uint64(1); seed <= 3; seed++ {
 		memory := newMemoryFileSystem(nil)
-		if commits := runClean(t, memory, memory, workload(seed)); len(commits) == 0 {
-			t.Errorf("workload %d: no commit changed the store", seed)
+		commits := runClean(t, memory, memory, workload(seed))
+		store, err := openOn(memory, "d")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(commits) == 0 || len(store.free) == 0 {
+			t.Errorf("workload %d: %d commits changed the store, and the tree leaves %d pages free", seed, len(commits), len(store.free))
 		}
 	}
+}
+
+// primaryOptions are the options of a workload's primary. An odd seed's primary retains the segments from its
+// checkpoint's on alone, so its replicas copy checkpoints.
+func primaryOptions(seed uint64) Options {
+	options := DefaultOptions
+	if seed%2 == 1 {
+		options.LogRetainBytes = 0
+	}
+	return options
 }

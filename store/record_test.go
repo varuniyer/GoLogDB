@@ -68,8 +68,7 @@ func TestDecodeRecordRefusesCutPayloads(t *testing.T) {
 }
 
 func TestDecodeRecordRefusesChangedPayloads(t *testing.T) {
-	encoded := encodeRecord(9, recordChanges, 5)
-	payload := encoded[headerBytes:]
+	payload := encodeRecord(9, recordChanges, 5)[headerBytes:]
 	for name, place := range map[string]int{
 		"the byte that tells a put from a delete": 8,
 		"a key's length": 9,

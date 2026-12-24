@@ -109,7 +109,7 @@ func TestAPartiallyWrittenRecordBeforeZeroBytesIsAnInterruptedCommit(t *testing.
 		for kept := 0; kept < ends[entry+1]-ends[entry]; kept++ {
 			partiallyWritten := make([]byte, len(valid))
 			copy(partiallyWritten, valid[:ends[entry]+kept])
-			store, err := openGuarded(newMemoryFileSystem(map[string][]byte{"00000000.log": partiallyWritten}), "d")
+			store, err := openGuarded(newMemoryFileSystem(withLog(partiallyWritten)), "d")
 			if err != nil {
 				t.Fatalf("with %d bytes of entry %d kept and zeros after them the store refuses to open: %v", kept, entry, err)
 			}

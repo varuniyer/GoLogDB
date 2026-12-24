@@ -2,25 +2,28 @@ package store
 
 import (
 	"bytes"
+	"strings"
 	"testing"
 )
 
 // TestAppendValueMatchesGet appends a key's value to a prefix and requires the bytes that Get
-// returns after it, and leaves the prefix alone for an absent key and for a version that the caller holds.
+// returns after it, leaves the prefix alone for an absent key, for a version that the caller holds,
+// and for a damaged value, and returns the error of the damaged value.
 func TestAppendValueMatchesGet(t *testing.T) {
 	memory := newMemoryFileSystem(nil)
 	store, err := openOn(memory, "d")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, key := range []string{"a", "b", "c"} {
-		if err := commitStep(store, step{changes: []change{{key: key, value: []byte("the value of " + key)}}}); err != nil {
-			t.Fatal(err)
-		}
+	// The value of b lies in a value file, so its damage reaches no other key.
+	for key, value := range map[string]string{"a": "the value of a", "b": "the value of b" + strings.Repeat(".", pageBytes), "c": "the value of c", "empty": ""} {
+		put(t, store, key, []byte(value))
 	}
-	if err := commitStep(store, step{changes: []change{{key: "empty", value: []byte{}}}}); err != nil {
+	if err := store.Checkpoint(); err != nil {
 		t.Fatal(err)
 	}
+	name, offset := fileHolding(t, memory.volatile(), []byte("the value of b."))
+	flipBit(memory, name, offset+4)
 	store.View(func(reader Reader) error {
 		prefix := []byte("prefix")
 		for _, key := range []string{"a", "c", "empty"} {
@@ -39,6 +42,12 @@ func TestAppendValueMatchesGet(t *testing.T) {
 		}
 		if extended, _, found, err := reader.AppendValue(prefix, []byte("missing")); !bytes.Equal(extended, prefix) || found || err != nil {
 			t.Errorf("AppendValue of a missing key returned %q, %v, %v", extended, found, err)
+		}
+		if extended, _, found, err := reader.AppendValue(prefix, []byte("b")); !bytes.Equal(extended, prefix) || !found || err == nil {
+			t.Errorf("AppendValue of the damaged value returned %q, %v, %v", extended, found, err)
+		}
+		if extended, _, _, err := reader.AppendValueIfVersionDiffers(prefix, []byte("b"), 0); !bytes.Equal(extended, prefix) || err == nil {
+			t.Errorf("AppendValueIfVersionDiffers of the damaged value returned %q, %v", extended, err)
 		}
 		return nil
 	})
