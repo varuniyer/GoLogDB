@@ -326,9 +326,6 @@ func (replica *replica) connect(ctx context.Context) error {
 			if err := replica.store.AppendLog(received.data); err != nil {
 				return fatalError{err}
 			}
-			if err := replica.store.WriteIndexIfDue(); err != nil {
-				log.Print("An index file failed: ", err)
-			}
 			if err := replica.server.reloadCredentials(); err != nil {
 				return fatalError{err}
 			}

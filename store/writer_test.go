@@ -53,11 +53,6 @@ func writer(directory, backups string) {
 		fmt.Fprintln(os.Stderr, "The writer's read failed:", err)
 		os.Exit(3)
 	}
-	// A small after-bytes setting makes the commit loop write index files, which the power cuts reach.
-	if err := store.SetIndexFile(32<<10, 0); err != nil {
-		fmt.Fprintln(os.Stderr, "The writer's index settings failed:", err)
-		os.Exit(3)
-	}
 	fmt.Fprintln(os.Stdout, "open")
 	last, _ := strconv.Atoi(found["seq"])
 	// A synchronous writer prints a commit only once the replica reported a sequence number that holds it.
@@ -145,18 +140,10 @@ func replicateWriter(writer *Store, directory string, acknowledgments *Acknowled
 		fmt.Fprintln(os.Stderr, "The replica's open failed:", err)
 		os.Exit(3)
 	}
-	if err := replica.SetIndexFile(32<<10, 0); err != nil {
-		fmt.Fprintln(os.Stderr, "The replica's index settings failed:", err)
-		os.Exit(3)
-	}
 	printed := replica.sequence
 	for {
 		if err := pull(writer, replica, 1<<(10+rand.IntN(12))); err != nil {
 			fmt.Fprintln(os.Stderr, "The replica's pull failed:", err)
-			os.Exit(3)
-		}
-		if err := replica.WriteIndexIfDue(); err != nil {
-			fmt.Fprintln(os.Stderr, "The replica's index file failed:", err)
 			os.Exit(3)
 		}
 		if replica.sequence != printed {

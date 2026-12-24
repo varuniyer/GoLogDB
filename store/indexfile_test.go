@@ -307,57 +307,6 @@ func TestIndexFileNamesAreSegmentNumbers(t *testing.T) {
 	}
 }
 
-// TestIndexFileIsDueAfterEnoughGrowth lowers the thresholds and requires an index file once the log has grown by the
-// after bytes and by the rewrite ratio times the index file's size, and none while the store ignores the index.
-func TestIndexFileIsDueAfterEnoughGrowth(t *testing.T) {
-	memory := newMemoryFileSystem(nil)
-	store, err := openOn(memory, "d")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := store.SetIndexFile(0, 1); err == nil {
-		t.Error("after bytes of 0 were accepted")
-	}
-	if err := store.SetIndexFile(100, -1); err == nil {
-		t.Error("a negative ratio was accepted")
-	}
-	if err := store.SetIndexFile(300, 2); err != nil {
-		t.Fatal(err)
-	}
-	indexFiles := 0
-	var last, lastSize int64
-	for i := range 60 {
-		putKeys(t, store, fmt.Sprintf("key%03d", i))
-		if err := store.CompactIfDue(); err != nil {
-			t.Fatal(err)
-		}
-		if store.covered != last {
-			indexFiles++
-			if growth := store.covered - last; growth < 300 || growth < 2*lastSize {
-				t.Errorf("the index file at %d came after a growth of %d bytes, and the one before it was %d bytes", store.covered, growth, lastSize)
-			}
-			last, lastSize = store.covered, store.indexSize
-		}
-	}
-	if indexFiles < 2 {
-		t.Fatalf("the log grew to %d bytes and %d index files followed", store.size, indexFiles)
-	}
-	if !openedBothWays(t, memory.volatile()) {
-		t.Error("the open did not use the index file")
-	}
-	ignoring, err := openWith(newMemoryFileSystem(memory.volatile()), "d", false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	putKeys(t, ignoring, "after")
-	if err := ignoring.CompactIfDue(); err != nil {
-		t.Fatal(err)
-	}
-	if err := ignoring.Close(); err != nil {
-		t.Fatal(err)
-	}
-}
-
 // TestStoreWithoutIndexFileReadsAndWritesNoIndexFile opens a directory that holds a usable index file, commits, and closes.
 func TestStoreWithoutIndexFileReadsAndWritesNoIndexFile(t *testing.T) {
 	files := smallStore(t)

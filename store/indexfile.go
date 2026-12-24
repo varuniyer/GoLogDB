@@ -43,16 +43,15 @@ func indexHeaderOf(keys *index, deleted *deletedKeys, firstSequence uint64, cove
 	return header
 }
 
-// writeIndex writes an index file of keys to writer and returns its size. A non-nil offsets gives the value offset of
+// writeIndex writes an index file of keys to writer. A non-nil offsets gives the value offset of
 // each key in order in place of the node's.
-func writeIndex(writer io.Writer, segment uint32, headerToWrite indexHeader, keys *index, offsets []int64) (int64, error) {
+func writeIndex(writer io.Writer, segment uint32, headerToWrite indexHeader, keys *index, offsets []int64) error {
 	// A small index file takes small buffers, so that a store of a few keys allocates little.
 	bufferBytes := min(indexChunkBytes, 4096+keys.count*40)
 	buffered := bufio.NewWriterSize(writer, bufferBytes)
-	chainedChecksum, written := segment, int64(0)
+	chainedChecksum := segment
 	emit := func(record []byte) error {
 		chainedChecksum = binary.BigEndian.Uint32(writeHeader(record, chainedChecksum)[8:])
-		written += int64(len(record))
 		_, err := buffered.Write(record)
 		return err
 	}
@@ -71,7 +70,7 @@ func writeIndex(writer io.Writer, segment uint32, headerToWrite indexHeader, key
 		header = binary.BigEndian.AppendUint64(header, deletedEntry.sequence)
 	}
 	if err := emit(header); err != nil {
-		return written, err
+		return err
 	}
 	chunk, previousKey, previousOffset := append(make([]byte, headerBytes, bufferBytes), indexChunkTag), "", int64(0)
 	i := 0
@@ -98,25 +97,24 @@ func writeIndex(writer io.Writer, segment uint32, headerToWrite indexHeader, key
 		previousKey, previousOffset = currentNode.key, offset
 		if len(chunk) >= indexChunkBytes {
 			if err := emit(chunk); err != nil {
-				return written, err
+				return err
 			}
 			chunk = append(chunk[:headerBytes], indexChunkTag)
 		}
 	}
 	if len(chunk) > headerBytes+1 {
 		if err := emit(chunk); err != nil {
-			return written, err
+			return err
 		}
 	}
-	return written, buffered.Flush()
+	return buffered.Flush()
 }
 
-// A loadedIndex is what readIndex builds from an index file, and size is the file's size.
+// A loadedIndex is what readIndex builds from an index file.
 type loadedIndex struct {
 	header  indexHeader
 	keys    index
 	deleted *deletedKeys
-	size    int64
 }
 
 // readIndex reads an index file of a segment. It returns nil for a file that is partially written, damaged, of another
@@ -129,7 +127,7 @@ func readIndex(opened file, segment uint32, accept func(indexHeader) bool) *load
 	if err != nil {
 		return nil
 	}
-	loaded := &loadedIndex{keys: newIndex(), deleted: newDeletedKeys(), size: size}
+	loaded := &loadedIndex{keys: newIndex(), deleted: newDeletedKeys()}
 	var build *sortedIndexBuilder
 	var key []byte
 	var offset int64

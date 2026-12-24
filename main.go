@@ -120,9 +120,6 @@ func main() {
 	replicaSynchronous := flag.Bool("replica-synchronous", false, "The replica tells the primary which sequence number it has synced, so the primary counts it for the writes that wait for replicas.")
 	compressMinimum := flag.Int("compress-minimum-bytes", 256, "The server compresses each value of at least this many bytes when it commits it.")
 	compressionLevel := flag.Int("compression-level", 5, "The server compresses values with deflate at this level, from 1 to 9.")
-	indexFileAfterBytes := flag.Int64("index-file-after-bytes", store.DefaultIndexFileAfterBytes, "The after bytes of the trigger that writes an index file, at least 1.")
-	indexFileRewriteRatio := flag.Float64("index-file-rewrite-ratio", store.DefaultIndexFileRewriteRatio, "The rewrite ratio of that trigger, at least 0.")
-	noIndexFile := flag.Bool("no-index-file", false, "The server replays the whole segment at its start and ignores every index file.")
 	flag.Parse()
 	replicating := *replicaOf != ""
 	waiting, timeoutSet := false, false
@@ -212,15 +209,8 @@ func main() {
 	if err := checkDirectoryRole(*data, replicating); err != nil {
 		log.Fatal(err)
 	}
-	open := store.Open
-	if *noIndexFile {
-		open = store.OpenWithoutIndexFile
-	}
-	opened, err := open(*data)
+	opened, err := store.Open(*data)
 	if err != nil {
-		log.Fatal(err)
-	}
-	if err := opened.SetIndexFile(*indexFileAfterBytes, *indexFileRewriteRatio); err != nil {
 		log.Fatal(err)
 	}
 	if err := opened.SetCompression(*compressMinimum, *compressionLevel); err != nil {

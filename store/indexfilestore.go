@@ -2,7 +2,6 @@ package store
 
 import (
 	"encoding/binary"
-	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -34,23 +33,6 @@ func indexSegment(entry string) (segment uint32, isIndex bool) {
 	return parsed, true
 }
 
-// These constants are the defaults of SetIndexFile.
-const (
-	DefaultIndexFileAfterBytes   = 64 << 20
-	DefaultIndexFileRewriteRatio = 1.0
-)
-
-// SetIndexFile sets the after bytes and the rewrite ratio that the trigger in docs/format.md's Index File states.
-func (store *Store) SetIndexFile(afterBytes int64, rewriteRatio float64) error {
-	if afterBytes < 1 || rewriteRatio < 0 || math.IsNaN(rewriteRatio) || math.IsInf(rewriteRatio, 0) {
-		return errors.New("the index file takes after bytes of at least 1 and a rewrite ratio of at least 0")
-	}
-	store.writing.Lock()
-	defer store.writing.Unlock()
-	store.indexFileAfterBytes, store.indexFileRewriteRatio = afterBytes, rewriteRatio
-	return nil
-}
-
 // loadIndex replaces the store's keys and deleted-key table with the index file of its segment and
 // reports whether the index file is usable. A false result leaves the store as it was. size is the data log's size.
 func (store *Store) loadIndex(size int64) bool {
@@ -65,7 +47,7 @@ func (store *Store) loadIndex(size int64) bool {
 	}
 	store.keys, store.deleted = loaded.keys, loaded.deleted
 	store.sequence, store.chainedChecksum, store.firstSequence = loaded.header.sequence, loaded.header.chainedChecksum, loaded.header.firstSequence
-	store.hasIndexFile, store.covered, store.indexSize = true, loaded.header.covered, loaded.size
+	store.hasIndexFile, store.covered = true, loaded.header.covered
 	return true
 }
 
@@ -95,15 +77,15 @@ func publishIndexFile(files fileSystem, directory string, segment uint32) error 
 	return err
 }
 
-// writeIndexFile writes an index file of a segment to its temporary name, syncs it, and returns its size.
+// writeIndexFile writes an index file of a segment to its temporary name and syncs it.
 // The caller publishes it. A failure removes the temporary file.
-func writeIndexFile(files fileSystem, directory string, segment uint32, header indexHeader, keys *index, offsets []int64) (int64, error) {
+func writeIndexFile(files fileSystem, directory string, segment uint32, header indexHeader, keys *index, offsets []int64) error {
 	temporary := indexTemporary(directory, segment)
 	opened, err := files.OpenFile(temporary, os.O_CREATE|os.O_TRUNC|os.O_RDWR, 0o600)
 	if err != nil {
-		return 0, err
+		return err
 	}
-	written, err := writeIndex(opened, segment, header, keys, offsets)
+	err = writeIndex(opened, segment, header, keys, offsets)
 	if err == nil {
 		err = opened.Sync()
 	}
@@ -113,7 +95,7 @@ func writeIndexFile(files fileSystem, directory string, segment uint32, header i
 	if err != nil {
 		files.Remove(temporary)
 	}
-	return written, err
+	return err
 }
 
 // replaceIndexFile replaces the store's index file with one of its present state. The caller holds
@@ -122,39 +104,15 @@ func (store *Store) replaceIndexFile() error {
 	if !store.logEndsAt(store.size, store.chainedChecksum, store.size) {
 		return nil
 	}
-	written, err := writeIndexFile(store.files, store.directory, store.segment, indexHeaderOf(&store.keys, store.deleted, store.firstSequence, store.size, store.chainedChecksum, store.sequence), &store.keys, nil)
+	err := writeIndexFile(store.files, store.directory, store.segment, indexHeaderOf(&store.keys, store.deleted, store.firstSequence, store.size, store.chainedChecksum, store.sequence), &store.keys, nil)
 	if err == nil {
 		err = publishIndexFile(store.files, store.directory, store.segment)
 	}
 	if err != nil {
 		return fmt.Errorf("writing the index file of segment %d: %w", store.segment, err)
 	}
-	store.hasIndexFile, store.covered, store.indexSize, store.indexFailed = true, store.size, written, false
+	store.hasIndexFile, store.covered = true, store.size
 	return nil
-}
-
-// writeIndexIfDue writes an index file once the data log has outgrown the covered position by the amounts that
-// SetIndexFile states. The caller holds writing. A failed write postpones the next attempt by the same growth.
-func (store *Store) writeIndexIfDue() error {
-	base := store.covered
-	if store.indexFailed {
-		base = store.indexFailedAt
-	}
-	if !store.useIndexFiles || store.failed != nil || store.size-base < max(store.indexFileAfterBytes, int64(store.indexFileRewriteRatio*float64(store.indexSize))) {
-		return nil
-	}
-	err := store.replaceIndexFile()
-	if err != nil {
-		store.indexFailed, store.indexFailedAt = true, store.size
-	}
-	return err
-}
-
-// WriteIndexIfDue serves a store that never compacts, as a replica's does.
-func (store *Store) WriteIndexIfDue() error {
-	store.writing.Lock()
-	defer store.writing.Unlock()
-	return store.writeIndexIfDue()
 }
 
 // compareStores returns what two stores of one segment hold differently, or the empty string when their

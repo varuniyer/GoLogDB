@@ -19,8 +19,7 @@ func (store *Store) Compact() error {
 	return store.compact()
 }
 
-// CompactIfDue compacts a log that has outgrown its live records, and otherwise writes an index file that is due.
-// It returns the error of that work. A caller runs it after its commits, which stay committed whatever it returns.
+// CompactIfDue compacts a log that has outgrown its live records and returns the error. A caller runs it after its commits, which stay committed whatever it returns.
 func (store *Store) CompactIfDue() error {
 	store.writing.Lock()
 	defer store.writing.Unlock()
@@ -30,7 +29,7 @@ func (store *Store) CompactIfDue() error {
 	if store.size > 4*store.keys.liveBytes+compactionMinimumExtraBytes {
 		return store.compact()
 	}
-	return store.writeIndexIfDue()
+	return nil
 }
 
 // compact writes every live record to a new segment, which replaces the old one once it is synced
@@ -88,10 +87,9 @@ func (store *Store) compact() error {
 		return err
 	}
 	// A failed write of the index file leaves indexed false and the compaction going.
-	var indexSize int64
 	indexed := store.useIndexFiles
 	if indexed {
-		indexSize, err = writeIndexFile(store.files, store.directory, next, indexHeaderOf(&store.keys, newDeletedKeys(), store.sequence, written, chainedChecksum, store.sequence), &store.keys, offsets)
+		err = writeIndexFile(store.files, store.directory, next, indexHeaderOf(&store.keys, newDeletedKeys(), store.sequence, written, chainedChecksum, store.sequence), &store.keys, offsets)
 		indexed = err == nil
 	}
 	if err = store.files.Rename(temporary, store.path(next)); err == nil {
@@ -111,9 +109,9 @@ func (store *Store) compact() error {
 	}
 	old, obsolete, obsoleteIndex := store.log, store.path(store.segment), indexPath(store.directory, store.segment)
 	store.log, store.segment, store.size, store.chainedChecksum, store.firstSequence = compacted, next, written, chainedChecksum, store.sequence
-	store.hasIndexFile, store.covered, store.indexSize, store.indexFailed = false, 0, 0, false
+	store.hasIndexFile, store.covered = false, 0
 	if indexed {
-		store.hasIndexFile, store.covered, store.indexSize = true, written, indexSize
+		store.hasIndexFile, store.covered = true, written
 	}
 	store.notify()
 	store.reading.Unlock()

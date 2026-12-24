@@ -1,6 +1,6 @@
 # Operations
 
-The package `store` is the store's interface. `store.Open` opens a directory, and `Close` releases it and writes an index file (see [Index File](format.md#index-file)). `store.OpenWithoutIndexFile` opens a directory as `Open` does, except that it replays the whole segment and ignores every index file. `Open` holds an exclusive advisory lock on the directory until `Close`, taken with `flock`, so a second store on the same directory fails to open, in the same process or another.
+The package `store` is the store's interface. `store.Open` opens a directory, and `Close` releases it and writes an index file (see [Index File](format.md#index-file)). `Open` holds an exclusive advisory lock on the directory until `Close`, taken with `flock`, so a second store on the same directory fails to open, in the same process or another.
 
 Keys and values are arbitrary bytes. A key or a value is at most 4 GiB less one byte, and so is the record of one commit.
 
@@ -44,7 +44,7 @@ The minimum accepted sequence is the lowest `Since` for which the table's answer
 
 ## Compaction
 
-`Compact` writes the live records to a new segment, and an index file of it. `CompactIfDue` does so once the segment is larger than four times its live records plus 64 MiB. Otherwise it writes an index file once one is due (see [Index File](format.md#index-file)). `CompactIfDue` returns the error of that work. A caller runs `CompactIfDue` after its commits, which stay committed whatever it returns.
+`Compact` writes the live records to a new segment, and an index file of it. `CompactIfDue` does so once the segment is larger than four times its live records plus 64 MiB. `CompactIfDue` returns the error of that work. A caller runs `CompactIfDue` after its commits, which stay committed whatever it returns.
 
 ## Replication
 

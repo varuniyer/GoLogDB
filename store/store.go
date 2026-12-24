@@ -18,29 +18,25 @@ import (
 // the index and the log's file. chainedChecksum is the checksum of the log's last record, sequence is the number
 // of the last commit, and failed is the error after which the store refuses every commit.
 type Store struct {
-	writing               sync.Mutex
-	reading               sync.RWMutex
-	keys                  index
-	deleted               *deletedKeys
-	directory             string
-	files                 fileSystem
-	segment               uint32
-	log                   file
-	size                  int64
-	chainedChecksum       uint32
-	sequence              uint64
-	failed                error
-	changed               chan struct{}
-	compression           *compression
-	dictionaries          sync.Map
-	useIndexFiles         bool
-	indexFileAfterBytes   int64
-	indexFileRewriteRatio float64
-	hasIndexFile          bool
-	covered, indexSize    int64
-	indexFailed           bool
-	indexFailedAt         int64
-	firstSequence         uint64
+	writing         sync.Mutex
+	reading         sync.RWMutex
+	keys            index
+	deleted         *deletedKeys
+	directory       string
+	files           fileSystem
+	segment         uint32
+	log             file
+	size            int64
+	chainedChecksum uint32
+	sequence        uint64
+	failed          error
+	changed         chan struct{}
+	compression     *compression
+	dictionaries    sync.Map
+	useIndexFiles   bool
+	hasIndexFile    bool
+	covered         int64
+	firstSequence   uint64
 	// lock is the directory's handle, on which Open holds an advisory lock until Close.
 	lock *os.File
 }
@@ -48,14 +44,7 @@ type Store struct {
 // Open opens the store whose log an existing directory holds, and starts an empty log in a directory
 // without one. It reads the data log after the position that the index file covers, and it returns an error for
 // a log that is damaged there, and for a directory that another open store holds, in this process or another.
-func Open(directory string) (*Store, error) { return openDirectory(directory, true) }
-
-// OpenWithoutIndexFile opens a store as Open does, except that it reads the whole data log and ignores every index file.
-func OpenWithoutIndexFile(directory string) (*Store, error) {
-	return openDirectory(directory, false)
-}
-
-func openDirectory(directory string, useIndexFiles bool) (*Store, error) {
+func Open(directory string) (*Store, error) {
 	lock, err := os.Open(directory)
 	if err != nil {
 		return nil, err
@@ -65,7 +54,7 @@ func openDirectory(directory string, useIndexFiles bool) (*Store, error) {
 		lock.Close()
 		return nil, fmt.Errorf("another store holds %s: %w", directory, err)
 	}
-	store, err := openWith(disk{}, directory, useIndexFiles)
+	store, err := openOn(disk{}, directory)
 	if err != nil {
 		lock.Close()
 		return nil, err
@@ -79,8 +68,7 @@ func openOn(files fileSystem, directory string) (*Store, error) {
 }
 
 func openWith(files fileSystem, directory string, useIndexFiles bool) (*Store, error) {
-	store := &Store{directory: directory, files: files, keys: newIndex(), deleted: newDeletedKeys(), changed: make(chan struct{}),
-		useIndexFiles: useIndexFiles, indexFileAfterBytes: DefaultIndexFileAfterBytes, indexFileRewriteRatio: DefaultIndexFileRewriteRatio}
+	store := &Store{directory: directory, files: files, keys: newIndex(), deleted: newDeletedKeys(), changed: make(chan struct{}), useIndexFiles: useIndexFiles}
 	entries, err := files.ReadDirectory(directory)
 	if err != nil {
 		return nil, err

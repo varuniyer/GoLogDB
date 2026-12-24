@@ -50,9 +50,9 @@ func TestIndexFileRoundTrip(t *testing.T) {
 		deleted.minimum = 4
 		expectedHeader := indexHeaderOf(keys, deleted, 3, 1<<40, 0xabcdef, 5000)
 		var written bytes.Buffer
-		size, err := writeIndex(&written, 7, expectedHeader, keys, nil)
-		if err != nil || size != int64(written.Len()) {
-			t.Fatalf("%d keys: writeIndex returned %d bytes and %v for %d written", count, size, err, written.Len())
+		err := writeIndex(&written, 7, expectedHeader, keys, nil)
+		if err != nil {
+			t.Fatalf("%d keys: writeIndex returned %v", count, err)
 		}
 		loaded := readBack(t, written.Bytes(), 7, func(read indexHeader) bool {
 			return read.covered == expectedHeader.covered && read.chainedChecksum == expectedHeader.chainedChecksum && read.sequence == 5000 && read.firstSequence == 3 && read.minimum == 4 && len(read.deletions) == 0
@@ -60,8 +60,8 @@ func TestIndexFileRoundTrip(t *testing.T) {
 		if loaded == nil {
 			t.Fatalf("%d keys: readIndex refused the file", count)
 		}
-		if loaded.keys.count != keys.count || loaded.keys.liveBytes != keys.liveBytes || loaded.size != size {
-			t.Errorf("%d keys: count %d, live bytes %d, size %d, and the original has %d, %d, %d", count, loaded.keys.count, loaded.keys.liveBytes, loaded.size, keys.count, keys.liveBytes, size)
+		if loaded.keys.count != keys.count || loaded.keys.liveBytes != keys.liveBytes {
+			t.Errorf("%d keys: count %d, live bytes %d, and the original has %d, %d", count, loaded.keys.count, loaded.keys.liveBytes, keys.count, keys.liveBytes)
 		}
 		for firstNode, secondNode := keys.head, loaded.keys.head; firstNode != nil || secondNode != nil; firstNode, secondNode = firstNode.next[0], secondNode.next[0] {
 			if firstNode == nil || secondNode == nil || firstNode.key != secondNode.key || firstNode.offset != secondNode.offset || firstNode.length != secondNode.length || firstNode.version != secondNode.version || firstNode.isCompressed != secondNode.isCompressed || (firstNode != keys.head && firstNode.previous.key != secondNode.previous.key) {
@@ -88,7 +88,7 @@ func TestIndexFileUsesGivenOffsets(t *testing.T) {
 		moved[i] = offset + 1000
 	}
 	var written bytes.Buffer
-	if _, err := writeIndex(&written, 0, indexHeaderOf(keys, newDeletedKeys(), 0, 1<<40, 1, 1000), keys, moved); err != nil {
+	if err := writeIndex(&written, 0, indexHeaderOf(keys, newDeletedKeys(), 0, 1<<40, 1, 1000), keys, moved); err != nil {
 		t.Fatal(err)
 	}
 	loaded := readBack(t, written.Bytes(), 0, func(indexHeader) bool { return true })
