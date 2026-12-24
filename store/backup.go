@@ -4,109 +4,171 @@ import (
 	"bufio"
 	"errors"
 	"fmt"
+	"io"
 	"os"
-	"slices"
+	"path/filepath"
 )
 
-// Backup copies the newest segment of the directory data into the empty directory to. The directory data
-// can be open in another process, and a failed backup removes the segment's name from to.
-func Backup(data, to string) (SegmentSummary, error) { return backupOn(disk{}, disk{}, data, to) }
+// Backup copies the store in the directory data into the empty directory to, as docs/backup.md states.
+func Backup(data, to string) (Summary, error) { return backupOn(disk{}, disk{}, data, to) }
 
-func backupOn(source, destination fileSystem, data, to string) (SegmentSummary, error) {
+func backupOn(source, destination fileSystem, data, to string) (Summary, error) {
 	existing, err := destination.ReadDirectory(to)
 	if err != nil {
-		return SegmentSummary{}, err
+		return Summary{}, err
 	}
 	if len(existing) > 0 {
-		return SegmentSummary{}, fmt.Errorf("%s is not empty", to)
+		return Summary{}, fmt.Errorf("%s is not empty", to)
 	}
 	// A bad record that bytes follow is damage, and a second read tells it from a read that raced a writer.
 	for attempt := 0; ; attempt++ {
-		summary, err := backupSegment(source, destination, data, to)
+		summary, err := backupOnce(source, destination, data, to)
 		if attempt == 1 || !errors.As(err, new(*damageError)) {
 			return summary, err
 		}
 	}
 }
 
-// backupSegment is one attempt of a backup, a function of its own because its deferred cleanup runs when the
-// attempt ends. It reads at most the size that the segment has when the read starts.
-func backupSegment(source, destination fileSystem, data, to string) (summary SegmentSummary, err error) {
-	var segment uint32
-	var segmentFile file
-	// An open that removes an older segment between the listing and the open sends the backup back to the listing.
-	for attempt := 0; segmentFile == nil; attempt++ {
-		segments, err := logSegments(source, data)
-		if err != nil {
-			return summary, err
-		}
-		if len(segments) == 0 {
-			return summary, fmt.Errorf("%s holds no segment", data)
-		}
-		segment = slices.Max(segments)
-		opened, err := source.OpenFile(segmentPath(data, segment), os.O_RDONLY, 0)
-		if err == nil {
-			segmentFile = opened
-		} else if attempt == 2 || !errors.Is(err, os.ErrNotExist) {
-			return summary, err
-		}
+func openSharedCheckpoint(files fileSystem, directory, name string) (*pager, rootRecord, error) {
+	tree, err := files.OpenFile(filepath.Join(directory, name), os.O_RDONLY, 0)
+	if err != nil {
+		return nil, rootRecord{}, err
 	}
-	defer segmentFile.Close()
-	size, err := rewoundSize(segmentFile)
+	pages := newPager(files, directory, tree, 0)
+	if err := files.Share(tree); err != nil {
+		pages.close()
+		return nil, rootRecord{}, err
+	}
+	root, found, err := readRoot(pages)
+	if err != nil || !found {
+		pages.close()
+		return nil, rootRecord{}, errors.Join(err, fmt.Errorf("%s holds no checkpoint", directory))
+	}
+	return pages, root, nil
+}
+
+// backupOnce is one attempt of a backup, a function of its own so that its deferred cleanup runs when the
+// attempt ends.
+func backupOnce(source, destination fileSystem, data, to string) (summary Summary, err error) {
+	pages, root, err := openSharedCheckpoint(source, data, treeName)
 	if err != nil {
 		return summary, err
 	}
-	temporary, final := segmentPath(to, segment)+".tmp", segmentPath(to, segment)
-	backupFile, err := destination.OpenFile(temporary, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)
+	defer pages.close()
+	valueFiles, err := pages.valueFilesOf(root)
 	if err != nil {
 		return summary, err
 	}
-	renaming := false
+	// The files open at once, so they stay readable where a replica's copy of a checkpoint removes their names.
+	opened := make([]file, len(valueFiles))
+	for i, held := range valueFiles {
+		if opened[i], err = source.OpenFile(valuePath(data, held.number), os.O_RDONLY, 0); err != nil {
+			return summary, err
+		}
+		defer opened[i].Close()
+	}
+	segments, err := logSegments(source, data)
+	if err != nil {
+		return summary, err
+	}
+	following, err := followingSegments(segments, root)
+	if err != nil {
+		return summary, err
+	}
+	var written []string
 	defer func() {
 		if err != nil {
-			backupFile.Close()
-			destination.Remove(temporary)
-			if renaming {
-				destination.Remove(final)
+			for _, name := range written {
+				destination.Remove(name)
 			}
 		}
 	}()
-	buffered := bufio.NewWriterSize(backupFile, 1<<20)
-	var end int64
-	var commit, sequence uint64
-	_, err = readRecords(segmentFile, segment, segment, size, func(record logRecord) error {
-		if record.isMarker {
-			end, sequence = record.end, commit
-		} else {
-			commit = record.sequence
-		}
-		if _, err := buffered.Write(record.header[:]); err != nil {
+	create := func(name string, fill func(io.Writer) error) error {
+		created, err := destination.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)
+		if err != nil {
 			return err
 		}
-		_, err := buffered.Write(record.payload)
-		return err
-	})
-	if err == nil {
-		err = buffered.Flush()
-	}
-	// The bytes after the last marker are a commit that awaits its marker.
-	if err == nil {
-		err = backupFile.Truncate(end)
-	}
-	if err == nil {
-		err = backupFile.Sync()
-	}
-	if err == nil {
-		// The read goes through the page cache, so a failure here points to a bug in the backup.
-		if summary, err = verifyFile(backupFile, segment); err == nil && (summary.Size != end || summary.Sequence != sequence) {
-			err = fmt.Errorf("the backup of segment %d holds %d bytes through sequence %d and the read of the source ended at %d bytes and sequence %d", segment, summary.Size, summary.Sequence, end, sequence)
+		written = append(written, name)
+		buffered := bufio.NewWriterSize(created, 1<<20)
+		if err = fill(buffered); err == nil {
+			err = buffered.Flush()
 		}
+		if err == nil {
+			err = created.Sync()
+		}
+		return errors.Join(err, created.Close())
+	}
+	temporary, final := filepath.Join(to, temporaryTreeName), filepath.Join(to, treeName)
+	err = create(temporary, func(out io.Writer) error {
+		chunk := make([]byte, 64*pageBytes)
+		for offset, size := int64(0), treeBytes(root); offset < size; offset += int64(len(chunk)) {
+			chunk = chunk[:min(int64(len(chunk)), size-offset)]
+			if err := readTreeImage(pages.file, root, chunk, offset); err != nil {
+				return err
+			}
+			if _, err := out.Write(chunk); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	for i, held := range valueFiles {
+		if err != nil {
+			break
+		}
+		err = create(valuePath(to, held.number), func(out io.Writer) error {
+			_, err := io.CopyN(out, opened[i], int64(held.size))
+			return err
+		})
+	}
+	checksum := root.Checksum
+	for i, segment := range following {
+		if err != nil {
+			break
+		}
+		err = create(segmentPath(to, segment), func(out io.Writer) error {
+			logFile, err := source.OpenFile(segmentPath(data, segment), os.O_RDONLY, 0)
+			if err != nil {
+				return err
+			}
+			defer logFile.Close()
+			size, err := rewoundSize(logFile)
+			if err != nil {
+				return err
+			}
+			// The records after the last marker are a commit that awaits its marker.
+			var unmarked []logRecord
+			good, err := readRecords(logFile, segment, checksum, size, func(record logRecord) error {
+				if unmarked = append(unmarked, record); !record.isMarker {
+					return nil
+				}
+				for _, whole := range unmarked {
+					if _, err := out.Write(whole.header[:]); err != nil {
+						return err
+					}
+					if _, err := out.Write(whole.payload); err != nil {
+						return err
+					}
+				}
+				checksum, unmarked = record.chainedChecksum, unmarked[:0]
+				return nil
+			})
+			// A segment ends at a marker before the next one starts, so an earlier one that ends elsewhere is damaged.
+			if err == nil && i < len(following)-1 && (good != size || len(unmarked) > 0) {
+				err = &damageError{segment, good, size}
+			}
+			return err
+		})
 	}
 	if err == nil {
-		err = backupFile.Close()
+		summary, err = verifyOn(destination, to, temporaryTreeName)
+	}
+	// The segments' names are durable before the tree's name makes the backup one that opens.
+	if err == nil {
+		err = destination.SyncDirectory(to)
 	}
 	if err == nil {
-		renaming = true
+		written = append(written, final)
 		err = destination.Rename(temporary, final)
 	}
 	if err == nil {

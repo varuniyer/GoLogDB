@@ -111,9 +111,9 @@ func (store *Store) freeze(segment uint32) {
 	store.reading.Unlock()
 }
 
-// beingCopied reports whether a copy of the checkpoint is being read. Free pages, value files, and old segments
-// must stay as they are meanwhile.
-func (store *Store) beingCopied() bool {
+// beingRead reports whether a replica copies the checkpoint or another open of the tree holds a shared lock.
+// Free pages, value files, and old segments must stay as they are meanwhile.
+func (store *Store) beingRead() bool {
 	store.holding.Lock()
 	defer store.holding.Unlock()
 	for retention := range store.retentions {
@@ -121,7 +121,7 @@ func (store *Store) beingCopied() bool {
 			return true
 		}
 	}
-	return false
+	return store.files.Shared(store.pages.file)
 }
 
 // merge writes the frozen changes into a new tree beside the present one, publishes it, and trims the log. The caller
@@ -138,7 +138,7 @@ func (store *Store) merge() (err error) {
 	if err := store.reclaim(); err != nil {
 		return err
 	}
-	next := &rewriter{pages: store.pages, free: slices.Clone(store.free), pageCount: store.root.Pages, reuse: !store.beingCopied(),
+	next := &rewriter{pages: store.pages, free: slices.Clone(store.free), pageCount: store.root.Pages, reuse: !store.beingRead(),
 		writer: valueWriter{pages: store.pages}, deadBytes: map[uint64]uint64{}}
 	published := false
 	defer func() {
@@ -293,7 +293,7 @@ func (store *Store) merge() (err error) {
 	if len(next.retired) > 0 {
 		store.retired = append(store.retired, retiredPages{root.Generation, next.retired})
 	}
-	if err := store.reclaim(); err != nil || store.beingCopied() {
+	if err := store.reclaim(); err != nil || store.beingRead() {
 		return err
 	}
 	// Each reader of the log starts at keep or after it.
@@ -363,7 +363,7 @@ func (store *Store) reclaim() error {
 		store.free = append(store.free, store.retired[0].pages...)
 		store.retired = store.retired[1:]
 	}
-	for len(store.retiredFiles) > 0 && store.retiredFiles[0].generation <= oldest && !store.beingCopied() {
+	for len(store.retiredFiles) > 0 && store.retiredFiles[0].generation <= oldest && !store.beingRead() {
 		for _, number := range store.retiredFiles[0].files {
 			store.pages.mutex.Lock()
 			if opened, held := store.pages.openValueFiles[number]; held {

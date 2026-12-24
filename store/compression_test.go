@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"math/rand/v2"
+	"strings"
 	"testing"
 )
 
@@ -43,12 +44,29 @@ func getFrom(store *Store, key string) (value []byte, version uint64, found bool
 	return value, version, found, err
 }
 
+func heldUnder(store *Store, key string) (held item, found bool) {
+	store.View(func(Reader) error {
+		held, found = store.find(key)
+		return nil
+	})
+	return held, found
+}
+
 func compressedOf(store *Store, key string) bool {
-	held, found := store.find(key)
-	if !found {
-		return false
-	}
+	held, _ := heldUnder(store, key)
 	return held.isCompressed
+}
+
+// flipped returns a store on a copy of files in which one bit of the named file's byte at offset differs.
+func flipped(t *testing.T, files map[string][]byte, name string, offset, bit int) *Store {
+	t.Helper()
+	damaged := newMemoryFileSystem(files)
+	damaged.names[name].data[offset] ^= 1 << bit
+	store, err := openOn(damaged, "d")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return store
 }
 
 func TestSetCompressionRefusesBadSettings(t *testing.T) {
@@ -86,6 +104,10 @@ func TestCompressedRoundTrip(t *testing.T) {
 		})
 	}
 	check(store, "before a reopen")
+	if err := store.Checkpoint(); err != nil {
+		t.Fatal(err)
+	}
+	check(store, "after a checkpoint")
 	reopened, err := openOn(newMemoryFileSystem(memory.volatile()), "d")
 	if err != nil {
 		t.Fatal(err)
@@ -93,6 +115,9 @@ func TestCompressedRoundTrip(t *testing.T) {
 	check(reopened, "after a reopen")
 	if !compressedOf(reopened, "k100000") {
 		t.Error("a reopened store forgot that a value is compressed")
+	}
+	if size := checkpointedBytes(memory.volatile()); size > 2*maxValueBytes+1<<20 {
+		t.Errorf("the tree and the value files hold %d bytes", size)
 	}
 }
 
@@ -178,6 +203,42 @@ func TestValueConditionOnCompressedKey(t *testing.T) {
 	}
 }
 
+// TestCompressedValueBitFlips flips bits of a compressed value's record, one at a time: its checksum, lengths,
+// key, and first 64 stored bytes. A get must return only an error each time, and the neighbors must still read.
+func TestCompressedValueBitFlips(t *testing.T) {
+	store, memory := compressedStore(t, 1, 5)
+	random := rand.New(rand.NewPCG(5, 6))
+	value := make([]byte, 1500)
+	for i := range value {
+		value[i] = byte('a' + random.IntN(16))
+	}
+	put(t, store, "a", []byte("neighbor"))
+	put(t, store, "b", value)
+	put(t, store, "c", []byte("neighbor"))
+	held, _ := heldUnder(store, "b")
+	stored, err := store.current().appendStored(nil, "b", held)
+	if err != nil || !held.isCompressed || isInline(held.length) {
+		t.Fatalf("the value was stored raw or in its leaf, %v", err)
+	}
+	if err := store.Checkpoint(); err != nil {
+		t.Fatal(err)
+	}
+	files := memory.volatile()
+	name, start := fileHolding(t, files, stored[:64])
+	for offset := start - int(recordBytes("b", held.length)-uint64(held.length)); offset < start+64; offset++ {
+		for bit := range 8 {
+			damaged := flipped(t, files, name, offset, bit)
+			got, _, _, err := getFrom(damaged, "b")
+			if err == nil || !strings.Contains(err.Error(), "damaged") {
+				t.Fatalf("flipping bit %d of byte %d of the stored value gave %d bytes and the error %v", bit, offset-start, len(got), err)
+			}
+			requireGet(t, damaged, "a", "neighbor", 1)
+			requireGet(t, damaged, "c", "neighbor", 3)
+		}
+	}
+	requireGet(t, store, "b", string(value), 2)
+}
+
 // logWithStoredValue returns a log of one commit that holds a compressed put of the given stored bytes under the key "a".
 func logWithStoredValue(stored []byte) []byte {
 	record := encodeRecord(1, []change{{key: "a", storedBytes: stored, version: 1}}, 0)
@@ -198,7 +259,7 @@ func storedFrom(value []byte) []byte {
 // A get must refuse it without holding the whole output.
 func TestInflationBeyondTheLargestValueIsDamage(t *testing.T) {
 	for size, refused := range map[int]bool{maxValueBytes: false, maxValueBytes + 1: true} {
-		store, err := openOn(newMemoryFileSystem(map[string][]byte{"00000000.log": logWithStoredValue(storedFrom(make([]byte, size)))}), "d")
+		store, err := openOn(newMemoryFileSystem(withLog(logWithStoredValue(storedFrom(make([]byte, size))))), "d")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -215,7 +276,7 @@ func TestDeflateStreamErrorsAreDamage(t *testing.T) {
 		"not a stream": {0, 0, 0, 0, 0xff, 0xff, 0xff},
 		"empty":        {0, 0, 0, 0},
 	} {
-		store, err := openOn(newMemoryFileSystem(map[string][]byte{"00000000.log": logWithStoredValue(stored)}), "d")
+		store, err := openOn(newMemoryFileSystem(withLog(logWithStoredValue(stored))), "d")
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
@@ -226,7 +287,7 @@ func TestDeflateStreamErrorsAreDamage(t *testing.T) {
 }
 
 func TestOpenRefusesACompressedPutWithoutAHeader(t *testing.T) {
-	if _, err := openOn(newMemoryFileSystem(map[string][]byte{"00000000.log": logWithStoredValue([]byte{0, 0})}), "d"); err == nil {
+	if _, err := openOn(newMemoryFileSystem(withLog(logWithStoredValue([]byte{0, 0}))), "d"); err == nil {
 		t.Error("open accepted a compressed put whose stored bytes are shorter than the header")
 	}
 }
@@ -234,7 +295,29 @@ func TestOpenRefusesACompressedPutWithoutAHeader(t *testing.T) {
 func TestOpenRefusesACompressedPutWithADictionaryNumber(t *testing.T) {
 	stored := storedFrom(compressible(500))
 	stored[3] = 1
-	if _, err := openOn(newMemoryFileSystem(map[string][]byte{"00000000.log": logWithStoredValue(stored)}), "d"); err == nil {
+	if _, err := openOn(newMemoryFileSystem(withLog(logWithStoredValue(stored))), "d"); err == nil {
 		t.Error("open accepted a compressed put whose header names a dictionary")
 	}
+}
+
+// fileHolding returns the name of the tree's file or value file that holds bytes, and their offset in it.
+func fileHolding(t *testing.T, files map[string][]byte, held []byte) (name string, offset int) {
+	t.Helper()
+	for name, data := range files {
+		if offset := bytes.Index(data, held); offset >= 0 && !strings.HasSuffix(name, ".log") {
+			return name, offset
+		}
+	}
+	t.Fatal("no file holds the bytes")
+	return "", 0
+}
+
+// checkpointedBytes returns the size of the tree's file and the value files.
+func checkpointedBytes(files map[string][]byte) (size int) {
+	for name, data := range files {
+		if !strings.HasSuffix(name, ".log") {
+			size += len(data)
+		}
+	}
+	return size
 }

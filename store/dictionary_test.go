@@ -24,11 +24,15 @@ func setDictionary(t testing.TB, store *Store, number uint32, dictionary []byte)
 // headerOf returns the dictionary number that a stored value names.
 func headerOf(t testing.TB, store *Store, key string) uint32 {
 	t.Helper()
-	held, found := store.find(key)
+	held, found := heldUnder(store, key)
 	if !found || !held.isCompressed {
 		t.Fatalf("%q is not a compressed value", key)
 	}
-	return binary.BigEndian.Uint32(held.logged)
+	stored, err := store.current().appendStored(nil, key, held)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return binary.BigEndian.Uint32(stored)
 }
 
 func TestADictionaryShrinksTheValuesThatFollowIt(t *testing.T) {
@@ -55,6 +59,10 @@ func TestADictionaryShrinksTheValuesThatFollowIt(t *testing.T) {
 		}
 	}
 	check(store, "before a reopen")
+	if err := store.Checkpoint(); err != nil {
+		t.Fatal(err)
+	}
+	check(store, "after a checkpoint")
 	reopened, err := openOn(newMemoryFileSystem(memory.volatile()), "d")
 	if err != nil {
 		t.Fatal(err)
@@ -82,7 +90,7 @@ func TestACommitUsesTheHighestDictionaryOfTheCommitsBeforeIt(t *testing.T) {
 		if got := headerOf(t, store, key); got != number {
 			t.Errorf("%s names the dictionary %d, not %d", key, got, number)
 		}
-		held, _ := store.find(key)
+		held, _ := heldUnder(store, key)
 		requireGet(t, store, key, string(jsonLike(5, 400)), held.version)
 	}
 	err := store.Update(func(transaction *Transaction) error {
@@ -140,8 +148,31 @@ func TestDictionaryValuesStayRaw(t *testing.T) {
 func TestOpenRefusesAValueWhoseDictionaryIsAbsent(t *testing.T) {
 	stored := storedFrom(compressible(500))
 	stored[3] = 7
-	_, err := openOn(newMemoryFileSystem(map[string][]byte{"00000000.log": logWithStoredValue(stored)}), "d")
+	_, err := openOn(newMemoryFileSystem(withLog(logWithStoredValue(stored))), "d")
 	if err == nil || !strings.Contains(err.Error(), "damaged") || !strings.Contains(err.Error(), "dictionary 7") {
 		t.Errorf("open returned %v", err)
+	}
+}
+
+// TestDamagedDictionaryFailsEveryValueThatNamesIt flips bits of a dictionary in the tree, one at a time, and
+// reads a value that names the dictionary. The read must return an error.
+func TestDamagedDictionaryFailsEveryValueThatNamesIt(t *testing.T) {
+	store, memory := compressedStore(t, 64, 5)
+	dictionary := jsonLike(1, 200)
+	if err := setDictionary(t, store, 1, dictionary); err != nil {
+		t.Fatal(err)
+	}
+	put(t, store, "a", jsonLike(3, 500))
+	if err := store.Checkpoint(); err != nil {
+		t.Fatal(err)
+	}
+	files := memory.volatile()
+	name, start := fileHolding(t, files, dictionary)
+	for offset := start; offset < start+len(dictionary); offset++ {
+		for bit := range 8 {
+			if value, _, _, err := getFrom(flipped(t, files, name, offset, bit), "a"); err == nil {
+				t.Fatalf("flipping bit %d of byte %d of the dictionary left a read that returned %d bytes", bit, offset-start, len(value))
+			}
+		}
 	}
 }

@@ -39,8 +39,8 @@ func TestReplicaAndBackupCopyStoredBytes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := backups.volatile()["00000000.log"]; !bytes.Equal(got, log) || summary.Size != int64(len(log)) {
-		t.Errorf("the backup holds %d bytes and the primary's log %d", len(got), len(log))
+	if got := backups.volatile()["00000000.log"]; !bytes.Equal(got, log) || summary.Size != int64(len(backups.volatile()[treeName])+len(log)) {
+		t.Errorf("the backup holds %d bytes of log in a summary of %d bytes, and the primary's log %d", len(got), summary.Size, len(log))
 	}
 	restored, err := openOn(newMemoryFileSystem(backups.volatile()), "b")
 	if err != nil {
@@ -54,15 +54,26 @@ func TestReplicaAndBackupCopyStoredBytes(t *testing.T) {
 	}
 }
 
-// TestVerifyAndCopiesCheckStoredBytesWithoutInflating gives each reader a compressed put whose stored bytes are no
-// deflate stream but whose checksum holds. Verify, a replica, and a backup accept it, and a get returns the
+func TestCheckpointKeepsValuesCompressed(t *testing.T) {
+	store, memory := compressedPrimary(t)
+	if err := store.Checkpoint(); err != nil {
+		t.Fatal(err)
+	}
+	if size := checkpointedBytes(memory.volatile()); size > 200*2000/5 || !compressedOf(store, "key100") {
+		t.Errorf("the tree and the value files hold %d bytes, and key100 is compressed: %v", size, compressedOf(store, "key100"))
+	}
+	requireGet(t, store, "key100", string(compressible(2100)), 101)
+}
+
+// TestVerifyAndCopiesCheckStoredBytesWithoutInflating gives each reader a compressed put whose stored bytes fail to
+// inflate and whose checksum holds. Verify, a replica, a backup, and a checkpoint accept it, and a get returns the
 // damaged-value error.
 func TestVerifyAndCopiesCheckStoredBytesWithoutInflating(t *testing.T) {
 	log := logWithStoredValue([]byte{0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff})
-	if _, err := verifyBytes(0, log); err != nil {
+	if _, err := verifyBytes(log); err != nil {
 		t.Errorf("verify returned %v", err)
 	}
-	memory := newMemoryFileSystem(map[string][]byte{"00000000.log": log})
+	memory := newMemoryFileSystem(withLog(log))
 	backups := newMemoryFileSystem(nil)
 	if _, err := backupOn(memory, backups, "d", "b"); err != nil {
 		t.Errorf("backup returned %v", err)
@@ -78,6 +89,9 @@ func TestVerifyAndCopiesCheckStoredBytesWithoutInflating(t *testing.T) {
 	if err := pull(store, replica, 4096); err != nil {
 		t.Errorf("a pull returned %v", err)
 	}
+	if err := store.Checkpoint(); err != nil {
+		t.Errorf("a checkpoint returned %v", err)
+	}
 	if _, _, _, err := getFrom(store, "a"); err == nil {
 		t.Error("a get returned no error")
 	}
@@ -90,7 +104,7 @@ func TestVerifyRefusesAFlippedBitInStoredBytes(t *testing.T) {
 		for bit := range 8 {
 			damaged := bytes.Clone(log)
 			damaged[offset] ^= 1 << bit
-			if _, err := verifyBytes(0, damaged); err == nil {
+			if _, err := verifyBytes(damaged); err == nil {
 				t.Fatalf("verify accepted a log with bit %d of byte %d flipped", bit, offset)
 			}
 		}

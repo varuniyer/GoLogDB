@@ -6,6 +6,7 @@ package store
 import (
 	"io"
 	"os"
+	"syscall"
 )
 
 // A file is the part of *os.File that the store uses, so a test can stand in for it.
@@ -27,6 +28,9 @@ type fileSystem interface {
 	Remove(name string) error
 	ReadDirectory(directory string) ([]string, error)
 	SyncDirectory(directory string) error
+	// Share takes a shared lock on a tree's file until it closes, and Shared reports whether another open of it holds one.
+	Share(opened file) error
+	Shared(opened file) bool
 }
 
 type disk struct{}
@@ -55,6 +59,19 @@ func (disk) SyncDirectory(directory string) error {
 	}
 	defer opened.Close()
 	return opened.Sync()
+}
+
+func (disk) Share(opened file) error {
+	return syscall.Flock(int(opened.(*os.File).Fd()), syscall.LOCK_SH)
+}
+
+func (disk) Shared(opened file) bool {
+	descriptor := int(opened.(*os.File).Fd())
+	if syscall.Flock(descriptor, syscall.LOCK_EX|syscall.LOCK_NB) != nil {
+		return true
+	}
+	syscall.Flock(descriptor, syscall.LOCK_UN)
+	return false
 }
 
 // rewoundSize returns a file's size and leaves its offset at the start.

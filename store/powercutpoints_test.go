@@ -91,6 +91,13 @@ func (wrapped unsynced) OpenFile(name string, flag int, mode os.FileMode) (file,
 	return unsyncedFile{opened}, err
 }
 
+func (wrapped unsynced) Share(opened file) error {
+	return wrapped.fileSystem.Share(opened.(unsyncedFile).file)
+}
+func (wrapped unsynced) Shared(opened file) bool {
+	return wrapped.fileSystem.Shared(opened.(unsyncedFile).file)
+}
+
 // TestPowerCutPointsFindLoss requires that the enumeration fails a store whose sync does nothing.
 func TestPowerCutPointsFindLoss(t *testing.T) {
 	violations := powerCutPoints(t, func(memory *memoryFileSystem) fileSystem { return unsynced{memory} }, t.Logf, true, storeScenario)

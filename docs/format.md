@@ -13,7 +13,7 @@ A segment is a sequence of records. Every integer is big-endian. A record is a h
 | 4 | the CRC-32C of the payload, continued from the checksum of the record before it |
 | length | the payload |
 
-The checksum of a segment's first record continues from the segment's number. A record therefore verifies only at its own place in its own segment, so a copied, moved, or removed record fails the check of the record that follows it.
+The checksum runs on across segments, so a segment's first record continues from the last record of the segment before it. A record therefore verifies only at its own place in its own history, and a copied, moved, or removed record fails the check of the record that follows it.
 
 A record with an empty payload is a marker. Every other payload is one commit:
 
@@ -58,15 +58,13 @@ A scan and a count walk the index in key order from the start of the range. [Ope
 
 A commit appends its record and syncs the file, then appends a marker and syncs the file again. The store acknowledges the commit after the second sync. The marker is what separates two cases at the next open. A bad record that a marker precedes and only zero bytes or the file's end follow is a commit that a power cut interrupted, and the store truncates it. A write that a power cut tore leaves zero bytes after its written ones. A bad record with other bytes after it is damage, because a synced marker follows every acknowledged record.
 
-A prefix of a segment that ends at a marker is a log of its own, which is what a backup holds (see [Backup](backup.md)).
-
 A write or a sync that fails leaves the file's end unknown, so the store returns the error for that commit and for every later commit until the process opens the store again. A sync that fails is the store's last sync of that file.
 
 ## Replay
 
-`Open` first removes every file whose name ends in `.tmp`. It returns an error for a `.log` file whose name is other than eight decimal digits. With several segments it syncs the directory, keeps the segment with the highest number, and removes the others.
+`Open` first removes every file whose name ends in `.tmp`. It returns an error for a `.log` file whose name is other than eight decimal digits. It replays the segments from the last checkpoint's on.
 
-`Open` then reads the segment from its start. It puts each record's changes into the index and stops at the first of these:
+`Open` then reads those segments in order. It puts each record's changes into memory and stops at the first of these:
 
 - The file ends inside a header or inside the payload that a header states. That is a commit that a power cut interrupted.
 - A header's two length fields disagree. When only zero bytes follow that header, a length reached the disk without its bytes, which is also an interrupted commit. Any other byte after it is damage.

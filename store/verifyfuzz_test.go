@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// FuzzVerify gives verify arbitrary bytes as a segment of number 0. It must accept exactly the logs that
+// FuzzVerify gives verify arbitrary bytes as the log of an empty tree. It must accept exactly the logs that
 // the reference reading finds whole and ending at a marker, and give each one's sequence number, size, and hash.
 func FuzzVerify(f *testing.F) {
 	valid := validLog()
@@ -20,19 +20,19 @@ func FuzzVerify(f *testing.F) {
 	f.Add(encodeMarker(0))
 	f.Add([]byte{0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0, 1, 2, 3, 4, 5})
 	f.Fuzz(func(t *testing.T, log []byte) {
-		summary, err := verifyBytes(0, log)
+		summary, err := verifyBytes(log)
 		whole, sequence := referenceStrict(log)
 		if whole != (err == nil) {
 			t.Fatalf("the reference reading finds the log whole: %v, and verify returned %v", whole, err)
 		}
-		if err == nil && (summary.Sequence != sequence || summary.Size != int64(len(log)) || summary.SHA256 != sha256.Sum256(log)) {
+		if err == nil && (summary.Sequence != sequence || summary.SHA256 != sha256.Sum256(treeThenLog(log))) {
 			t.Fatalf("verify returned %v and the reference reading gives sequence %d", summary, sequence)
 		}
 	})
 }
 
 // FuzzBackupMutatedLog gives a backup the valid log under the changes of mutatedLog. The backup must fail
-// exactly when the log is damaged, and otherwise leave one file that verifies and holds a prefix of the valid
+// exactly when the log is damaged, and otherwise leave a store that verifies and holds a prefix of the valid
 // log's records.
 func FuzzBackupMutatedLog(f *testing.F) {
 	// This truncation removes the last marker, so the log ends in a commit that awaits its marker.
@@ -44,7 +44,7 @@ func FuzzBackupMutatedLog(f *testing.F) {
 	f.Fuzz(func(t *testing.T, script []byte) {
 		log, description, models := mutatedLog(script)
 		_, _, tail := referenceReplay(log)
-		summary, files, err := backedUp(0, log)
+		summary, files, err := backedUp(log)
 		if (err == nil) != tail {
 			t.Fatalf("after [%s] the log is undamaged: %v, and the backup returned %v", description, tail, err)
 		}
@@ -54,7 +54,7 @@ func FuzzBackupMutatedLog(f *testing.F) {
 			}
 			return
 		}
-		if verified, err := verifyOn(newMemoryFileSystem(files), "b"); err != nil || verified != summary {
+		if verified, err := verifyOn(newMemoryFileSystem(files), "b", treeName); err != nil || verified != summary {
 			t.Fatalf("after [%s] the backup is %v and its file verifies as %v, %v", description, summary, verified, err)
 		}
 		restored, err := openGuarded(newMemoryFileSystem(files), "b")

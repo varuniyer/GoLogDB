@@ -33,9 +33,8 @@ func (currentChange change) logged() []byte {
 	return currentChange.value
 }
 
-// writeHeader fills the header of a record whose payload follows it. The checksum continues chainedChecksum,
-// the checksum of the record before it or the segment's number, so a record verifies only in its own
-// place in its own segment.
+// writeHeader fills the header of a record whose payload follows it. Its checksum continues chainedChecksum
+// (see docs/format.md).
 func writeHeader(encoded []byte, chainedChecksum uint32) []byte {
 	binary.BigEndian.PutUint32(encoded, uint32(len(encoded)-headerBytes))
 	binary.BigEndian.PutUint32(encoded[4:], ^uint32(len(encoded)-headerBytes))
@@ -158,7 +157,7 @@ func onlyZeros(reader io.Reader) (bool, error) {
 
 // readRecords reads the records of a segment from reader, which holds size bytes, passes each whole
 // record to visit, and returns the offset after the last one. The first record's checksum continues
-// chainedChecksum, which is the segment's number for the bytes of a whole segment.
+// chainedChecksum.
 func readRecords(reader io.Reader, segment, chainedChecksum uint32, size int64, visit func(logRecord) error) (good int64, err error) {
 	buffered := bufio.NewReaderSize(io.LimitReader(reader, size), 1<<20)
 	damaged := func() error { return &damageError{segment, good, size} }

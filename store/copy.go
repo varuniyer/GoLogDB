@@ -8,6 +8,25 @@ import (
 	"path/filepath"
 )
 
+// readTreeImage reads into buffer, from offset, the pages of the tree's file that the root covers, with the root
+// alone in its slot. A page that the checkpoint leaves unused reads as whatever it holds.
+func readTreeImage(tree file, root rootRecord, buffer []byte, offset int64) error {
+	clear(buffer)
+	if _, err := tree.ReadAt(buffer, offset); err != nil && err != io.EOF {
+		return err
+	}
+	for slot := range uint32(2) {
+		page := make([]byte, pageBytes)
+		if number, held := rootPage(root); number == slot {
+			page = held
+		}
+		if at := int64(slot)*int64(pageBytes) - offset; at < int64(len(buffer)) && at+int64(len(page)) > 0 {
+			copy(buffer[max(at, 0):], page[max(-at, 0):])
+		}
+	}
+	return nil
+}
+
 // treeBytes returns the size of the pages that a root covers.
 func treeBytes(root rootRecord) int64 { return int64(root.Pages) * int64(pageBytes) }
 
@@ -82,20 +101,8 @@ func (retention *Retention) ReadCheckpoint(offset int64, most int) (LogRead, err
 	rest, start := read.Data, treeBytes(*retention.root)
 	if offset < start {
 		length := min(int64(len(rest)), start-offset)
-		// A page that the checkpoint leaves unused reads as whatever it holds.
-		tree := rest[:length]
-		if _, err := pages.file.ReadAt(tree, offset); err != nil && err != io.EOF {
+		if err := readTreeImage(pages.file, *retention.root, rest[:length], offset); err != nil {
 			return read, err
-		}
-		// The image holds the checkpoint's root alone in its slot.
-		for slot := range uint32(2) {
-			page := make([]byte, pageBytes)
-			if number, held := rootPage(*retention.root); number == slot {
-				page = held
-			}
-			if at := int64(slot)*int64(pageBytes) - offset; at < length && at+int64(len(page)) > 0 {
-				copy(tree[max(at, 0):], page[max(-at, 0):])
-			}
 		}
 		rest, offset = rest[length:], offset+length
 	}

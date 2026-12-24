@@ -4,12 +4,11 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/binary"
-	"fmt"
 	"testing"
 )
 
 // referenceStrict applies the strict rule to a log of segment 0 by the reference reading of the format, in
-// code apart from verifyFile. A log is whole when no byte follows its last record, no damage precedes
+// code apart from verifyOn. A log is whole when no byte follows its last record, no damage precedes
 // it, and its last record is a marker. It returns the sequence number of the last commit.
 func referenceStrict(log []byte) (whole bool, sequence uint64) {
 	_, ends, tail := referenceReplay(log)
@@ -22,41 +21,39 @@ func referenceStrict(log []byte) (whole bool, sequence uint64) {
 	return tail && ends[last] == len(log) && (last == 0 || ends[last]-ends[last-1] == headerBytes), sequence
 }
 
-func verifyBytes(segment uint32, log []byte) (SegmentSummary, error) {
-	return verifyOn(newMemoryFileSystem(map[string][]byte{fmt.Sprintf("%08d.log", segment): log}), "d")
+func verifyFiles(files map[string][]byte) (Summary, error) {
+	return verifyOn(newMemoryFileSystem(files), "d", treeName)
 }
 
-// TestVerifyAcceptsEachWholeLog requires a summary with the segment's number, the last commit's sequence
-// number, the size, and the SHA-256 of the file, for a log of no bytes, one commit, and a workload.
+// treeThenLog returns the bytes that verify sums for the files of withLog(log).
+func treeThenLog(log []byte) []byte { return append(bytes.Clone(emptyTree()), log...) }
+
+func verifyBytes(log []byte) (Summary, error) { return verifyFiles(withLog(log)) }
+
+// TestVerifyAcceptsEachWholeLog requires a summary with the last commit's sequence number and the size and
+// SHA-256 of the tree followed by the log, for a log of no bytes, one commit, and a workload.
 func TestVerifyAcceptsEachWholeLog(t *testing.T) {
 	valid := validLog()
 	_, firstEnds, _ := referenceReplay(valid)
-	for name, log := range map[string][]byte{
-		"no bytes":   nil,
-		"one commit": valid[:firstEnds[2]],
-		"a workload": valid,
-	} {
+	for name, log := range map[string][]byte{"no bytes": nil, "one commit": valid[:firstEnds[2]], "a workload": valid} {
 		t.Run(name, func(t *testing.T) {
-			summary, err := verifyBytes(0, log)
+			summary, err := verifyBytes(log)
 			if err != nil {
 				t.Fatal(err)
 			}
 			whole, sequence := referenceStrict(log)
-			if !whole {
-				t.Fatal("the reference reading finds the log not whole")
+			if !whole || summary.Sequence != sequence {
+				t.Errorf("the summary has sequence %d and the reference reading %d, whole %v", summary.Sequence, sequence, whole)
 			}
-			if summary.Sequence != sequence {
-				t.Errorf("the summary has sequence %d and the reference reading %d", summary.Sequence, sequence)
-			}
-			if summary.Segment != 0 || summary.Size != int64(len(log)) || summary.SHA256 != sha256.Sum256(log) {
+			both := treeThenLog(log)
+			if summary.Size != int64(len(both)) || summary.SHA256 != sha256.Sum256(both) {
 				t.Errorf("the summary is %v", summary)
 			}
 		})
 	}
 }
 
-// TestVerifyRefusesALogThatDoesNotEndAtAMarker gives verify each way that a log can end other than at a
-// marker, and a log of another segment's number.
+// TestVerifyRefusesALogThatDoesNotEndAtAMarker gives verify each way that a log can end other than at a marker.
 func TestVerifyRefusesALogThatDoesNotEndAtAMarker(t *testing.T) {
 	valid := validLog()
 	_, ends, _ := referenceReplay(valid)
@@ -70,15 +67,10 @@ func TestVerifyRefusesALogThatDoesNotEndAtAMarker(t *testing.T) {
 		"zeros after the marker":                  append(bytes.Clone(valid), make([]byte, 40)...),
 		"a byte after the marker":                 append(bytes.Clone(valid), 1),
 		"a commit and a partially written marker": append(bytes.Clone(valid[:ends[last-1]]), valid[ends[last-1]:ends[last]-3]...),
-		"the log of another segment":              valid,
 		"a header that states 4 GiB":              {0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0, 1, 2, 3, 4, 5},
 	} {
 		t.Run(name, func(t *testing.T) {
-			segment := uint32(0)
-			if name == "the log of another segment" {
-				segment = 3
-			}
-			if summary, err := verifyBytes(segment, log); err == nil {
+			if summary, err := verifyBytes(log); err == nil {
 				t.Fatalf("verify accepted the log with the summary %v", summary)
 			}
 		})
@@ -99,7 +91,7 @@ func TestVerifyRefusesEveryFlippedBit(t *testing.T) {
 			if whole, _ := referenceStrict(damaged); whole {
 				t.Fatalf("bit %d of entry %d: the reference reading accepts a damaged log", bit, entry)
 			}
-			if _, err := verifyBytes(0, damaged); err == nil {
+			if _, err := verifyBytes(damaged); err == nil {
 				t.Fatalf("bit %d of entry %d flipped, and verify accepted the log", bit, entry)
 			}
 		}
@@ -107,19 +99,24 @@ func TestVerifyRefusesEveryFlippedBit(t *testing.T) {
 	t.Logf("Verify refused each of %d logs with one flipped bit.", logs)
 }
 
-// TestVerifyTakesOneSegment gives verify directories that hold two segments, none, and a name that states no number.
-func TestVerifyTakesOneSegment(t *testing.T) {
+// TestVerifyNeedsEverySegmentAfterTheCheckpoint gives verify directories that lack the tree or a segment, hold
+// a misnamed segment, or hold a log of another history.
+func TestVerifyNeedsEverySegmentAfterTheCheckpoint(t *testing.T) {
 	valid := validLog()
 	for name, files := range map[string]map[string][]byte{
-		"two segments": {"00000000.log": valid, "00000001.log": valid},
-		"none":         {"readme": valid},
-		"a bad name":   {"1.log": valid},
+		"a gap":          {treeName: emptyTree(), "00000000.log": valid, "00000002.log": nil},
+		"no segment":     {treeName: emptyTree(), "readme": valid},
+		"a bad name":     {treeName: emptyTree(), "1.log": valid},
+		"no tree":        {"00000000.log": valid},
+		"a second chain": {treeName: emptyTree(), "00000000.log": valid, "00000001.log": valid},
 	} {
-		if summary, err := verifyOn(newMemoryFileSystem(files), "d"); err == nil {
+		if summary, err := verifyFiles(files); err == nil {
 			t.Errorf("%s: verify returned the summary %v", name, summary)
 		}
 	}
-	if _, err := verifyOn(newMemoryFileSystem(map[string][]byte{"00000000.log": valid, "00000000.log.tmp": {1}, "notes": {2}}), "d"); err != nil {
-		t.Errorf("verify refused a directory with a temporary file and another file beside the segment: %v", err)
+	files := withLog(valid)
+	files["00000000.log.tmp"], files["notes"] = []byte{1}, []byte{2}
+	if _, err := verifyFiles(files); err != nil {
+		t.Errorf("verify refused a directory with other files beside the store: %v", err)
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -145,6 +146,20 @@ func openGuarded(files fileSystem, directory string) (store *Store, err error) {
 		err = checkDeletedKeys(store)
 	}
 	return store, err
+}
+
+// emptyTree returns the tree's file of a newly created store.
+var emptyTree = sync.OnceValue(func() []byte {
+	memory := newMemoryFileSystem(nil)
+	if _, err := openOn(memory, "d"); err != nil {
+		panic(err)
+	}
+	return memory.volatile()[treeName]
+})
+
+// withLog returns the files of a store whose first segment holds log and follows an empty tree.
+func withLog(log []byte) map[string][]byte {
+	return map[string][]byte{treeName: emptyTree(), "00000000.log": log}
 }
 
 func short(model map[string]string) string {

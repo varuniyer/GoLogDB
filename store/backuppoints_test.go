@@ -31,6 +31,14 @@ func (observed observedFileSystem) OpenFile(name string, flag int, mode os.FileM
 	return observedFile{opened, observed.before}, nil
 }
 
+func (observed observedFileSystem) Share(opened file) error {
+	return observed.fileSystem.Share(opened.(observedFile).file)
+}
+
+func (observed observedFileSystem) Shared(opened file) bool {
+	return observed.fileSystem.Shared(opened.(observedFile).file)
+}
+
 func (observed observedFileSystem) ReadDirectory(directory string) ([]string, error) {
 	observed.before("readdir")
 	return observed.fileSystem.ReadDirectory(directory)
@@ -61,7 +69,7 @@ func entriesOf(store *Store) (entries []Entry, err error) {
 
 // TestBackupBetweenCalls runs one step of a workload, a commit or a reopen, between each two
 // calls that a backup makes to the source. The backup must succeed and hold what the source held when the
-// backup took the size of its segment.
+// backup took the size of its last segment.
 func TestBackupBetweenCalls(t *testing.T) {
 	runs := 0
 	for seed := uint64(1); seed <= 3; seed++ {
@@ -132,8 +140,8 @@ func TestBackupBetweenCalls(t *testing.T) {
 }
 
 // TestBackupPowerCut cuts the power after each operation that a backup writes to its destination. A state that
-// the power cut leaves may hold the temporary file, and a file under the segment's name must verify and equal the
-// backup that the command returns. Once the backup has returned, every state must hold that file.
+// the power cut leaves may hold the temporary file, and one that holds the tree must verify and equal the
+// backup that the command returns. Once the backup has returned, every state must hold the tree.
 func TestBackupPowerCut(t *testing.T) {
 	prefixes, states, violations := 0, 0, 0
 	for seed := uint64(1); seed <= 3; seed++ {
@@ -154,7 +162,7 @@ func TestBackupPowerCut(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			final, returned := fmt.Sprintf("%08d.log", summary.Segment), len(destination.operations)
+			final, returned := destination.volatile(), len(destination.operations)
 			base := newPowerCutBase(nil)
 			for n := 0; n <= returned; n++ {
 				if n > 0 {
@@ -168,17 +176,19 @@ func TestBackupPowerCut(t *testing.T) {
 							t.Errorf("workload %d, %d steps, power cut after operation %d of %d, state [%s]: %s", seed, i, n, returned, description, fmt.Sprintf(format, arguments...))
 						}
 					}
-					for name, data := range files {
-						if name == final {
-							if got, err := verifyOn(newMemoryFileSystem(map[string][]byte{name: data}), "d"); err != nil || got != summary {
-								fail("%s holds %d bytes that verify as %v, %v and the backup is %v", name, len(data), got, err, summary)
-							}
-						} else if name != final+".tmp" {
+					_, held := files[treeName]
+					if n == returned && !held {
+						fail("the backup returned and the power cut lost the tree")
+					}
+					for name := range files {
+						if _, expected := final[name]; !expected && name != treeName+".tmp" {
 							fail("the directory holds %s", name)
 						}
 					}
-					if _, held := files[final]; n == returned && !held {
-						fail("the backup returned and the power cut lost %s", final)
+					if held {
+						if got, err := verifyOn(newMemoryFileSystem(files), "d", treeName); err != nil || got != summary {
+							fail("the store verifies as %v, %v and the backup is %v", got, err, summary)
+						}
 					}
 				})
 			}

@@ -7,7 +7,7 @@
 - Each commit costs two syncs of the file (see [Log Format and Replay](format.md)), whatever the number of changes it holds (see [Operations](operations.md)).
 - A read of a value is one copy from memory, and one inflation for a compressed value. The store keeps each dictionary in memory after its first read.
 - A commit's record is built in memory before it is written.
-- A backup holds a read buffer of 1 MiB, a write buffer of 1 MiB, and one record in memory at a time, and its file is as large as the segment through its last marker (see [Backup](backup.md)).
+- A backup holds a read buffer of 1 MiB, a write buffer of 1 MiB, and one commit's records in memory at a time. It then verifies the copy, and that verification, like `gologdb verify`, holds a byte for each page, an entry for each large value, and an entry for each key that the log changes. A backup is as large as the tree, the value files, and the log after the checkpoint (see [Backup](backup.md)).
 - The deleted-key table holds the newest 100,000 deletes, and a range condition scans at most 1,000,000 keys of the index and the table together, which are the limits of [Conditions on a Range](operations.md#conditions-on-a-range).
 - The store runs on systems that have `flock`, which `Open` takes from Go's `syscall` package.
 

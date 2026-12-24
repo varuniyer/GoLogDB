@@ -10,6 +10,8 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 )
 
 // A value longer than 512 bytes, or half a page where that is less, lives in a value file instead of its leaf.
@@ -31,6 +33,13 @@ func (held valueFile) liveBytes() uint64 { return held.size - held.deadBytes }
 
 func valuePath(directory string, number uint64) string {
 	return filepath.Join(directory, fmt.Sprintf("%016x.val", number))
+}
+
+// valueNumber returns the number of the value file that a name states.
+func valueNumber(name string) (uint64, bool) {
+	digits, isValues := strings.CutSuffix(name, ".val")
+	number, err := strconv.ParseUint(digits, 16, 64)
+	return number, isValues && err == nil && len(digits) == 16
 }
 
 func valueChecksum(number, offset uint64, rest []byte) uint32 {

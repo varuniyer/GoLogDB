@@ -192,9 +192,7 @@ func (store *Store) load() (err error) {
 	}
 	var unnamedValueFiles []uint64
 	for _, entry := range entries {
-		digits, isValues := strings.CutSuffix(entry, ".val")
-		number, err := strconv.ParseUint(digits, 16, 64)
-		if isValues && err == nil && len(digits) == 16 && !slices.ContainsFunc(store.valueFiles, func(held valueFile) bool { return held.number == number }) {
+		if number, isValues := valueNumber(entry); isValues && !slices.ContainsFunc(store.valueFiles, func(held valueFile) bool { return held.number == number }) {
 			unnamedValueFiles = append(unnamedValueFiles, number)
 		}
 	}
