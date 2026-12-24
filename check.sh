@@ -81,22 +81,21 @@ unprivileged_checks() {
 export -f unprivileged_checks in_parallel static_checks fuzz python_client cross_builds lazyfs_build
 setpriv --reuid=nobody --regid=nobody --clear-groups --no-new-privs env -u GOPATH -u GOCACHE -u GOMODCACHE -u XDG_CACHE_HOME HOME="$work/home" TMPDIR="$work/tmp" SHELL=/bin/bash bash -euo pipefail -c unprivileged_checks
 
-# run.sh requires each test's line of success, so a skipped power-cut test fails the check.
 cd "$work/repository"
 export TMPDIR="$work/tmp"
 flock /var/tmp/check-dnf.lock dnf -y -q install "kernel-modules-core-$(uname -r)"
 modprobe dm-flakey
 # flakey runs one dm-flakey test on the file system $1. Each run makes its own image and devices.
 flakey() {
-    GOLOGDB_POWERCUT_FILE_SYSTEM=$1 power-cut-tests/run.sh "$2" "$work/store.test" "${@:3}"
+    GOLOGDB_POWERCUT_FILE_SYSTEM=$1 go run ./power-cut-tests run "$2" "$work/store.test" "${@:3}"
 }
 
 # The LazyFS tests share one mount, so they run one after another.
 lazyfs_tests() {
     export GOLOGDB_LAZYFS_DIRECTORY=/mnt/lazyfs/store GOLOGDB_LAZYFS_FIFO=/run/lazyfs.fifo
-    power-cut-tests/mount-lazyfs.sh "$work/lazyfs/lazyfs/build/lazyfs"
+    go run ./power-cut-tests mount-lazyfs "$work/lazyfs/lazyfs/build/lazyfs"
     for test in TestPowerCutLazyFS TestReplicaPowerCutLazyFS TestSynchronousPowerCutLazyFS; do
-        power-cut-tests/run.sh "$test" "$work/store.test"
+        go run ./power-cut-tests run "$test" "$work/store.test"
     done
 }
 

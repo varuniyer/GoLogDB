@@ -47,7 +47,7 @@ A second process, the writer, commits without end and prints each commit's numbe
 - `TestPowerCutFlakey` puts an ext4 or XFS file system on a loop device under the kernel's dm-flakey target. Its cut makes the device report every write as done and discard it, and the unmount that follows writes the page cache into that device. Run it as root on both file systems, and run it again with a second cut in each round, which in half of the rounds falls while the store opens.
 - `TestPowerCutLazyFS` writes through a [LazyFS](https://github.com/dsrhaslab/lazyfs) mount, whose cut drops the data that only its cache holds. The test first checks that the mount loses an unsynced write and keeps a synced one.
 
-`power-cut-tests/run.sh` runs each of the last two tests and then runs it again with a writer whose sync does nothing. That run must fail on a lost commit or a lost backup, which shows that the test can see one. A third run keeps the store's syncs and makes the sync of every backup do nothing. It must fail on a lost backup. The script runs it on ext4 and LazyFS. It also requires each test's line of success, so a skipped test fails the run.
+`go run ./power-cut-tests run <test> <test binary>` runs each of the last two tests and then runs it again with a writer whose sync does nothing. That run must fail on a lost commit or a lost backup, which shows that the test can see one. A third run keeps the store's syncs and makes the sync of every backup do nothing. It must fail on a lost backup. `check.sh` runs it on ext4 and LazyFS. The command also requires each test's line of success, so a skipped test fails the run.
 
 ## Running the checks
 
