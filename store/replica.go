@@ -157,7 +157,7 @@ func (segmentCopy *SegmentCopy) Finish() error {
 	store.reading.Lock()
 	old, obsolete, obsoleteIndex := store.log, store.path(store.segment), indexPath(store.directory, store.segment)
 	store.log, store.keys, store.deleted, store.segment, store.size, store.chainedChecksum, store.sequence = segmentCopy.file, segmentCopy.keys, segmentCopy.deleted, segmentCopy.segment, segmentCopy.size, segmentCopy.chainedChecksum, segmentCopy.sequence
-	store.firstSequence, store.hasIndexFile, store.covered = segmentCopy.firstSequence, false, 0
+	store.firstSequence, store.covered = segmentCopy.firstSequence, 0
 	store.dictionaries.Clear()
 	store.notify()
 	store.reading.Unlock()

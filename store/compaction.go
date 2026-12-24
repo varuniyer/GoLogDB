@@ -102,7 +102,7 @@ func (store *Store) compact() error {
 	}
 	old, obsolete, obsoleteIndex := store.log, store.path(store.segment), indexPath(store.directory, store.segment)
 	store.log, store.segment, store.size, store.chainedChecksum, store.firstSequence = compacted, next, written, chainedChecksum, store.sequence
-	store.hasIndexFile, store.covered = false, 0
+	store.covered = 0
 	store.notify()
 	store.reading.Unlock()
 	old.Close()

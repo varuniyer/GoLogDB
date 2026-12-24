@@ -1,7 +1,6 @@
 package store
 
 import (
-	"bufio"
 	"encoding/binary"
 	"errors"
 	"io"
@@ -12,11 +11,10 @@ import (
 // the place of each value, so Open reads the keys from it and replays only the data log after the position it covers.
 // The file's records are length-prefixed as record.go's are, with chained checksums that start at the segment's number.
 const (
-	indexHeaderTag  = 3
-	indexChunkTag   = 1
-	indexFormat     = 1
-	indexChunkBytes = 1 << 20
-	indexMagic      = "GLIX"
+	indexHeaderTag = 3
+	indexChunkTag  = 1
+	indexFormat    = 1
+	indexMagic     = "GLIX"
 )
 
 // An indexHeader is what an index file states about the data log besides the keys: the covered position, which
@@ -28,79 +26,6 @@ type indexHeader struct {
 	firstSequence   uint64
 	minimum         uint64
 	count           uint64
-	deletions       []deletion
-}
-
-// indexHeaderOf returns the indexHeader of a log of a segment that ends at a marker at the covered position. The deleted-key table keeps the
-// deletions after the segment's first sequence number alone, which are the ones that a replay of the segment rebuilds.
-func indexHeaderOf(keys *index, deleted *deletedKeys, firstSequence uint64, covered int64, chainedChecksum uint32, sequence uint64) indexHeader {
-	header := indexHeader{covered: covered, chainedChecksum: chainedChecksum, sequence: sequence, firstSequence: firstSequence, minimum: max(deleted.minimum, firstSequence), count: uint64(keys.count)}
-	for _, deletedEntry := range deleted.queue[deleted.head:] {
-		if deletedEntry.sequence > firstSequence {
-			header.deletions = append(header.deletions, deletedEntry)
-		}
-	}
-	return header
-}
-
-// writeIndex writes an index file of keys to writer.
-func writeIndex(writer io.Writer, segment uint32, headerToWrite indexHeader, keys *index) error {
-	// A small index file takes small buffers, so that a store of a few keys allocates little.
-	bufferBytes := min(indexChunkBytes, 4096+keys.count*40)
-	buffered := bufio.NewWriterSize(writer, bufferBytes)
-	chainedChecksum := segment
-	emit := func(record []byte) error {
-		chainedChecksum = binary.BigEndian.Uint32(writeHeader(record, chainedChecksum)[8:])
-		_, err := buffered.Write(record)
-		return err
-	}
-	header := append(make([]byte, headerBytes, 128), indexHeaderTag)
-	header = append(header, indexMagic...)
-	header = binary.BigEndian.AppendUint32(header, indexFormat)
-	header = binary.BigEndian.AppendUint32(header, segment)
-	header = binary.BigEndian.AppendUint64(header, uint64(headerToWrite.covered))
-	header = binary.BigEndian.AppendUint32(header, headerToWrite.chainedChecksum)
-	for _, number := range []uint64{headerToWrite.sequence, headerToWrite.firstSequence, headerToWrite.minimum, headerToWrite.count, uint64(len(headerToWrite.deletions))} {
-		header = binary.BigEndian.AppendUint64(header, number)
-	}
-	for _, deletedEntry := range headerToWrite.deletions {
-		header = binary.BigEndian.AppendUint32(header, uint32(len(deletedEntry.key)))
-		header = append(header, deletedEntry.key...)
-		header = binary.BigEndian.AppendUint64(header, deletedEntry.sequence)
-	}
-	if err := emit(header); err != nil {
-		return err
-	}
-	chunk, previousKey, previousOffset := append(make([]byte, headerBytes, bufferBytes), indexChunkTag), "", int64(0)
-	for currentNode := keys.head.next[0]; currentNode != nil; currentNode = currentNode.next[0] {
-		shared := 0
-		for shared < len(previousKey) && shared < len(currentNode.key) && previousKey[shared] == currentNode.key[shared] {
-			shared++
-		}
-		chunk = binary.AppendUvarint(chunk, uint64(shared))
-		chunk = binary.AppendUvarint(chunk, uint64(len(currentNode.key)-shared))
-		chunk = append(chunk, currentNode.key[shared:]...)
-		chunk = binary.AppendVarint(chunk, currentNode.offset-previousOffset)
-		compressed := uint64(0)
-		if currentNode.isCompressed {
-			compressed = 1
-		}
-		chunk = binary.AppendUvarint(chunk, uint64(currentNode.length)<<1|compressed)
-		chunk = binary.AppendUvarint(chunk, currentNode.version)
-		previousKey, previousOffset = currentNode.key, currentNode.offset
-		if len(chunk) >= indexChunkBytes {
-			if err := emit(chunk); err != nil {
-				return err
-			}
-			chunk = append(chunk[:headerBytes], indexChunkTag)
-		}
-	}
-	if len(chunk) > headerBytes+1 {
-		if err := emit(chunk); err != nil {
-			return err
-		}
-	}
-	return buffered.Flush()
 }
 
 // A loadedIndex is what readIndex builds from an index file.

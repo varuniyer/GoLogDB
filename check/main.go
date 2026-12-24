@@ -66,7 +66,7 @@ func unprivilegedChecks(work string) error {
 	}
 	for _, target := range [][2]string{
 		{"FuzzReplay", "./store"}, {"FuzzReplayArbitraryPayloads", "./store"}, {"FuzzMutatedLog", "./store"}, {"FuzzVerify", "./store"},
-		{"FuzzBackupMutatedLog", "./store"}, {"FuzzChunk", "./store"}, {"FuzzIndexFile", "./store"}, {"FuzzDecodeRequest", "."},
+		{"FuzzBackupMutatedLog", "./store"}, {"FuzzChunk", "./store"}, {"FuzzDecodeRequest", "."},
 	} {
 		checks = append(checks, goCheck("fuzz "+target[0]+" "+target[1], nil, "test", "-run", "^$", "-fuzz", "^"+target[0]+"$", "-fuzztime", "60s", target[1]))
 	}

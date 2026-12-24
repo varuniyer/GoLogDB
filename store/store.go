@@ -33,8 +33,6 @@ type Store struct {
 	changed         chan struct{}
 	compression     *compression
 	dictionaries    sync.Map
-	useIndexFiles   bool
-	hasIndexFile    bool
 	covered         int64
 	firstSequence   uint64
 	// lock is the directory's handle, on which Open holds an advisory lock until Close.
@@ -64,11 +62,7 @@ func Open(directory string) (*Store, error) {
 }
 
 func openOn(files fileSystem, directory string) (*Store, error) {
-	return openWith(files, directory, true)
-}
-
-func openWith(files fileSystem, directory string, useIndexFiles bool) (*Store, error) {
-	store := &Store{directory: directory, files: files, keys: newIndex(), deleted: newDeletedKeys(), changed: make(chan struct{}), useIndexFiles: useIndexFiles}
+	store := &Store{directory: directory, files: files, keys: newIndex(), deleted: newDeletedKeys(), changed: make(chan struct{})}
 	entries, err := files.ReadDirectory(directory)
 	if err != nil {
 		return nil, err
@@ -111,7 +105,7 @@ func openWith(files fileSystem, directory string, useIndexFiles bool) (*Store, e
 		return nil, err
 	}
 	from := int64(0)
-	if useIndexFiles && store.loadIndex(size) {
+	if store.loadIndex(size) {
 		from = store.covered
 	} else {
 		store.chainedChecksum = store.segment
