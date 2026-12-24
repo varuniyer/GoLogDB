@@ -2,8 +2,7 @@ package store
 
 import "iter"
 
-// A snapshot is the state of the store's keys that a read reaches. Nothing changes keys while a caller of current's
-// kind reads it.
+// A snapshot is one state of the store's keys, and its index stays fixed for the life of the snapshot.
 type snapshot struct {
 	store    *Store
 	keys     *index

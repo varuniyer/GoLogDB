@@ -103,9 +103,10 @@ func (store *Store) Update(write func(*Transaction) error) error {
 		store.failed = err
 		return err
 	}
+	keys := store.keys.clone()
+	applyChanges(keys, storedChanges)
 	store.reading.Lock()
-	applyChanges(store.keys, storedChanges)
-	store.size, store.chainedChecksum, store.sequence = store.size+int64(len(encoded))+headerBytes, chainedChecksum, transaction.sequence
+	store.keys, store.size, store.chainedChecksum, store.sequence = keys, store.size+int64(len(encoded))+headerBytes, chainedChecksum, transaction.sequence
 	store.notify()
 	store.reading.Unlock()
 	store.deleted.record(transaction.changes, transaction.sequence)

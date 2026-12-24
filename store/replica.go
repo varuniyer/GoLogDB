@@ -49,11 +49,12 @@ func (store *Store) AppendLog(chunk []byte) error {
 			start = int(record.end)
 		}
 	}
-	store.reading.Lock()
+	keys := store.keys.clone()
 	for _, record := range records {
-		applyChanges(store.keys, record.changes)
+		applyChanges(keys, record.changes)
 	}
-	store.size, store.chainedChecksum, store.sequence = store.size+int64(len(chunk)), chainedChecksum, sequence
+	store.reading.Lock()
+	store.keys, store.size, store.chainedChecksum, store.sequence = keys, store.size+int64(len(chunk)), chainedChecksum, sequence
 	store.notify()
 	store.reading.Unlock()
 	for _, record := range records {

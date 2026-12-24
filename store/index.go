@@ -12,18 +12,40 @@ type item struct {
 	isCompressed bool
 }
 
-// An indexNode is one key of an index, in a treap.
+// An indexNode is one key of an index, in a treap. owner is that of the index that may change the node in place.
 type indexNode struct {
 	key string
 	item
 	left, right *indexNode
 	priority    uint32
+	owner       *byte
 }
 
-// An index is an ordered map in memory, a treap.
-type index struct{ root *indexNode }
+// An index is an ordered map in memory, a treap whose clones share nodes. A change to a clone copies the nodes on
+// its path, so reads of the index it was cloned from may run beside changes to a clone.
+type index struct {
+	root  *indexNode
+	owner *byte
+}
 
-func newIndex() *index { return &index{} }
+func newIndex() *index { return &index{owner: new(byte)} }
+
+// clone returns an index with the same keys, which changes apart from this one.
+func (keys *index) clone() *index {
+	copied := *keys
+	copied.owner = new(byte)
+	return &copied
+}
+
+// own returns a node that the index may change.
+func (keys *index) own(node *indexNode) *indexNode {
+	if node.owner == keys.owner {
+		return node
+	}
+	copied := *node
+	copied.owner = keys.owner
+	return &copied
+}
 
 func (keys *index) find(key string) (*indexNode, bool) {
 	for node := keys.root; node != nil; {
@@ -39,21 +61,22 @@ func (keys *index) find(key string) (*indexNode, bool) {
 	return nil, false
 }
 
-func (keys *index) set(key string, held item) { keys.root = insertBelow(keys.root, key, held) }
+func (keys *index) set(key string, held item) { keys.root = keys.insertBelow(keys.root, key, held) }
 
-func insertBelow(node *indexNode, key string, held item) *indexNode {
+func (keys *index) insertBelow(node *indexNode, key string, held item) *indexNode {
 	if node == nil {
-		return &indexNode{key: key, item: held, priority: rand.Uint32()}
+		return &indexNode{key: key, item: held, priority: rand.Uint32(), owner: keys.owner}
 	}
+	node = keys.own(node)
 	switch {
 	case key < node.key:
-		if node.left = insertBelow(node.left, key, held); node.left.priority > node.priority {
+		if node.left = keys.insertBelow(node.left, key, held); node.left.priority > node.priority {
 			rotated := node.left
 			node.left, rotated.right = rotated.right, node
 			return rotated
 		}
 	case key > node.key:
-		if node.right = insertBelow(node.right, key, held); node.right.priority > node.priority {
+		if node.right = keys.insertBelow(node.right, key, held); node.right.priority > node.priority {
 			rotated := node.right
 			node.right, rotated.left = rotated.left, node
 			return rotated
@@ -66,35 +89,38 @@ func insertBelow(node *indexNode, key string, held item) *indexNode {
 
 func (keys *index) remove(key string) {
 	if _, ok := keys.find(key); ok {
-		keys.root = subtreeWithout(keys.root, key)
+		keys.root = keys.subtreeWithout(keys.root, key)
 	}
 }
 
 // subtreeWithout returns the subtree at node, which holds key, without it.
-func subtreeWithout(node *indexNode, key string) *indexNode {
+func (keys *index) subtreeWithout(node *indexNode, key string) *indexNode {
 	if node.key == key {
-		return join(node.left, node.right)
+		return keys.join(node.left, node.right)
 	}
+	node = keys.own(node)
 	if key < node.key {
-		node.left = subtreeWithout(node.left, key)
+		node.left = keys.subtreeWithout(node.left, key)
 	} else {
-		node.right = subtreeWithout(node.right, key)
+		node.right = keys.subtreeWithout(node.right, key)
 	}
 	return node
 }
 
 // join returns one treap of two, where every key of left sorts before every key of right.
-func join(left, right *indexNode) *indexNode {
+func (keys *index) join(left, right *indexNode) *indexNode {
 	switch {
 	case left == nil:
 		return right
 	case right == nil:
 		return left
 	case left.priority > right.priority:
-		left.right = join(left.right, right)
+		left = keys.own(left)
+		left.right = keys.join(left.right, right)
 		return left
 	}
-	right.left = join(left, right.left)
+	right = keys.own(right)
+	right.left = keys.join(left, right.left)
 	return right
 }
 
