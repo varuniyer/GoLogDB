@@ -1,6 +1,6 @@
 # Log Format and Replay
 
-The log is the sequence of the store's records. The store keeps the log in one file in its directory, a segment, whose name is the segment's number as eight decimal digits and `.log`. The first segment is `00000000.log`. A compaction writes the next segment and removes the one before it (see [Compaction](#compaction)). A segment's keys have a copy in the file named for it with `.index-log`, an index file (see [Index File](#index-file)).
+The log is the sequence of the store's records. The store keeps the log in one file in its directory, a segment, whose name is the segment's number as eight decimal digits and `.log`. The first segment is `00000000.log`. A compaction writes the next segment and removes the one before it (see [Compaction](#compaction)).
 
 ## Records
 
@@ -65,57 +65,22 @@ A write or a sync that fails leaves the file's end unknown, so the store returns
 
 ## Replay
 
-`Open` first removes every file whose name ends in `.tmp`, which is a segment that a compaction left unfinished. It returns an error for a `.log` file whose name is other than eight decimal digits. With several segments it syncs the directory, keeps the segment with the highest number, and removes the others, because a compaction's segment holds every live record. It also removes each index file whose segment number differs from the kept segment's.
+`Open` first removes every file whose name ends in `.tmp`, which is a segment that a compaction left unfinished. It returns an error for a `.log` file whose name is other than eight decimal digits. With several segments it syncs the directory, keeps the segment with the highest number, and removes the others, because a compaction's segment holds every live record.
 
-`Open` then looks for the kept segment's index file. An index file that it accepts (see [Index File](#index-file)) gives it the index, the sequence number, and the chained checksum at the index file's covered position, and `Open` reads the segment from that position on. Otherwise `Open` reads the segment from its start. Either way it puts each record's changes into the index and stops at the first of these:
+`Open` then reads the segment from its start. It puts each record's changes into the index and stops at the first of these:
 
 - The file ends inside a header or inside the payload that a header states. That is a commit that a power cut interrupted.
 - A header's two length fields disagree. When only zero bytes follow that header, a length reached the disk without its bytes, which is also an interrupted commit. Any other byte after it is damage.
 - A payload fails its checksum or holds a change that the format excludes. Commits says which of these are interrupted commits and which are damage.
 - A read fails. `Open` returns the error.
 
-`Open` also builds the deleted-key table from the records' deletes (see [Conditions on a Range](operations.md#conditions-on-a-range)). `Open` reads only from the covered position on, so damage before it shows when a read returns a damaged value and when `gologdb verify` reads the whole segment.
+`Open` also builds the deleted-key table from the records' deletes (see [Conditions on a Range](operations.md#conditions-on-a-range)).
 
-`Open` returns an error for damage after the covered position and names the segment and the offset. For an interrupted commit it truncates the file to the end of the last whole record, syncs the file, appends a marker when the last record lacks one, syncs the file again, and syncs the directory. A whole record without its marker is a commit that a power cut interrupted between its two syncs. `Open` keeps it.
-
-## Index File
-
-An index file holds the keys of its segment in key order, each with the place of its value, the version, and whether the value is compressed, so `Open` builds the index without reading the values. Its file is named for the segment with `.index-log`, as `00000000.index-log`. The index file is derived data. When the file is missing, partially written, damaged, of another format version or segment, or at odds with the segment, `Open` ignores it, replays the whole segment, and the open succeeds.
-
-The index file's records have the header of a segment's records (see [Records](#records)), and the checksum of the first continues from the segment's number. The first record is the header record, and chunk records follow it until the file ends. The header record's payload is the byte 3 and these fields:
-
-| Bytes | Field |
-| --- | --- |
-| 4 | the magic `GLIX` |
-| 4 | the format version, which is 1 |
-| 4 | the segment's number |
-| 8 | the covered position, which is the offset where a marker of the segment ends |
-| 4 | the segment's chained checksum at the covered position |
-| 8 | the sequence number of the last commit before the covered position |
-| 8 | the sequence number of the segment's first record, which is 0 for the first segment |
-| 8 | the minimum accepted sequence |
-| 8 | the number of keys |
-| 8 | the number of deletions that follow |
-| | each deletion: the key's length in 4 bytes, the key, and the sequence number of its delete in 8 bytes |
-
-The deletions are the deleted-key table's entries after the segment's first sequence number, in the table's order, which is what a replay of the segment builds. A chunk record's payload is the byte 1 and the keys' entries in increasing key order, of about 1 MiB each. An entry holds these varints, whose unsigned form is that of `encoding/binary`, and the suffix's bytes:
-
-| Field | Encoding |
-| --- | --- |
-| the number of bytes that the key shares with the key before it | unsigned varint |
-| the length of the rest of the key | unsigned varint |
-| the rest of the key | bytes |
-| the value's offset minus the offset of the entry before it | signed varint |
-| the stored length of the value, doubled, plus 1 for a compressed value | unsigned varint |
-| the version | unsigned varint |
-
-`Open` accepts an index file when all of these hold. Every record verifies, and nothing follows the last one. The keys increase, and their count equals the header's. Every value lies between the first record and the covered position. The segment holds at least the covered position and has a marker there. The test of the marker is one read of the 12 bytes that end at the covered position, whose header must be a marker's and whose checksum must equal the index file's chained checksum. The chained checksum makes an index file fit only the history that it covers, so an index file of another log, a log that a restore or a truncation changed before the covered position, and a log that ends earlier all fail it.
-
-Commits and `Close` leave index files as they are, and a compaction removes the old segment's index file. `Open` reads one that is present.
+`Open` returns an error for damage and names the segment and the offset. For an interrupted commit it truncates the file to the end of the last whole record, syncs the file, appends a marker when the last record lacks one, syncs the file again, and syncs the directory. A whole record without its marker is a commit that a power cut interrupted between its two syncs. `Open` keeps it.
 
 ## Compaction
 
-A compaction writes every live key with its value and its version to a file named for the next segment with `.tmp` added. Its records carry the store's last sequence number, and it writes at least one record, so an empty store keeps its sequence number. It ends the file with a marker, syncs the file, renames it to the segment's name, syncs the directory, removes the old segment and its index file, and syncs the directory again.
+A compaction writes every live key with its value and its version to a file named for the next segment with `.tmp` added. Its records carry the store's last sequence number, and it writes at least one record, so an empty store keeps its sequence number. It ends the file with a marker, syncs the file, renames it to the segment's name, syncs the directory, removes the old segment, and syncs the directory again.
 
 A compaction that fails before the rename removes its file and leaves the store as it was. From the rename on, the next open would take the new segment, so a failure there makes the store return that error for every later commit.
 

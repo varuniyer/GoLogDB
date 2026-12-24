@@ -175,17 +175,6 @@ func onlyZeros(reader io.Reader) (bool, error) {
 // record to visit, and returns the offset after the last one. The first record's checksum continues
 // chainedChecksum, which is the segment's number for the bytes of a whole segment.
 func readRecords(reader io.Reader, segment, chainedChecksum uint32, size int64, visit func(logRecord) error) (good int64, err error) {
-	decode := func(record *logRecord) bool {
-		var whole bool
-		record.sequence, record.changes, record.offsets, whole = decodeRecord(record.payload)
-		return whole
-	}
-	return readPrefixedRecords(reader, segment, chainedChecksum, size, decode, visit)
-}
-
-// readPrefixedRecords reads the length-prefixed records of readRecords, and decode fills a record that is not a marker and
-// reports whether its payload is whole, which is what separates the format of a segment from that of an index file.
-func readPrefixedRecords(reader io.Reader, segment, chainedChecksum uint32, size int64, decode func(*logRecord) bool, visit func(logRecord) error) (good int64, err error) {
 	buffered := bufio.NewReaderSize(io.LimitReader(reader, size), 1<<20)
 	damaged := func() error { return &damageError{segment, good, size} }
 	for size-good >= headerBytes {
@@ -213,7 +202,8 @@ func readPrefixedRecords(reader io.Reader, segment, chainedChecksum uint32, size
 		checksum := crc32.Update(chainedChecksum, castagnoli, record.payload)
 		record.isMarker = length == 0 && checksum == binary.BigEndian.Uint32(record.header[8:])
 		if !record.isMarker {
-			whole := decode(&record)
+			var whole bool
+			record.sequence, record.changes, record.offsets, whole = decodeRecord(record.payload)
 			if checksum != binary.BigEndian.Uint32(record.header[8:]) || !whole {
 				zeros, err := onlyZeros(buffered)
 				if err == nil && !zeros {

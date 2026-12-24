@@ -33,15 +33,13 @@ type Store struct {
 	changed         chan struct{}
 	compression     *compression
 	dictionaries    sync.Map
-	covered         int64
-	firstSequence   uint64
 	// lock is the directory's handle, on which Open holds an advisory lock until Close.
 	lock *os.File
 }
 
 // Open opens the store whose log an existing directory holds, and starts an empty log in a directory
-// without one. It reads the data log after the position that the index file covers, and it returns an error for
-// a log that is damaged there, and for a directory that another open store holds, in this process or another.
+// without one. It replays the data log, and it returns an error for
+// a damaged log, and for a directory that another open store holds, in this process or another.
 func Open(directory string) (*Store, error) {
 	lock, err := os.Open(directory)
 	if err != nil {
@@ -91,12 +89,6 @@ func openOn(files fileSystem, directory string) (*Store, error) {
 	} else if len(segments) == 1 {
 		store.segment = segments[0]
 	}
-	// An index file of another segment is left over from a compaction that a crash cut short.
-	for _, entry := range entries {
-		if segment, isIndex := indexSegment(entry); isIndex && segment != store.segment {
-			files.Remove(filepath.Join(directory, entry))
-		}
-	}
 	if store.log, err = files.OpenFile(store.path(store.segment), os.O_CREATE|os.O_RDWR, 0o600); err != nil {
 		return nil, err
 	}
@@ -104,14 +96,9 @@ func openOn(files fileSystem, directory string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	from := int64(0)
-	if store.loadIndex(size) {
-		from = store.covered
-	} else {
-		store.chainedChecksum = store.segment
-	}
+	store.chainedChecksum = store.segment
 	var marked bool
-	if store.size, marked, err = store.replay(from, size); err != nil {
+	if store.size, marked, err = store.replay(size); err != nil {
 		return nil, err
 	}
 	// A commit that a crash cut short ends the log, and the next commit goes in its place.
@@ -160,17 +147,17 @@ func logSegments(entries []string) ([]uint32, error) {
 	return segments, nil
 }
 
-// replay reads the log's records from offset from, where chainedChecksum is the checksum of the record before it, into the
+// replay reads the log's records, where chainedChecksum is the checksum that the first one continues, into the
 // index. It returns the offset after the last whole record and whether a marker follows that record. A commit that a
 // crash cut short ends the log. Any other bad record, and a failed read, is an error, because the records after it are lost.
-func (store *Store) replay(from, size int64) (good int64, marked bool, err error) {
-	if _, err = store.log.Seek(from, io.SeekStart); err != nil {
-		return from, true, err
+func (store *Store) replay(size int64) (good int64, marked bool, err error) {
+	if _, err = store.log.Seek(0, io.SeekStart); err != nil {
+		return 0, true, err
 	}
 	marked = true
-	first := from == 0
+	first := true
 	named := map[uint32]bool{}
-	good, err = readRecords(store.log, store.segment, store.chainedChecksum, size-from, func(record logRecord) error {
+	good, err = readRecords(store.log, store.segment, store.chainedChecksum, size, func(record logRecord) error {
 		if record.isMarker {
 			marked = true
 			return nil
@@ -180,26 +167,22 @@ func (store *Store) replay(from, size int64) (good int64, marked bool, err error
 				named[binary.BigEndian.Uint32(currentChange.storedBytes)] = true
 			}
 		}
-		applyChanges(&store.keys, record.changes, record.offsets, from+record.start)
+		applyChanges(&store.keys, record.changes, record.offsets, record.start)
 		if first && store.segment > 0 {
 			// A compacted segment holds no delete, so no change before its first record's sequence is known.
-			store.deleted.minimum, store.firstSequence = record.sequence, record.sequence
+			store.deleted.minimum = record.sequence
 		}
 		first = false
 		store.deleted.record(record.changes, record.sequence)
 		marked, store.chainedChecksum, store.sequence = false, record.chainedChecksum, record.sequence
 		return nil
 	})
-	var damage *damageError
-	if errors.As(err, &damage) {
-		damage.offset, damage.size = damage.offset+from, damage.size+from
-	}
 	for number := range named {
 		if _, found := store.keys.find(dictionaryKey(number)); err == nil && !found {
 			err = fmt.Errorf("segment %d is damaged: a value is compressed with the dictionary %d, which the log lacks", store.segment, number)
 		}
 	}
-	return from + good, marked, err
+	return good, marked, err
 }
 
 // applyChanges puts the changes of a record that starts at base in the log into an index.

@@ -80,7 +80,6 @@ type SegmentCopy struct {
 	tail                []byte
 	sawMarker, atMarker bool
 	started             bool
-	firstSequence       uint64
 }
 
 // BeginSegmentCopy starts a segment copy by segment, which is the number of the primary's new segment.
@@ -111,7 +110,7 @@ func (segmentCopy *SegmentCopy) Append(chunk []byte) error {
 		applyChanges(&segmentCopy.keys, record.changes, record.offsets, segmentCopy.size+record.start)
 		if !record.isMarker {
 			if !segmentCopy.started {
-				segmentCopy.deleted.minimum, segmentCopy.firstSequence = record.sequence, record.sequence
+				segmentCopy.deleted.minimum = record.sequence
 			}
 			segmentCopy.started = true
 			segmentCopy.deleted.record(record.changes, record.sequence)
@@ -155,14 +154,12 @@ func (segmentCopy *SegmentCopy) Finish() error {
 		return err
 	}
 	store.reading.Lock()
-	old, obsolete, obsoleteIndex := store.log, store.path(store.segment), indexPath(store.directory, store.segment)
+	old, obsolete := store.log, store.path(store.segment)
 	store.log, store.keys, store.deleted, store.segment, store.size, store.chainedChecksum, store.sequence = segmentCopy.file, segmentCopy.keys, segmentCopy.deleted, segmentCopy.segment, segmentCopy.size, segmentCopy.chainedChecksum, segmentCopy.sequence
-	store.firstSequence, store.covered = segmentCopy.firstSequence, 0
 	store.dictionaries.Clear()
 	store.notify()
 	store.reading.Unlock()
 	old.Close()
 	store.files.Remove(obsolete)
-	store.files.Remove(obsoleteIndex)
 	return store.files.SyncDirectory(store.directory)
 }

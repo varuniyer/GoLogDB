@@ -109,33 +109,3 @@ func (index *index) remove(key string) {
 	index.liveBytes -= putBytes(key, found.length)
 	index.count--
 }
-
-// A sortedIndexBuilder appends keys that arrive in increasing order to an empty index, which links each node after the
-// last one without a search.
-type sortedIndexBuilder struct {
-	keys        *index
-	lastOnLevel [skipListLevels]*node
-	last        *node
-}
-
-func newSortedIndexBuilder(keys *index) *sortedIndexBuilder {
-	builder := &sortedIndexBuilder{keys: keys, last: keys.head}
-	for level := range builder.lastOnLevel {
-		builder.lastOnLevel[level] = keys.head
-	}
-	return builder
-}
-
-// add appends a key and reports false for a key that sorts at or before the last one.
-func (builder *sortedIndexBuilder) add(key string, offset int64, length uint32, version uint64, isCompressed bool) bool {
-	if builder.last != builder.keys.head && key <= builder.last.key {
-		return false
-	}
-	added := builder.keys.newNode(key, offset, length, version, isCompressed, builder.last)
-	for level := range added.next {
-		builder.lastOnLevel[level].next[level] = added
-		builder.lastOnLevel[level] = added
-	}
-	builder.last = added
-	return true
-}

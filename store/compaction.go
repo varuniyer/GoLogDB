@@ -100,13 +100,11 @@ func (store *Store) compact() error {
 		currentNode.offset = offsets[i]
 		i++
 	}
-	old, obsolete, obsoleteIndex := store.log, store.path(store.segment), indexPath(store.directory, store.segment)
-	store.log, store.segment, store.size, store.chainedChecksum, store.firstSequence = compacted, next, written, chainedChecksum, store.sequence
-	store.covered = 0
+	old, obsolete := store.log, store.path(store.segment)
+	store.log, store.segment, store.size, store.chainedChecksum = compacted, next, written, chainedChecksum
 	store.notify()
 	store.reading.Unlock()
 	old.Close()
 	store.files.Remove(obsolete)
-	store.files.Remove(obsoleteIndex)
 	return store.files.SyncDirectory(store.directory)
 }
