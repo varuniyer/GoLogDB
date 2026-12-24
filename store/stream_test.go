@@ -44,12 +44,6 @@ func TestReadLogStates(t *testing.T) {
 			t.Errorf("%s: state %d with %d bytes, %v, and the test expects state %d", name, got.State, len(got.Data), err, ask.state)
 		}
 	}
-	if err := store.Compact(); err != nil {
-		t.Fatal(err)
-	}
-	if got, _ := store.ReadLog(0, 0, nil, 1<<20); got.State != LogSegmentGone || got.Segment != 1 || got.Size != store.size {
-		t.Fatalf("after a compaction the old segment answers state %d, segment %d, size %d", got.State, got.Segment, got.Size)
-	}
 }
 
 // TestReadLogCutsAtWholeRecords reads in chunks that are smaller than each record and in chunks that end
@@ -116,7 +110,7 @@ func TestReadLogStopsAtTheCommittedSize(t *testing.T) {
 	}
 }
 
-// TestChangedWakesAWaiter requires that a commit, a compaction, and an appended chunk each close the
+// TestChangedWakesAWaiter requires that a commit and an appended chunk each close the
 // channel that Changed returned before them.
 func TestChangedWakesAWaiter(t *testing.T) {
 	primaryMemory, replicaMemory := newMemoryFileSystem(nil), newMemoryFileSystem(nil)
@@ -137,7 +131,6 @@ func TestChangedWakesAWaiter(t *testing.T) {
 	}{
 		{"a commit", primary, func() { commitStep(primary, step{changes: []change{{key: "a", value: []byte("1")}}}) }},
 		{"an appended chunk", replica, func() { pull(primary, replica, 1<<20) }},
-		{"a compaction", primary, func() { primary.Compact() }},
 	} {
 		waiting := event.store.Changed()
 		if closed(waiting) {

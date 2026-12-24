@@ -1,6 +1,6 @@
 // Package store keeps keys and values in an append-only log, which is one numbered file, a segment.
 // A commit is one checksummed record that is written and synced before it is acknowledged. An index in
-// memory maps each key to its value's place, and a compaction writes the live records to a new segment.
+// memory maps each key to its value's place.
 package store
 
 import (

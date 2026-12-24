@@ -42,7 +42,7 @@ func (store *Store) notify() {
 	store.changed = make(chan struct{})
 }
 
-// Changed returns a channel that closes when the log next grows or a compaction replaces it.
+// Changed returns a channel that closes when the log next grows.
 func (store *Store) Changed() <-chan struct{} {
 	store.reading.RLock()
 	defer store.reading.RUnlock()

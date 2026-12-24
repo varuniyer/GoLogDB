@@ -14,7 +14,7 @@ import (
 	"syscall"
 )
 
-// A Store holds one directory's log. writing serializes commits and compactions, and reading guards
+// A Store holds one directory's log. writing serializes commits, and reading guards
 // the index and the log's file. chainedChecksum is the checksum of the log's last record, sequence is the number
 // of the last commit, and failed is the error after which the store refuses every commit.
 type Store struct {
@@ -74,8 +74,8 @@ func openOn(files fileSystem, directory string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	// A segment that a compaction wrote holds every live record, so the newest one stands alone. Its
-	// name may not be on the disk yet, so the directory is synced before the others are deleted.
+	// The newest segment stands alone. Its name may not be on the disk yet, so the directory is synced
+	// before the others are deleted.
 	if len(segments) > 1 {
 		if err := files.SyncDirectory(directory); err != nil {
 			return nil, err
@@ -169,7 +169,7 @@ func (store *Store) replay(size int64) (good int64, marked bool, err error) {
 		}
 		applyChanges(&store.keys, record.changes, record.offsets, record.start)
 		if first && store.segment > 0 {
-			// A compacted segment holds no delete, so no change before its first record's sequence is known.
+			// Deletes from before a segment above 0 are unknown, so its first record's sequence is the minimum.
 			store.deleted.minimum = record.sequence
 		}
 		first = false

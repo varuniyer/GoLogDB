@@ -1,6 +1,6 @@
 # Log Format and Replay
 
-The log is the sequence of the store's records. The store keeps the log in one file in its directory, a segment, whose name is the segment's number as eight decimal digits and `.log`. The first segment is `00000000.log`. A compaction writes the next segment and removes the one before it (see [Compaction](#compaction)).
+The log is the sequence of the store's records. The store keeps the log in one file in its directory, a segment, whose name is the segment's number as eight decimal digits and `.log`. The first segment is `00000000.log`.
 
 ## Records
 
@@ -61,11 +61,11 @@ A commit appends its record and syncs the file, then appends a marker and syncs 
 
 A prefix of a segment that ends at a marker is a log of its own, which is what a backup holds (see [Backup](backup.md)).
 
-A write or a sync that fails leaves the file's end unknown, so the store returns the error for that commit and for every later commit and compaction until the process opens the store again. A sync that fails is the store's last sync of that file.
+A write or a sync that fails leaves the file's end unknown, so the store returns the error for that commit and for every later commit until the process opens the store again. A sync that fails is the store's last sync of that file.
 
 ## Replay
 
-`Open` first removes every file whose name ends in `.tmp`, which is a segment that a compaction left unfinished. It returns an error for a `.log` file whose name is other than eight decimal digits. With several segments it syncs the directory, keeps the segment with the highest number, and removes the others, because a compaction's segment holds every live record.
+`Open` first removes every file whose name ends in `.tmp`. It returns an error for a `.log` file whose name is other than eight decimal digits. With several segments it syncs the directory, keeps the segment with the highest number, and removes the others.
 
 `Open` then reads the segment from its start. It puts each record's changes into the index and stops at the first of these:
 
@@ -77,11 +77,3 @@ A write or a sync that fails leaves the file's end unknown, so the store returns
 `Open` also builds the deleted-key table from the records' deletes (see [Conditions on a Range](operations.md#conditions-on-a-range)).
 
 `Open` returns an error for damage and names the segment and the offset. For an interrupted commit it truncates the file to the end of the last whole record, syncs the file, appends a marker when the last record lacks one, syncs the file again, and syncs the directory. A whole record without its marker is a commit that a power cut interrupted between its two syncs. `Open` keeps it.
-
-## Compaction
-
-A compaction writes every live key with its value and its version to a file named for the next segment with `.tmp` added. Its records carry the store's last sequence number, and it writes at least one record, so an empty store keeps its sequence number. It ends the file with a marker, syncs the file, renames it to the segment's name, syncs the directory, removes the old segment, and syncs the directory again.
-
-A compaction that fails before the rename removes its file and leaves the store as it was. From the rename on, the next open would take the new segment, so a failure there makes the store return that error for every later commit.
-
-A compaction reads each value through its checksum, so it returns an error for a damaged value and writes no segment.

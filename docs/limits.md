@@ -5,7 +5,6 @@
 - The index holds every key in memory with its value's place, so memory grows with the number of keys and their lengths. Values stay on the disk.
 - `Open` reads the whole segment, so its time grows with the segment's size. With 25-byte random keys and 16-byte values on 2 processors, an `Open` took 2.4 s at 1 million keys and 24 s at 5 million.
 - Each commit costs two syncs of the file (see [Log Format and Replay](format.md)), whatever the number of changes it holds (see [Operations](operations.md)).
-- A compaction copies every live value, and commits wait until it ends. Reads run beside a compaction until it replaces the segment.
 - A read of a value is one positioned read of the file and one checksum, and one inflation for a compressed value. The store keeps each dictionary in memory after its first read.
 - A commit's record is built in memory before it is written.
 - A backup holds a read buffer of 1 MiB, a write buffer of 1 MiB, and one record in memory at a time, and its file is as large as the segment through its last marker (see [Backup](backup.md)).
@@ -42,8 +41,7 @@ The server leaves the Go runtime's memory limit at its default, which is unlimit
 - Memory stayed flat across ten rounds of workload A at 256 threads on one server, which ended at 280 to 299 MB each, and updates leave the index's node count unchanged.
 - Each connection keeps the buffer that held its last read reply, up to 256 KiB, for the next read reply, and drops a larger one after it sends the reply. The buffers of 4,096 connections hold at most about 1 GiB.
 - Each connection keeps one buffer for the frames of read requests of at most 64 KiB, which the next read request reuses. The buffers of 4,096 connections hold at most 256 MiB.
-- A compaction adds a temporary 70 to 110 MB while it runs.
 - The deleted-key table held 14 MB of heap at its cap of 100,000 entries with keys of 20 bytes, measured as the heap's growth after a collection in one run.
 - Setting `GOMEMLIMIT=256MiB` in the server's environment lowered the peak to 280 MB at a throughput cost of about 12% on one insert workload and 30 to 50% on scans. Setting `GOGC=50` lowered it to 412 MB at a cost of 10 to 15% on every workload. The throughput figures are relative costs.
 
-The log's space use is separate from memory (see [Compaction](operations.md#compaction)).
+The log's space use is separate from memory, and the segment grows with every write.

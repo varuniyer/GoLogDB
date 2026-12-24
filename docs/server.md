@@ -33,7 +33,7 @@ The server writes its log to standard error. Its first line names the address th
 
 ## Compression
 
-The server compresses each value of at least `-compress-minimum-bytes` bytes with deflate when it commits the value. A read, a scan, and a value condition see the value as the client wrote it. The log holds a compressed value as a compressed put (see [Log Format and Replay](format.md)), so a backup, a replica, and a compaction copy the compressed bytes and are as small as the log.
+The server compresses each value of at least `-compress-minimum-bytes` bytes with deflate when it commits the value. A read, a scan, and a value condition see the value as the client wrote it. The log holds a compressed value as a compressed put (see [Log Format and Replay](format.md)), so a backup and a replica copy the compressed bytes and are as small as the log.
 
 The compression suits values of text and structured data, such as JSON. The administrative credential can set a dictionary of up to 32 KiB with operation 22 (see [Protocol](protocol.md)). Values that resemble the dictionary compress to fewer bytes once it is set, so a deployment benefits by sending samples of its typical values as the dictionary before it writes most of its data. A value condition on a small value keeps its length check, so values under the minimum stay cheap to compare. A store reads compressed puts and raw puts alike.
 

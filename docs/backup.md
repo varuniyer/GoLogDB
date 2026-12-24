@@ -2,7 +2,7 @@
 
 ## What a Backup Is
 
-A backup is the first bytes of the newest segment, through the last marker in it. The store appends to a segment and leaves every byte below its end as written, and a compaction writes a new segment and removes the old one with its bytes as they were. A reader therefore reads a consistent state while a server has the store open. It opens the segment read-only and leaves the directory lock to the server (see [Log Format and Replay](format.md)).
+A backup is the first bytes of the newest segment, through the last marker in it. The store appends to a segment and leaves every byte below its end as written. A reader therefore reads a consistent state while a server has the store open. It opens the segment read-only and leaves the directory lock to the server (see [Log Format and Replay](format.md)).
 
 A backup keeps the segment's name, because the checksum of its first record continues from the segment's number. A backup ends at a marker, so it is a valid log whose sequence number is the one of the last commit before that marker.
 
@@ -39,6 +39,6 @@ A backup holds every record of its segment:
 
 - The backup holds each project's keys, values, and versions.
 - The backup holds each project's credential, a password hash that allows offline guesses of the password (see [Credentials](credentials.md)).
-- The backup holds each superseded and deleted value that no compaction has dropped. A backup is as large as the segment (see [Operations](operations.md#compaction)). A deletion reaches a backup when the operator discards that backup.
+- The backup holds each superseded and deleted value, so it is as large as the segment. A deletion reaches a backup when the operator discards that backup.
 
 A backup is plaintext and keeps the mode 0600. It needs the protection of the data directory, such as an encrypted file system, or a tool like `age` run on its file.

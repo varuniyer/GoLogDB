@@ -137,8 +137,6 @@ func TestOpenRefusesALogWithoutASegmentNumber(t *testing.T) {
 	}
 }
 
-// TestOpenKeepsTheSegmentWithTheHighestNumber leaves two segments, as a power cut after a
-// compaction's rename does.
 func TestOpenKeepsTheSegmentWithTheHighestNumber(t *testing.T) {
 	older, _ := encodeRecord(1, []change{{key: "k", value: []byte("old"), version: 1}}, 2)
 	newer, _ := encodeRecord(1, []change{{key: "k", value: []byte("new"), version: 1}}, 10)

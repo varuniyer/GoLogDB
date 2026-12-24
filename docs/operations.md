@@ -6,7 +6,7 @@ Keys and values are arbitrary bytes. A key or a value is at most 4 GiB less one 
 
 ## Versions
 
-Every commit that changes the store takes the next sequence number, starting at 1, and `Advance` gives a commit the number after its last one too. A key's version is the sequence number that its commit held when it last put the key, so a commit that advances between two puts of one key gives each put its own version. The log stores each version beside its value, and a compaction copies the versions and the store's last sequence number, so versions survive restarts and compactions, and a key that is deleted and put again takes a higher version than before.
+Every commit that changes the store takes the next sequence number, starting at 1, and `Advance` gives a commit the number after its last one too. A key's version is the sequence number that its commit held when it last put the key, so a commit that advances between two puts of one key gives each put its own version. The log stores each version beside its value, so versions survive restarts, and a key that is deleted and put again takes a higher version than before.
 
 ## Reads
 
@@ -40,11 +40,7 @@ Every commit that changes the store takes the next sequence number, starting at 
 
 A range condition holds when the keys in `[Key, End)` are as they were at the sequence number `Since`, which means that the last put, delete, or insert in the range came at or before `Since`. A condition without `HasEnd` is unbounded above. The store decides it from three sources: the index, where a put or an insert leaves a node whose version is above `Since`, the deleted-key table, and the changes of the commit so far. A deleted key leaves no node in the index, so the table holds each deleted key with the sequence number of its last delete, for the newest deletes up to a cap (see [Limits](limits.md)). A delete in a commit takes the commit's last sequence number, which makes the table the same after an open as before it. A commit that deletes one key twice counts one delete toward the cap.
 
-The minimum accepted sequence is the lowest `Since` for which the table's answer is complete. It is 0 until a store drops a delete. A dropped delete raises it to that delete's sequence number, and opening a compacted segment sets it to the segment's first record's sequence number. A compaction keeps the table and leaves the minimum as it is, in the store that runs it. A replica fills its table from the records that it appends. A condition whose `Since` is below the minimum fails, even when nothing in its range changed. A `Since` after the store's last commit returns `ErrFutureSequence`. The keys that one `Batch`'s range conditions scan stop at a limit (see [Limits](limits.md)), where `Batch` returns `ErrScanLimit`.
-
-## Compaction
-
-`Compact` writes the live records to a new segment. A caller of the store runs it, and the server keeps its segment, which grows with every write.
+The minimum accepted sequence is the lowest `Since` for which the table's answer is complete. It is 0 until a store drops a delete. A dropped delete raises it to that delete's sequence number, and opening a segment numbered above 0 sets it to the segment's first record's sequence number. A replica fills its table from the records that it appends. A condition whose `Since` is below the minimum fails, even when nothing in its range changed. A `Since` after the store's last commit returns `ErrFutureSequence`. The keys that one `Batch`'s range conditions scan stop at a limit (see [Limits](limits.md)), where `Batch` returns `ErrScanLimit`.
 
 ## Replication
 

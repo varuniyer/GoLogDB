@@ -29,7 +29,7 @@ func heldDeletions(deletedKeySet *deletedKeys) (held map[string]uint64, minimum 
 
 // deletionsInLog derives the table from the store's own log with a list and a map, as a reader of the
 // format would: each delete takes its record's sequence number, the list keeps the newest deletedKeysCap,
-// and each dropped delete raises the minimum, which a compacted segment starts at its first record's sequence.
+// and each dropped delete raises the minimum, which a segment above 0 starts at its first record's sequence.
 func deletionsInLog(store *Store) (held map[string]uint64, minimum uint64, err error) {
 	data := make([]byte, store.size)
 	if n, err := store.log.ReadAt(data, 0); err != nil && !(err == io.EOF && n == len(data)) {
@@ -151,39 +151,7 @@ func TestDeletedKeysDropTheOldestPastTheCap(t *testing.T) {
 	}
 }
 
-func TestCompactionKeepsTheTableAndOpeningTheCompactedSegmentSetsTheMinimum(t *testing.T) {
-	memory := newMemoryFileSystem(nil)
-	store, err := openOn(memory, "d")
-	if err != nil {
-		t.Fatal(err)
-	}
-	putKeys(t, store, "a", "b")
-	deleteKeys(t, store, "a")
-	putKeys(t, store, "c")
-	deleteKeys(t, store, "b")
-	before, _ := heldDeletions(store.deleted)
-	if err := store.Compact(); err != nil {
-		t.Fatal(err)
-	}
-	if held, minimum := heldDeletions(store.deleted); !maps.Equal(held, before) || minimum != 0 {
-		t.Fatalf("the compaction left the table at %v with the minimum %d, from %v", held, minimum, before)
-	}
-	deleteKeys(t, store, "c")
-	live, _ := heldDeletions(store.deleted)
-	reopened, err := openOn(newMemoryFileSystem(memory.volatile()), "d")
-	if err != nil {
-		t.Fatal(err)
-	}
-	held, minimum := heldDeletions(reopened.deleted)
-	if expected := map[string]uint64{"c": 5}; !maps.Equal(held, expected) || minimum != 4 || len(live) != 3 {
-		t.Fatalf("a compacted segment opened with %v and the minimum %d, not %v and 4, and the live table held %v", held, minimum, expected, live)
-	}
-	if err := checkDeletedKeys(reopened); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func TestOpeningAnUncompactedLogRebuildsTheTable(t *testing.T) {
+func TestOpeningALogRebuildsTheTable(t *testing.T) {
 	withDeletedKeysCap(t, 40)
 	random := rand.New(rand.NewPCG(3, 4))
 	memory := newMemoryFileSystem(nil)

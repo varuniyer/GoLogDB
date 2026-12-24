@@ -35,7 +35,7 @@ func backupOn(source, destination fileSystem, data, to string) (SegmentSummary, 
 func backupSegment(source, destination fileSystem, data, to string) (summary SegmentSummary, err error) {
 	var segment uint32
 	var segmentFile file
-	// A compaction that removes the segment between the listing and the open sends the backup back to the listing.
+	// An open that removes an older segment between the listing and the open sends the backup back to the listing.
 	for attempt := 0; segmentFile == nil; attempt++ {
 		entries, err := source.ReadDirectory(data)
 		if err != nil {

@@ -70,8 +70,6 @@ func runFaulted(memory *memoryFileSystem, steps []step, seed uint64) []string {
 		}
 		triggered, writes := len(memory.triggered), memory.counts["write"]
 		switch workloadStep.name {
-		case "compact":
-			store.Compact()
 		case "reopen":
 			if anySyncFailed {
 				// A process that restarts after a failed sync reads the unsynced bytes back from the page

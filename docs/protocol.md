@@ -211,7 +211,7 @@ The OK reply holds a state in 1 byte, the primary's segment number in 4 bytes, t
 - State 1 answers a request whose segment differs from the primary's current one. It carries no data, and the request's next offset is 0 in the segment that the reply names.
 - State 2 answers a request whose offset lies past the committed size, whose tail is other than 12 bytes at a positive offset, or whose tail differs from the primary's bytes before the offset. It carries no data.
 
-The server holds a request that would carry an empty data field for at most 5 seconds, and it answers at once when a commit or a compaction arrives. The reply is Malformed for a tail of another length than 0 or 12 bytes. A reply holds at most one chunk (see [Limits](limits.md)).
+The server holds a request that would carry an empty data field for at most 5 seconds, and it answers at once when a commit arrives. The reply is Malformed for a tail of another length than 0 or 12 bytes. A reply holds at most one chunk (see [Limits](limits.md)).
 
 ## Synchronous Stream, Operation 21
 
