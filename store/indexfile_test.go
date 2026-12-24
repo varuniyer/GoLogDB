@@ -5,7 +5,6 @@ import (
 	"encoding/binary"
 	"fmt"
 	"maps"
-	"os"
 	"slices"
 	"sort"
 	"strings"
@@ -381,67 +380,6 @@ func TestStoreWithoutIndexFileReadsAndWritesNoIndexFile(t *testing.T) {
 	// The older index file still covers a prefix of the longer log, so a later open takes it and reads the rest.
 	if !openedBothWays(t, memory.volatile()) {
 		t.Error("the older index file was not used")
-	}
-}
-
-// TestVerifyIndexOnDisk verifies a directory's index file, then changes a version in it and tears it, and rebuilds it.
-func TestVerifyIndexOnDisk(t *testing.T) {
-	directory := t.TempDir()
-	store, err := Open(directory)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for i := range 50 {
-		putKeys(t, store, fmt.Sprintf("key%03d", i))
-	}
-	deleteKeys(t, store, "key007")
-	if err := store.Close(); err != nil {
-		t.Fatal(err)
-	}
-	summary, indexSummary, err := VerifyIndex(directory)
-	if err != nil || indexSummary.Keys != 49 || indexSummary.Covered != summary.Size || !strings.Contains(indexSummary.String(), "49 keys") {
-		t.Fatalf("VerifyIndex gave %v, %v, %v", summary, indexSummary, err)
-	}
-	if err := RebuildIndex(directory); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := VerifyIndex(directory); err != nil {
-		t.Fatal(err)
-	}
-	// An index file whose records are whole but state another version for a key.
-	index, err := os.ReadFile(indexPath(directory, 0))
-	if err != nil {
-		t.Fatal(err)
-	}
-	records := recordsOf(t, index)
-	payloads := make([][]byte, len(records))
-	for i, record := range records {
-		payloads[i] = bytes.Clone(record[headerBytes:])
-	}
-	fieldDecoder := decoder{payload: payloads[1], at: 1}
-	fieldDecoder.uvarint()
-	fieldDecoder.uvarint()
-	fieldDecoder.bytes(5)
-	fieldDecoder.varint()
-	fieldDecoder.uvarint()
-	payloads[1][fieldDecoder.at] ^= 1
-	if err := os.WriteFile(indexPath(directory, 0), withRecomputedChecksums(0, payloads), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := VerifyIndex(directory); err == nil || !strings.Contains(err.Error(), "differ") {
-		t.Errorf("an index file with a wrong version verified: %v", err)
-	}
-	if err := os.WriteFile(indexPath(directory, 0), index[:len(index)/2], 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := VerifyIndex(directory); err == nil {
-		t.Error("a partially written index file verified")
-	}
-	if err := RebuildIndex(directory); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := VerifyIndex(directory); err != nil {
-		t.Fatal(err)
 	}
 }
 

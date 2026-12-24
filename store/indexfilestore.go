@@ -157,19 +157,6 @@ func (store *Store) WriteIndexIfDue() error {
 	return store.writeIndexIfDue()
 }
 
-// RebuildIndex replays the data log of a directory and writes a new index file of it.
-func RebuildIndex(directory string) error {
-	store, err := openDirectory(directory, false)
-	if err != nil {
-		return err
-	}
-	store.writing.Lock()
-	store.files.Remove(indexPath(directory, store.segment))
-	err = store.replaceIndexFile()
-	store.writing.Unlock()
-	return errors.Join(err, store.Close())
-}
-
 // compareStores returns what two stores of one segment hold differently, or the empty string when their
 // keys, places, versions, sizes, chained checksums, sequence numbers, and deleted-key tables are equal.
 func compareStores(first, second *Store) string {

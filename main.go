@@ -1,5 +1,5 @@
 // Command gologdb serves a store's keys and values over TCP or a Unix socket, or with -replica-of serves a copy of another server's
-// store. Its commands are "hash", which prints a password's hash, "backup", "verify", and "rebuild-index", and "promote",
+// store. Its commands are "hash", which prints a password's hash, "backup", "verify", and "promote",
 // which makes a replica's directory a primary's.
 package main
 
@@ -97,10 +97,6 @@ func main() {
 	}
 	if len(os.Args) > 1 && os.Args[1] == "verify" {
 		verifyCommand(os.Args[2:])
-		return
-	}
-	if len(os.Args) > 1 && os.Args[1] == "rebuild-index" {
-		rebuildIndexCommand(os.Args[2:])
 		return
 	}
 	if len(os.Args) > 1 && os.Args[1] == "promote" {
