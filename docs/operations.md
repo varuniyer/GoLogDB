@@ -22,7 +22,7 @@ Every commit that changes the store takes the next sequence number, starting at 
 - `Count` returns the number of keys that start with a prefix.
 - `CountByDelimiter` and `CountByLength` count the keys that start with a prefix in groups. A key's group is the key through the first delimiter after the prefix, or the key's first bytes up to a length.
 
-`Exists`, `Count`, the grouped counts, and a keys-only `Scan` read the index alone.
+`Exists`, `Count`, the grouped counts, and a keys-only `Scan` read keys and versions without reading a large value. A count reads the tree's nodes at the edges of its range, and a grouped count reads those at the edges of each group.
 
 ## Writes
 

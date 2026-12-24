@@ -61,6 +61,24 @@ func TestTreeAgreesWithAMap(t *testing.T) {
 				}
 			}
 			for range 20 {
+				prefix := randomKey()
+				prefix = prefix[:random.IntN(len(prefix)+1)]
+				length := len(prefix) + random.IntN(6)
+				total, byDelimiter, byLength := modelCounts(keys, prefix, length)
+				if err := opened.View(func(reader Reader) error {
+					if count := reader.Count([]byte(prefix)); count != total {
+						t.Fatalf("seed %d, %s: Count(%q) = %d and the model holds %d", seed, when, prefix, count, total)
+					}
+					if counts := groupCounts(t, reader.CountByDelimiter([]byte(prefix), '/')); !maps.Equal(counts, byDelimiter) {
+						t.Fatalf("seed %d, %s: CountByDelimiter(%q) = %v and the model holds %v", seed, when, prefix, counts, byDelimiter)
+					}
+					if counts := groupCounts(t, reader.CountByLength([]byte(prefix), length)); !maps.Equal(counts, byLength) {
+						t.Fatalf("seed %d, %s: CountByLength(%q, %d) = %v and the model holds %v", seed, when, prefix, length, counts, byLength)
+					}
+					return nil
+				}); err != nil {
+					t.Fatalf("seed %d, %s: %v", seed, when, err)
+				}
 				wanted := randomKey()
 				if err := opened.View(func(reader Reader) error {
 					value, _, found, err := reader.Get([]byte(wanted))

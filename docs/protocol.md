@@ -99,7 +99,7 @@ The OK reply holds the store's sequence number at the state that the reply reads
 | 1 byte | the grouping: 0 for one count, 1 for groups by a delimiter, 2 for groups by a length |
 | 4 bytes | the grouping's parameter: 0 for grouping 0, the delimiter's byte value for grouping 1, the length for grouping 2 |
 
-With grouping 0 the OK reply holds the number of keys that start with the prefix, in 8 bytes. Otherwise it holds the number of groups in 4 bytes and then each group in key order: the group as bytes and its number of keys in 8 bytes. With grouping 1 a key's group is the key through the first delimiter byte after the prefix, or the whole key when the delimiter is absent after the prefix. With grouping 2 a key's group is its first bytes up to the length, or the whole of a shorter key. A count reads the server's index alone.
+With grouping 0 the OK reply holds the number of keys that start with the prefix, in 8 bytes. Otherwise it holds the number of groups in 4 bytes and then each group in key order: the group as bytes and its number of keys in 8 bytes. With grouping 1 a key's group is the key through the first delimiter byte after the prefix, or the whole key when the delimiter is absent after the prefix. With grouping 2 a key's group is its first bytes up to the length, or the whole of a shorter key. A count reads keys from the tree and from the changes in memory, and it takes the tree's subtree totals where it can.
 
 ## Put, Operation 5
 

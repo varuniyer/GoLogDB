@@ -3,6 +3,7 @@ package store
 import (
 	"iter"
 	"math/rand/v2"
+	"sync"
 )
 
 // nodeBytes is about the memory that a node takes besides its key and value.
@@ -18,15 +19,17 @@ type indexNode struct {
 }
 
 // An index is an ordered map in memory, a treap whose clones share nodes. A change to a clone copies the nodes on its path,
-// so reads of the index it was cloned from may run beside changes to a clone. bytes is about the nodes' memory, count is the number of keys.
+// so reads of the index it was cloned from may run beside changes to a clone. bytes is about the nodes' memory, count is the number of keys,
+// and inBelow records, for a key of a layer of changes, whether what lies under the layer holds the key.
 type index struct {
-	root  *indexNode
-	bytes int
-	count int
-	owner *byte
+	root    *indexNode
+	bytes   int
+	count   int
+	owner   *byte
+	inBelow *sync.Map
 }
 
-func newIndex() *index { return &index{owner: new(byte)} }
+func newIndex() *index { return &index{owner: new(byte), inBelow: &sync.Map{}} }
 
 // clone returns an index with the same keys, which changes apart from this one.
 func (keys *index) clone() *index {
