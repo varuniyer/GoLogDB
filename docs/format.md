@@ -65,7 +65,7 @@ A write or a sync that fails leaves the file's end unknown, so the store returns
 
 ## Replay
 
-`Open` first removes every file whose name ends in `.tmp`, which is a segment or an index file that a compaction left unfinished. It returns an error for a `.log` file whose name is other than eight decimal digits. With several segments it syncs the directory, keeps the segment with the highest number, and removes the others, because a compaction's segment holds every live record. It also removes each index file whose segment number differs from the kept segment's.
+`Open` first removes every file whose name ends in `.tmp`, which is a segment that a compaction left unfinished, or an index file that a `Close` left unfinished. It returns an error for a `.log` file whose name is other than eight decimal digits. With several segments it syncs the directory, keeps the segment with the highest number, and removes the others, because a compaction's segment holds every live record. It also removes each index file whose segment number differs from the kept segment's.
 
 `Open` then looks for the kept segment's index file. An index file that it accepts (see [Index File](#index-file)) gives it the index, the sequence number, and the chained checksum at the index file's covered position, and `Open` reads the segment from that position on. Otherwise `Open` reads the segment from its start. Either way it puts each record's changes into the index and stops at the first of these:
 
@@ -114,16 +114,12 @@ The deletions are the deleted-key table's entries after the segment's first sequ
 The store writes an index file to the file's name with `.tmp` added, syncs it, and renames it, so a reader sees the old file or the new one. A commit leaves the index file alone. The store writes an index file at these times:
 
 - `Close` writes one when the segment has grown past the position that the last index file covers.
-- A compaction writes the new segment's index file (see [Compaction](#compaction)). A cut between the two renames leaves a segment without an index file, which `Open` replays.
-- A replica's `Finish` of a segment copy writes the new segment's index file the same way. The primary sends only its log bytes.
 
 After a crash, `Open` replays the segment from the covered position of the last index file.
 
-An index file after a compaction has no deletions (see [Conditions on a Range](operations.md#conditions-on-a-range)).
-
 ## Compaction
 
-A compaction writes every live key with its value and its version to a file named for the next segment with `.tmp` added. Its records carry the store's last sequence number, and it writes at least one record, so an empty store keeps its sequence number. It ends the file with a marker, syncs the file, writes the new segment's index file, renames the file to the segment's name, renames the index file, syncs the directory, removes the old segment and its index file, and syncs the directory again. A compaction goes on when its index file fails to write, and a later write of the index file supplies it.
+A compaction writes every live key with its value and its version to a file named for the next segment with `.tmp` added. Its records carry the store's last sequence number, and it writes at least one record, so an empty store keeps its sequence number. It ends the file with a marker, syncs the file, renames it to the segment's name, syncs the directory, removes the old segment and its index file, and syncs the directory again.
 
 A compaction that fails before the rename removes its file and leaves the store as it was. From the rename on, the next open would take the new segment, so a failure there makes the store return that error for every later commit.
 

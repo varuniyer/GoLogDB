@@ -43,9 +43,8 @@ func indexHeaderOf(keys *index, deleted *deletedKeys, firstSequence uint64, cove
 	return header
 }
 
-// writeIndex writes an index file of keys to writer. A non-nil offsets gives the value offset of
-// each key in order in place of the node's.
-func writeIndex(writer io.Writer, segment uint32, headerToWrite indexHeader, keys *index, offsets []int64) error {
+// writeIndex writes an index file of keys to writer.
+func writeIndex(writer io.Writer, segment uint32, headerToWrite indexHeader, keys *index) error {
 	// A small index file takes small buffers, so that a store of a few keys allocates little.
 	bufferBytes := min(indexChunkBytes, 4096+keys.count*40)
 	buffered := bufio.NewWriterSize(writer, bufferBytes)
@@ -73,13 +72,7 @@ func writeIndex(writer io.Writer, segment uint32, headerToWrite indexHeader, key
 		return err
 	}
 	chunk, previousKey, previousOffset := append(make([]byte, headerBytes, bufferBytes), indexChunkTag), "", int64(0)
-	i := 0
 	for currentNode := keys.head.next[0]; currentNode != nil; currentNode = currentNode.next[0] {
-		offset := currentNode.offset
-		if offsets != nil {
-			offset = offsets[i]
-		}
-		i++
 		shared := 0
 		for shared < len(previousKey) && shared < len(currentNode.key) && previousKey[shared] == currentNode.key[shared] {
 			shared++
@@ -87,14 +80,14 @@ func writeIndex(writer io.Writer, segment uint32, headerToWrite indexHeader, key
 		chunk = binary.AppendUvarint(chunk, uint64(shared))
 		chunk = binary.AppendUvarint(chunk, uint64(len(currentNode.key)-shared))
 		chunk = append(chunk, currentNode.key[shared:]...)
-		chunk = binary.AppendVarint(chunk, offset-previousOffset)
+		chunk = binary.AppendVarint(chunk, currentNode.offset-previousOffset)
 		compressed := uint64(0)
 		if currentNode.isCompressed {
 			compressed = 1
 		}
 		chunk = binary.AppendUvarint(chunk, uint64(currentNode.length)<<1|compressed)
 		chunk = binary.AppendUvarint(chunk, currentNode.version)
-		previousKey, previousOffset = currentNode.key, offset
+		previousKey, previousOffset = currentNode.key, currentNode.offset
 		if len(chunk) >= indexChunkBytes {
 			if err := emit(chunk); err != nil {
 				return err

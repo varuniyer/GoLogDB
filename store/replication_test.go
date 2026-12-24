@@ -221,7 +221,7 @@ func TestSegmentCopy(t *testing.T) {
 		t.Fatal(err)
 	}
 	names := replicaMemory.volatile()
-	if _, held := names["00000000.log"]; held || len(names) != 2 || replica.segment != 1 {
+	if _, held := names["00000000.log"]; held || len(names) != 1 || replica.segment != 1 {
 		t.Fatalf("after the segment copy the replica's files are %d and its segment is %d", len(names), replica.segment)
 	}
 }

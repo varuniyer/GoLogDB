@@ -86,14 +86,7 @@ func (store *Store) compact() error {
 		store.files.Remove(temporary)
 		return err
 	}
-	// A failed write of the index file leaves indexed false and the compaction going.
-	indexed := store.useIndexFiles
-	if indexed {
-		err = writeIndexFile(store.files, store.directory, next, indexHeaderOf(&store.keys, newDeletedKeys(), store.sequence, written, chainedChecksum, store.sequence), &store.keys, offsets)
-		indexed = err == nil
-	}
 	if err = store.files.Rename(temporary, store.path(next)); err == nil {
-		indexed = indexed && publishIndexFile(store.files, store.directory, next) == nil
 		err = store.files.SyncDirectory(store.directory)
 	}
 	if err != nil {
@@ -110,9 +103,6 @@ func (store *Store) compact() error {
 	old, obsolete, obsoleteIndex := store.log, store.path(store.segment), indexPath(store.directory, store.segment)
 	store.log, store.segment, store.size, store.chainedChecksum, store.firstSequence = compacted, next, written, chainedChecksum, store.sequence
 	store.hasIndexFile, store.covered = false, 0
-	if indexed {
-		store.hasIndexFile, store.covered = true, written
-	}
 	store.notify()
 	store.reading.Unlock()
 	old.Close()

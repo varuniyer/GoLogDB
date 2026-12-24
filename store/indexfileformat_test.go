@@ -8,11 +8,9 @@ import (
 	"testing"
 )
 
-// randomIndex returns an index of keys with long shared prefixes, an empty key, and compressed and raw values, and the
-// offsets that writeIndex must write for them.
-func randomIndex(random *rand.Rand, count int) (*index, []int64) {
+// randomIndex returns an index of keys with long shared prefixes, an empty key, and compressed and raw values.
+func randomIndex(random *rand.Rand, count int) *index {
 	keys := newIndex()
-	var offsets []int64
 	next := int64(headerBytes + 1)
 	for i := range count {
 		key := fmt.Sprintf("%s%05d", []string{"alpha/", "alpha/beta/", "z"}[random.IntN(3)], random.IntN(100000))
@@ -23,10 +21,7 @@ func randomIndex(random *rand.Rand, count int) (*index, []int64) {
 		keys.set(key, next, length, 1+uint64(random.IntN(1000)), random.IntN(3) == 0)
 		next += int64(length) + 4 + int64(random.IntN(40))
 	}
-	for currentNode := keys.head.next[0]; currentNode != nil; currentNode = currentNode.next[0] {
-		offsets = append(offsets, currentNode.offset)
-	}
-	return &keys, offsets
+	return &keys
 }
 
 func readBack(t *testing.T, written []byte, segment uint32, accept func(indexHeader) bool) *loadedIndex {
@@ -43,14 +38,14 @@ func readBack(t *testing.T, written []byte, segment uint32, accept func(indexHea
 func TestIndexFileRoundTrip(t *testing.T) {
 	random := rand.New(rand.NewPCG(5, 6))
 	for _, count := range []int{0, 1, 2, 300, 20000} {
-		keys, _ := randomIndex(random, count)
+		keys := randomIndex(random, count)
 		deleted := newDeletedKeys()
 		deleted.keys.set("gone", 0, 0, 9, false)
 		deleted.queue = append(deleted.queue, deletion{"gone", 9})
 		deleted.minimum = 4
 		expectedHeader := indexHeaderOf(keys, deleted, 3, 1<<40, 0xabcdef, 5000)
 		var written bytes.Buffer
-		err := writeIndex(&written, 7, expectedHeader, keys, nil)
+		err := writeIndex(&written, 7, expectedHeader, keys)
 		if err != nil {
 			t.Fatalf("%d keys: writeIndex returned %v", count, err)
 		}
@@ -77,30 +72,6 @@ func TestIndexFileRoundTrip(t *testing.T) {
 		if readBack(t, written.Bytes(), 7, func(indexHeader) bool { return false }) != nil {
 			t.Errorf("%d keys: the file loaded although the cover was refused", count)
 		}
-	}
-}
-
-// TestIndexFileUsesGivenOffsets requires writeIndex to write the offsets that a caller passes in place of the nodes'.
-func TestIndexFileUsesGivenOffsets(t *testing.T) {
-	keys, offsets := randomIndex(rand.New(rand.NewPCG(1, 1)), 50)
-	moved := make([]int64, len(offsets))
-	for i, offset := range offsets {
-		moved[i] = offset + 1000
-	}
-	var written bytes.Buffer
-	if err := writeIndex(&written, 0, indexHeaderOf(keys, newDeletedKeys(), 0, 1<<40, 1, 1000), keys, moved); err != nil {
-		t.Fatal(err)
-	}
-	loaded := readBack(t, written.Bytes(), 0, func(indexHeader) bool { return true })
-	if loaded == nil {
-		t.Fatal("readIndex refused the file")
-	}
-	i := 0
-	for currentNode := loaded.keys.head.next[0]; currentNode != nil; currentNode = currentNode.next[0] {
-		if currentNode.offset != moved[i] {
-			t.Fatalf("key %d has the offset %d, and the caller gave %d", i, currentNode.offset, moved[i])
-		}
-		i++
 	}
 }
 

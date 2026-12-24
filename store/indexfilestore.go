@@ -79,13 +79,13 @@ func publishIndexFile(files fileSystem, directory string, segment uint32) error 
 
 // writeIndexFile writes an index file of a segment to its temporary name and syncs it.
 // The caller publishes it. A failure removes the temporary file.
-func writeIndexFile(files fileSystem, directory string, segment uint32, header indexHeader, keys *index, offsets []int64) error {
+func writeIndexFile(files fileSystem, directory string, segment uint32, header indexHeader, keys *index) error {
 	temporary := indexTemporary(directory, segment)
 	opened, err := files.OpenFile(temporary, os.O_CREATE|os.O_TRUNC|os.O_RDWR, 0o600)
 	if err != nil {
 		return err
 	}
-	err = writeIndex(opened, segment, header, keys, offsets)
+	err = writeIndex(opened, segment, header, keys)
 	if err == nil {
 		err = opened.Sync()
 	}
@@ -104,7 +104,7 @@ func (store *Store) replaceIndexFile() error {
 	if !store.logEndsAt(store.size, store.chainedChecksum, store.size) {
 		return nil
 	}
-	err := writeIndexFile(store.files, store.directory, store.segment, indexHeaderOf(&store.keys, store.deleted, store.firstSequence, store.size, store.chainedChecksum, store.sequence), &store.keys, nil)
+	err := writeIndexFile(store.files, store.directory, store.segment, indexHeaderOf(&store.keys, store.deleted, store.firstSequence, store.size, store.chainedChecksum, store.sequence), &store.keys)
 	if err == nil {
 		err = publishIndexFile(store.files, store.directory, store.segment)
 	}

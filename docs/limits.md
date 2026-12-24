@@ -4,7 +4,7 @@
 
 - The index holds every key in memory with its value's place, so memory grows with the number of keys and their lengths. Values stay on the disk.
 - `Open` reads the index file and the part of the segment after the position that the index file covers, so its time grows with the number of keys and with the segment's growth since the last index file. Without an index file it reads the whole segment, so its time grows with the segment's size. With 25-byte random keys and 16-byte values on 2 processors, an `Open` from an index file took 95 ms at 1 million keys and 0.52 s at 5 million, and an `Open` that replays the whole segment took 2.4 s and 24 s.
-- An index file takes about 28.5 bytes a key for 25-byte random keys. The store writes it while it holds the commit lock, as a compaction does, so commits wait for the write and the sync, which took 0.29 s at 1 million keys and 1.5 s at 5 million.
+- An index file takes about 28.5 bytes a key for 25-byte random keys. The store writes it while it holds the commit lock, so commits wait for the write and the sync, which took 0.29 s at 1 million keys and 1.5 s at 5 million.
 - Each commit costs two syncs of the file (see [Log Format and Replay](format.md)), whatever the number of changes it holds (see [Operations](operations.md)).
 - A compaction copies every live value, and commits wait until it ends. Reads run beside a compaction until it replaces the segment.
 - A read of a value is one positioned read of the file and one checksum, and one inflation for a compressed value. The store keeps each dictionary in memory after its first read.

@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"sort"
 	"strings"
 	"testing"
 )
@@ -272,7 +271,7 @@ func TestIndexFileOfAnotherLogFallsBackToReplay(t *testing.T) {
 			t.Errorf("the index file was used with a log cut to %d of %d bytes", end, len(log))
 		}
 	}
-	// A compaction makes segment 1 and its index file, and an index file of segment 0 beside it is left over.
+	// A compaction makes segment 1 and Close writes its index file, and an index file of segment 0 beside it is left over.
 	compacted := newMemoryFileSystem(first)
 	reopened, err := openOn(compacted, "d")
 	if err != nil {
@@ -415,62 +414,4 @@ func FuzzIndexFile(f *testing.F) {
 		held[name] = index
 		openedBothWays(t, held)
 	})
-}
-
-// TestReplicaWritesItsOwnIndexFile receives a primary's segment with AppendLog and a segment copy, and requires
-// each to leave an index file that equals a replay.
-func TestReplicaWritesItsOwnIndexFile(t *testing.T) {
-	primaryMemory := newMemoryFileSystem(nil)
-	primary, err := openOn(primaryMemory, "p")
-	if err != nil {
-		t.Fatal(err)
-	}
-	replicaMemory := newMemoryFileSystem(nil)
-	replica, err := openOn(replicaMemory, "f")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for i := range 20 {
-		putKeys(t, primary, fmt.Sprintf("key%02d", i))
-		deleteKeys(t, primary, fmt.Sprintf("key%02d", i/2))
-		chunk := primaryMemory.volatile()["00000000.log"]
-		if err := replica.AppendLog(chunk[replica.size:]); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := replica.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if !openedBothWays(t, replicaMemory.volatile()) {
-		t.Error("the replica's close left no index file")
-	}
-	if err := primary.Compact(); err != nil {
-		t.Fatal(err)
-	}
-	reopened, err := openOn(newMemoryFileSystem(replicaMemory.volatile()), "f")
-	if err != nil {
-		t.Fatal(err)
-	}
-	segmentCopy, err := reopened.BeginSegmentCopy(1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := segmentCopy.Append(primaryMemory.volatile()["00000001.log"]); err != nil {
-		t.Fatal(err)
-	}
-	if err := segmentCopy.Finish(); err != nil {
-		t.Fatal(err)
-	}
-	files := reopened.files.(*memoryFileSystem).volatile()
-	names := make([]string, 0, len(files))
-	for name := range files {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	if !slices.Equal(names, []string{"00000001" + indexFileSuffix, "00000001.log"}) {
-		t.Fatalf("the segment copy left %v", names)
-	}
-	if !openedBothWays(t, files) {
-		t.Error("the segment copy's index file was not used")
-	}
 }

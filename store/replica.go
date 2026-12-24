@@ -144,14 +144,8 @@ func (segmentCopy *SegmentCopy) Finish() error {
 		return store.failed
 	}
 	err := segmentCopy.file.Sync()
-	indexed := err == nil && store.useIndexFiles
-	if indexed {
-		err = writeIndexFile(store.files, store.directory, segmentCopy.segment, indexHeaderOf(&segmentCopy.keys, segmentCopy.deleted, segmentCopy.firstSequence, segmentCopy.size, segmentCopy.chainedChecksum, segmentCopy.sequence), &segmentCopy.keys, nil)
-		indexed, err = err == nil, nil
-	}
 	if err == nil {
 		if err = store.files.Rename(segmentCopy.temporary, store.path(segmentCopy.segment)); err == nil {
-			indexed = indexed && publishIndexFile(store.files, store.directory, segmentCopy.segment) == nil
 			err = store.files.SyncDirectory(store.directory)
 		}
 	}
@@ -164,9 +158,6 @@ func (segmentCopy *SegmentCopy) Finish() error {
 	old, obsolete, obsoleteIndex := store.log, store.path(store.segment), indexPath(store.directory, store.segment)
 	store.log, store.keys, store.deleted, store.segment, store.size, store.chainedChecksum, store.sequence = segmentCopy.file, segmentCopy.keys, segmentCopy.deleted, segmentCopy.segment, segmentCopy.size, segmentCopy.chainedChecksum, segmentCopy.sequence
 	store.firstSequence, store.hasIndexFile, store.covered = segmentCopy.firstSequence, false, 0
-	if indexed {
-		store.hasIndexFile, store.covered = true, segmentCopy.size
-	}
 	store.dictionaries.Clear()
 	store.notify()
 	store.reading.Unlock()

@@ -89,4 +89,4 @@ Two primaries can run at once. A primary that stays up after an operator promote
 
 ## The Primary's Compaction
 
-A compaction of the primary writes a new segment. The replica then streams that segment from its first byte into a temporary file, syncs it, renames it over the old segment's name, and swaps its index for the one that it built beside the old index. Reads continue on the old segment until the swap. The replica takes a new segment only after it holds a marker at the end of what it received, and its segment changes only through the primary's compactions.
+A compaction of the primary writes a new segment. The replica then streams that segment from its first byte into a temporary file, syncs it, renames it over the old segment's name, and swaps its in-memory index for the one that it built beside the old one. Reads continue on the old segment until the swap. The replica takes a new segment only after it holds a marker at the end of what it received, and its segment changes only through the primary's compactions.
