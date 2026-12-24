@@ -1,6 +1,7 @@
 package store
 
 import (
+	"fmt"
 	"maps"
 	"math/bits"
 	"math/rand/v2"
@@ -76,11 +77,13 @@ const (
 	acknowledgeAtCommit
 )
 
-// A simulatedReplica is a replica store on a disk of its own.
+// A simulatedReplica is a replica store on a disk of its own, with the copy of a checkpoint that it receives.
 type simulatedReplica struct {
-	memory   *memoryFileSystem
-	store    *Store
-	identity ReplicaIdentity
+	memory         *memoryFileSystem
+	store          *Store
+	identity       ReplicaIdentity
+	retention      *Retention
+	checkpointCopy *CheckpointCopy
 }
 
 // A replicatedCommit is a commit that changed the primary's store. It holds the commit's sequence number, the model
@@ -209,11 +212,29 @@ func (synchronousRun *run) advanceClock() {
 	synchronousRun.record()
 }
 
-// stepReplica lets a replica take one chunk of the primary's log.
+// stepReplica lets a replica take one chunk of the primary's log, or one chunk of a checkpoint.
 func (synchronousRun *run) stepReplica(replica *simulatedReplica) {
 	n := synchronousRun.chunks
 	synchronousRun.chunks++
 	if synchronousRun.schedule.chunk(n) == isLost {
+		return
+	}
+	if replica.checkpointCopy != nil {
+		part, err := replica.retention.ReadCheckpoint(replica.checkpointCopy.Size(), 400)
+		if err != nil {
+			synchronousRun.t.Fatal(err)
+		}
+		if err := replica.checkpointCopy.Append(part.Data); err != nil {
+			synchronousRun.t.Fatal(err)
+		}
+		if replica.checkpointCopy.Size() >= part.Size {
+			if err := replica.checkpointCopy.Finish(); err != nil {
+				synchronousRun.t.Fatal(err)
+			}
+			replica.retention.Release()
+			replica.checkpointCopy = nil
+			synchronousRun.reportStored(replica)
+		}
 		return
 	}
 	position, err := replica.store.LogPosition()
@@ -227,6 +248,13 @@ func (synchronousRun *run) stepReplica(replica *simulatedReplica) {
 	switch read.State {
 	case LogDiverged:
 		synchronousRun.t.Fatal("a replica's log diverged from the primary's")
+	case LogTrimmed:
+		var err error
+		if replica.checkpointCopy, err = replica.store.BeginCheckpointCopy(); err != nil {
+			synchronousRun.t.Fatal(err)
+		}
+		replica.retention = synchronousRun.primary.Retain()
+		return
 	}
 	if read.AtEnd(position.Segment) {
 		return
@@ -238,7 +266,6 @@ func (synchronousRun *run) stepReplica(replica *simulatedReplica) {
 		synchronousRun.t.Fatal(err)
 	}
 	synchronousRun.reportStored(replica)
-	return
 }
 
 // reportStored reports the sequence number of the replica's stored log, which a rule that reports elsewhere skips.
@@ -487,4 +514,30 @@ func TestPromotingOneFixedReplicaOfTwoLosesAcknowledgedWrites(t *testing.T) {
 		t.Fatal("promoting a single replica of two with N equal to 1 kept every acknowledged write, so the schedules cannot show why the selection rule takes F - N + 1 replicas")
 	}
 	t.Logf("%d event states lost an acknowledged write when one replica of two was promoted alone.", lost)
+}
+
+// TestACheckpointCopyAcknowledgesNothingBeforeItFinishes requires that, while a replica receives a copy of a
+// checkpoint, its reports stay at the sequence number of its stored log.
+func TestACheckpointCopyAcknowledgesNothingBeforeItFinishes(t *testing.T) {
+	synchronousRun := newRun(t, 1, 1, reportAfterAppend, schedules(1)[0], func(memory *memoryFileSystem) fileSystem { return memory })
+	synchronousRun.primary.options.LogRetainBytes = 0
+	replica := synchronousRun.replicas[0]
+	// The replica takes no chunk while the primary commits and trims the log that the replica needs.
+	for i := range 30 {
+		commitStep(synchronousRun.primary, step{changes: []change{{key: fmt.Sprint("k", i%5), value: make([]byte, 100)}}})
+	}
+	if err := synchronousRun.primary.Checkpoint(); err != nil {
+		t.Fatal(err)
+	}
+	synchronousRun.advance([]step{{name: "commit", changes: []change{{key: "after", value: []byte("x")}}}})
+	for round := 0; round < 200 && replica.store.segment == 0; round++ {
+		synchronousRun.stepReplica(replica)
+		synchronousRun.advanceClock()
+		if synchronousRun.commits[len(synchronousRun.commits)-1].acknowledged && replica.store.segment == 0 {
+			t.Fatalf("the last commit was acknowledged at round %d while the replica held the old log", round)
+		}
+	}
+	if replica.store.segment == 0 {
+		t.Fatal("the replica never finished the copy of the checkpoint")
+	}
 }

@@ -138,6 +138,46 @@ func TestAReplicaReplicatesACheckpointOfItsPrimary(t *testing.T) {
 	}
 }
 
+// TestAReplicaCopiesACheckpoint starts a replica after its primary trimmed the log, once for an empty directory
+// and once for a replica that fell behind, so it copies the primary's checkpoint and then follows the log.
+func TestAReplicaCopiesACheckpoint(t *testing.T) {
+	opened, err := store.Open(t.TempDir(), store.Options{CacheBytes: 1 << 20, CheckpointBytes: 1 << 30})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { opened.Close() })
+	server, address := serveStore(t, opened, nil, keepLimits)
+	admitReplicas(t, server)
+	client := newProject(t, address, nil, "one")
+	trim := func(round int) {
+		// Values of several stream replies make the checkpoint's image take several reads.
+		for i := range 8 {
+			client.must(t, statusOK, putRequest(fmt.Sprint("big", i), strings.Repeat(fmt.Sprint(round), 1<<20+i)))
+		}
+		if err := opened.Checkpoint(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	trim(0)
+	directory := t.TempDir()
+	for round := 1; round <= 2; round++ {
+		running := startReplica(t, directory, address, "")
+		last := client.must(t, statusOK, putRequest("after", fmt.Sprint(round))).uint64()
+		running.waitFor(t, last)
+		reader := login(t, running.address, nil, "one", "one password")
+		if value, _, _ := reader.get(t, "big7"); value != strings.Repeat(fmt.Sprint(round-1), 1<<20+7) {
+			t.Fatalf("round %d: the replica reads %d bytes", round, len(value))
+		}
+		if position, _ := running.store.LogPosition(); position.Segment != uint32(round) {
+			t.Fatalf("round %d: the replica is at segment %d", round, position.Segment)
+		}
+		running.stop()
+		<-running.ended
+		running.store.Close()
+		trim(round)
+	}
+}
+
 func TestAReplicaLoadsTheCredentialsThatItsPrimaryChanges(t *testing.T) {
 	_, address := startPrimary(t, nil, keepLimits)
 	admin := login(t, address, nil, adminName, adminPassword)

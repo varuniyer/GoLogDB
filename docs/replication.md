@@ -6,7 +6,7 @@ A replica is a server that holds a copy of another server's store, which is the 
 
 A replica appends the primary's records to its own segments byte for byte, and it verifies every record's length and chained checksum before it writes (see [Log Format and Replay](format.md)). It receives a commit only after the primary acknowledged it, so each state that a replica serves is a state that the primary held after a commit.
 
-The replica logs how far it lags the primary once a minute. It reconnects after a lost connection, after 1 second at first and then after at most 30 seconds, and it stops with an error when its log diverged from the primary's, when the primary's segment is older than its own, or when the primary trimmed the log that it needs.
+The replica logs how far it lags the primary once a minute. It reconnects after a lost connection, after 1 second at first and then after at most 30 seconds, and it stops with an error when its log diverged from the primary's or the primary's segment is older than its own.
 
 ## Command Lines
 
@@ -28,7 +28,7 @@ The replica connects over TLS and checks the primary's certificate against the h
 
 ## What the Stream Exposes
 
-The stream holds the whole log, so a holder of the replication password reads every project's keys, values, and password hashes. The TLS connection keeps the stream from other readers of the network.
+The stream holds the last checkpoint and the log after it, so a holder of the replication password reads every project's keys, values, and password hashes. The TLS connection keeps the stream from other readers of the network.
 
 ## Synchronous Mode
 
@@ -57,9 +57,11 @@ An operator who prefers availability restarts the primary without `-synchronous-
 
 With F replicas, the replica with the highest sequence number among any F - N + 1 of them holds every acknowledged write. With F equal to N, any one replica holds them. With 2 replicas and N equal to 1, the operator reads both replicas' sequence numbers and promotes the higher one. The operator stops the old primary before promoting, and builds it again as a replica on an empty directory.
 
-### Restarts
+### Restarts and Checkpoint Copies
 
 A replica that restarts leaves the count when its connection ends, and it counts again after it caught up, so writes get status 10 meanwhile when it is the only replica. The writes that the primary acknowledged before a restart are on the replicas already.
+
+A replica that copies a checkpoint reports the sequence number of its old log until the copy finishes, so each write that arrives meanwhile waits for it. Writes get status 11 when the copy and the catch-up after it take longer than `-synchronous-timeout`. The copy transfers the tree and the value files and then writes and syncs them, and until the copy finishes the disk holds the old store, the copy, and the value files that the replica writes out of the copy.
 
 ## The Role File
 
@@ -88,3 +90,5 @@ Two primaries can run at once. A primary that stays up after an operator promote
 ## Segments and Checkpoints
 
 A replica appends the primary's records to segments with the primary's numbers. When the primary starts a segment, the replica starts it too and writes a checkpoint of its own from the changes before it.
+
+The primary keeps every segment that a connected replica has still to read. A replica that was away can ask for a segment that the primary has trimmed. It then copies the primary's last checkpoint into a temporary file, writes the value files out of it, syncs them, truncates the temporary file to the tree, syncs it, renames it over its tree, removes its older segments, and reads the log from the checkpoint's segment on. Reads continue on the old state until the swap. A crash during the copy leaves the old state.

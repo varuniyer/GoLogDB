@@ -313,7 +313,36 @@ func (replica *replica) connect(ctx context.Context) error {
 			return fatalError{fmt.Errorf("the replica holds %d bytes of segment %d at sequence %d, and the primary's segment %d holds %d bytes at sequence %d, which differ from a continuation of the replica's log",
 				position.Size, position.Segment, position.Sequence, received.segment, received.size, received.sequence)}
 		case store.LogTrimmed:
-			return fatalError{fmt.Errorf("the primary trimmed segment %d, which the replica needs", position.Segment)}
+			checkpointCopy, err := replica.store.BeginCheckpointCopy()
+			if err != nil {
+				return fatalError{err}
+			}
+			for ctx.Err() == nil {
+				received, err := replica.ask(call, checkpointSegment, uint64(checkpointCopy.Size()), nil)
+				if err == nil && (received.state != store.LogData || len(received.data) == 0) {
+					err = fatalError{fmt.Errorf("the primary answered state %d with %d bytes before the end of its checkpoint", received.state, len(received.data))}
+				}
+				if err == nil {
+					if err = checkpointCopy.Append(received.data); err != nil {
+						err = fatalError{err}
+					}
+				}
+				if err != nil {
+					checkpointCopy.Abort()
+					return err
+				}
+				if uint64(checkpointCopy.Size()) >= received.size {
+					if err := checkpointCopy.Finish(); err != nil {
+						return fatalError{err}
+					}
+					if err := replica.server.reloadCredentials(); err != nil {
+						return err
+					}
+					break
+				}
+			}
+			// The context's end leaves a partial copy, which Abort removes. A finished copy stays.
+			checkpointCopy.Abort()
 		default:
 			if (store.LogRead{Segment: received.segment, Data: received.data}).AtEnd(position.Segment) {
 				continue
@@ -344,6 +373,7 @@ func (replica *replica) ask(call func([]byte, uint32) ([]byte, error), segment u
 	body := streamRequest(segment, offset, tail)
 	var stored uint64
 	if replica.synchronous {
+		// The stored log stays as it was until a copy of a checkpoint finishes, so a copy's offsets claim nothing.
 		position, err := replica.store.LogPosition()
 		if err != nil {
 			return answer{}, fatalError{err}

@@ -17,6 +17,12 @@ const replicationPassword = "the replication password"
 func startPrimary(t *testing.T, encryption *tls.Config, adjust func(*limits)) (runningServer *server, address string) {
 	t.Helper()
 	runningServer, address = startServer(t, encryption, adjust)
+	admitReplicas(t, runningServer)
+	return runningServer, address
+}
+
+func admitReplicas(t *testing.T, runningServer *server) {
+	t.Helper()
 	hash, err := hashPassword(replicationPassword)
 	if err != nil {
 		t.Fatal(err)
@@ -28,7 +34,6 @@ func startPrimary(t *testing.T, encryption *tls.Config, adjust func(*limits)) (r
 	if err := runningServer.admitReplication(check, []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")}); err != nil {
 		t.Fatal(err)
 	}
-	return runningServer, address
 }
 
 // streamed sends a stream request and returns the reply's fields.

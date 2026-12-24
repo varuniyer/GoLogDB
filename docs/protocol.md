@@ -201,15 +201,17 @@ A replica sends this operation (see [Credentials](credentials.md) and [Replicati
 
 | Field | Content |
 | --- | --- |
-| 4 bytes | the segment's number |
-| 8 bytes | the offset in that segment |
-| bytes | the last 12 bytes of the segment before the offset, or zero bytes at offset 0 |
+| 4 bytes | the segment's number, or 4,294,967,295 for a checkpoint |
+| 8 bytes | the offset in that segment, or in the checkpoint's image |
+| bytes | the last 12 bytes of the segment before the offset, or zero bytes at offset 0 and for a checkpoint |
 
 The OK reply holds a state in 1 byte, a segment number in 4 bytes, a size in 8 bytes, a sequence number in 8 bytes, and the data as bytes. The states are 0, data, 1, trimmed log, and 2, diverged.
 
 - State 0 carries whole records of the named segment that start at the offset and end at or before the size, which is that segment's committed size, and the sequence number is the primary's last. A request at the end of an earlier segment gets the records from offset 0 of the next one. The reply's data is empty when the offset equals the size of the current segment after the wait.
-- State 1 answers a request for a segment that the primary's log has trimmed. Its data field is empty.
+- State 1 answers a request for a segment that the primary's log has trimmed. Its data field is empty, and the replica then requests a checkpoint.
 - State 2 answers a request for a segment after the current one, an offset past the segment's size or from 1 to 11, a tail at offset 0, a tail other than 12 bytes at a positive offset, or a tail that differs from the primary's bytes before the offset. Its data field is empty.
+
+A request for a checkpoint gets state 0 and a part of the checkpoint's image from the offset. The image is the pages of the tree that the checkpoint covers, followed by the value files that it names in the order of its meta data. The segment is the one that follows the checkpoint, the size is the image's size, and the sequence number is the checkpoint's. A request at offset 0 takes the last checkpoint, and the later requests of the connection continue that one. The primary keeps that checkpoint's pages, its value files, and the log after it until the connection ends or requests the log. The reply is Failed for an offset past the image's size.
 
 The server holds a request for the log that would carry an empty data field for at most 5 seconds, and it answers at once when a commit or a new segment arrives.
 
