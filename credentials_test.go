@@ -64,7 +64,7 @@ func TestCredentialsChangeWhileTheServerRuns(t *testing.T) {
 	}
 	one = login(t, address, nil, "one", "second")
 	if value, _, _ := one.get(t, "k"); value != "kept" {
-		t.Fatalf("after the segment copy k holds %q", value)
+		t.Fatalf("after the password change k holds %q", value)
 	}
 	if frameFields := admin.must(t, statusOK, []byte{operationListCredentials}); frameFields.uint32() != 2 || string(frameFields.bytes()) != "one" || string(frameFields.bytes()) != "two" || len(frameFields.rest) != 0 {
 		t.Fatal("the list holds other names than one and two")
@@ -178,21 +178,27 @@ func (connection remoteConnection) SetWriteDeadline(time.Time) error { return ni
 // TestAnUnknownNameCostsAWrongPasswordsTime compares the median times of failed logins. A server that
 // skipped the key derivation for an unknown name would answer it in a fraction of the other's time.
 func TestAnUnknownNameCostsAWrongPasswordsTime(t *testing.T) {
+	// The test uses enough iterations that the derivation sets each login's time.
+	defer func(lowered int) { hashIterations = lowered }(hashIterations)
+	hashIterations = 300_000
 	_, address := startServer(t, nil, keepLimits)
 	newProject(t, address, nil, "known")
-	median := func(name string) time.Duration {
-		var times []time.Duration
-		for i := range 41 {
+	times := map[string][]time.Duration{}
+	// Each round logs in once under each name, so a change in the machine's load reaches all three alike.
+	for i := range 41 {
+		for _, name := range []string{"known", "unknown", adminName} {
 			client := connect(t, address, nil)
 			start := time.Now()
 			if reply, err := client.call(helloFrame(name, fmt.Sprint("wrong", i))); err != nil || !bytes.Equal(reply, []byte{statusAuthenticationFailed}) {
 				t.Fatalf("the login answers %q, %v", reply, err)
 			}
-			times = append(times, time.Since(start))
+			times[name] = append(times[name], time.Since(start))
 			client.socket.Close()
 		}
-		slices.Sort(times)
-		return times[20]
+	}
+	median := func(name string) time.Duration {
+		slices.Sort(times[name])
+		return times[name][20]
 	}
 	known, unknown, administrative := median("known"), median("unknown"), median(adminName)
 	t.Logf("A wrong password takes %v for a project, %v for an unknown name, and %v for the administrative name.", known, unknown, administrative)
