@@ -21,7 +21,7 @@ func withDeletedKeysCap(t *testing.T, limit int) {
 // heldDeletions returns the sequence number of each key in the table and its minimum accepted sequence.
 func heldDeletions(deletedKeySet *deletedKeys) (held map[string]uint64, minimum uint64) {
 	held = map[string]uint64{}
-	for currentNode := deletedKeySet.keys.head.next[0]; currentNode != nil; currentNode = currentNode.next[0] {
+	for currentNode := range deletedKeySet.keys.within("", "", false) {
 		held[currentNode.key] = currentNode.version
 	}
 	return held, deletedKeySet.minimum

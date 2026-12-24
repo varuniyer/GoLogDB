@@ -34,7 +34,7 @@ func TestIndexMatchesMap(t *testing.T) {
 		}
 	}
 	var listed []string
-	for currentNode := keys.head.next[0]; currentNode != nil; currentNode = currentNode.next[0] {
+	for currentNode := range keys.within("", "", false) {
 		listed = append(listed, currentNode.key)
 	}
 	expected := make([]string, 0, len(model))

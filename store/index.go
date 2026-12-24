@@ -5,8 +5,6 @@ import (
 	"math/rand/v2"
 )
 
-const skipListLevels = 20
-
 // An item is what the store holds under a key. Its stored value is length bytes at offset in the log.
 type item struct {
 	offset       int64
@@ -15,33 +13,149 @@ type item struct {
 	version      uint64
 }
 
-// A node is one key of the index. previous is the node before it in key order, which is the head for the first key.
-type node struct {
+// An indexNode is one key of an index, in a treap.
+type indexNode struct {
 	key string
 	item
-	next     []*node
-	previous *node
+	left, right *indexNode
+	priority    uint32
 }
 
-// An index is a skip list of the store's keys in order, and count is the number of keys.
-type index struct {
-	head  *node
-	count int
-}
+// An index is an ordered map in memory, a treap.
+type index struct{ root *indexNode }
 
-func newIndex() *index { return &index{head: &node{next: make([]*node, skipListLevels)}} }
+func newIndex() *index { return &index{} }
 
-// nodesBefore returns, for each level, the last node whose key sorts before key.
-func (index *index) nodesBefore(key string) [skipListLevels]*node {
-	var previousNodes [skipListLevels]*node
-	currentNode := index.head
-	for level := skipListLevels - 1; level >= 0; level-- {
-		for currentNode.next[level] != nil && currentNode.next[level].key < key {
-			currentNode = currentNode.next[level]
+func (keys *index) find(key string) (*indexNode, bool) {
+	for node := keys.root; node != nil; {
+		switch {
+		case key < node.key:
+			node = node.left
+		case key > node.key:
+			node = node.right
+		default:
+			return node, true
 		}
-		previousNodes[level] = currentNode
 	}
-	return previousNodes
+	return nil, false
+}
+
+func (keys *index) set(key string, held item) { keys.root = insertBelow(keys.root, key, held) }
+
+func insertBelow(node *indexNode, key string, held item) *indexNode {
+	if node == nil {
+		return &indexNode{key: key, item: held, priority: rand.Uint32()}
+	}
+	switch {
+	case key < node.key:
+		if node.left = insertBelow(node.left, key, held); node.left.priority > node.priority {
+			rotated := node.left
+			node.left, rotated.right = rotated.right, node
+			return rotated
+		}
+	case key > node.key:
+		if node.right = insertBelow(node.right, key, held); node.right.priority > node.priority {
+			rotated := node.right
+			node.right, rotated.left = rotated.left, node
+			return rotated
+		}
+	default:
+		node.item = held
+	}
+	return node
+}
+
+func (keys *index) remove(key string) {
+	if _, ok := keys.find(key); ok {
+		keys.root = subtreeWithout(keys.root, key)
+	}
+}
+
+// subtreeWithout returns the subtree at node, which holds key, without it.
+func subtreeWithout(node *indexNode, key string) *indexNode {
+	if node.key == key {
+		return join(node.left, node.right)
+	}
+	if key < node.key {
+		node.left = subtreeWithout(node.left, key)
+	} else {
+		node.right = subtreeWithout(node.right, key)
+	}
+	return node
+}
+
+// join returns one treap of two, where every key of left sorts before every key of right.
+func join(left, right *indexNode) *indexNode {
+	switch {
+	case left == nil:
+		return right
+	case right == nil:
+		return left
+	case left.priority > right.priority:
+		left.right = join(left.right, right)
+		return left
+	}
+	right.left = join(left, right.left)
+	return right
+}
+
+// A cursor steps through the keys of an index in key order or in reverse. path holds the nodes that are
+// still to come, the next one last.
+type cursor struct {
+	path    []*indexNode
+	reverse bool
+}
+
+// openCursor starts at the first key from low on, or with reverse at the last key, which lies before high when
+// bounded is set.
+func (keys *index) openCursor(low, high string, bounded, reverse bool) *cursor {
+	keyCursor := &cursor{reverse: reverse}
+	for node := keys.root; node != nil; {
+		switch {
+		case !reverse && node.key >= low:
+			keyCursor.path, node = append(keyCursor.path, node), node.left
+		case !reverse:
+			node = node.right
+		case !bounded || node.key < high:
+			keyCursor.path, node = append(keyCursor.path, node), node.right
+		default:
+			node = node.left
+		}
+	}
+	return keyCursor
+}
+
+func (keyCursor *cursor) peek() *indexNode {
+	if len(keyCursor.path) == 0 {
+		return nil
+	}
+	return keyCursor.path[len(keyCursor.path)-1]
+}
+
+func (keyCursor *cursor) advance() {
+	node := keyCursor.peek()
+	keyCursor.path = keyCursor.path[:len(keyCursor.path)-1]
+	if keyCursor.reverse {
+		for node = node.left; node != nil; node = node.right {
+			keyCursor.path = append(keyCursor.path, node)
+		}
+		return
+	}
+	for node = node.right; node != nil; node = node.left {
+		keyCursor.path = append(keyCursor.path, node)
+	}
+}
+
+// within yields the nodes of the keys from low up to high, which bounds them only when bounded is set.
+func (keys *index) within(low, high string, bounded bool) iter.Seq[*indexNode] {
+	return func(yield func(*indexNode) bool) {
+		for keyCursor := keys.openCursor(low, high, bounded, false); ; keyCursor.advance() {
+			node := keyCursor.peek()
+			if node == nil || bounded && node.key >= high || !yield(node) {
+				return
+			}
+		}
+	}
 }
 
 // prefixEnd returns the key that ends the keys with a prefix, which is the prefix without its trailing
@@ -56,61 +170,4 @@ func prefixEnd(prefix string) (end string, bounded bool) {
 		return bound[:len(bound)-1] + string([]byte{bound[len(bound)-1] + 1}), true
 	}
 	return "", false
-}
-
-// within yields the nodes of the keys from low up to high, which bounds them only when bounded is set.
-func (index *index) within(low, high string, bounded bool) iter.Seq[*node] {
-	return func(yield func(*node) bool) {
-		for currentNode := index.atOrAfter(low); currentNode != nil && (!bounded || currentNode.key < high) && yield(currentNode); currentNode = currentNode.next[0] {
-		}
-	}
-}
-
-// atOrAfter returns the first node whose key is key or sorts after it.
-func (index *index) atOrAfter(key string) *node { return index.nodesBefore(key)[0].next[0] }
-
-func (index *index) find(key string) (*node, bool) {
-	found := index.atOrAfter(key)
-	return found, found != nil && found.key == key
-}
-
-func (index *index) set(key string, held item) {
-	previousNodes := index.nodesBefore(key)
-	if found := previousNodes[0].next[0]; found != nil && found.key == key {
-		found.item = held
-		return
-	}
-	added := index.newNode(key, held, previousNodes[0])
-	for level := range added.next {
-		added.next[level] = previousNodes[level].next[level]
-		previousNodes[level].next[level] = added
-	}
-	if added.next[0] != nil {
-		added.next[0].previous = added
-	}
-}
-
-// newNode returns a node of a random height for a key that sorts after previous, and counts the node in the index.
-func (index *index) newNode(key string, held item, previous *node) *node {
-	height := 1
-	for height < skipListLevels && rand.Uint32()&3 == 0 {
-		height++
-	}
-	index.count++
-	return &node{key: key, item: held, next: make([]*node, height), previous: previous}
-}
-
-func (index *index) remove(key string) {
-	previousNodes := index.nodesBefore(key)
-	found := previousNodes[0].next[0]
-	if found == nil || found.key != key {
-		return
-	}
-	for level := range found.next {
-		previousNodes[level].next[level] = found.next[level]
-	}
-	if found.next[0] != nil {
-		found.next[0].previous = previousNodes[0]
-	}
-	index.count--
 }

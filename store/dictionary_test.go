@@ -100,7 +100,7 @@ func TestACommitUsesTheHighestDictionaryOfTheCommitsBeforeIt(t *testing.T) {
 	}
 }
 
-func (keyIndex *index) mustFind(key string) *node {
+func (keyIndex *index) mustFind(key string) *indexNode {
 	found, _ := keyIndex.find(key)
 	return found
 }

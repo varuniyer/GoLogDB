@@ -27,26 +27,17 @@ func (store *Store) find(key string) (item, bool) { return store.current().find(
 // order or in reverse.
 func (state snapshot) ascend(low, high string, bounded, reverse bool) iter.Seq2[string, item] {
 	return func(yield func(string, item) bool) {
-		keys := state.keys
 		if !reverse {
-			for currentNode := range keys.within(low, high, bounded) {
-				if !yield(currentNode.key, currentNode.item) {
+			for node := range state.keys.within(low, high, bounded) {
+				if !yield(node.key, node.item) {
 					return
 				}
 			}
 			return
 		}
-		currentNode := keys.head
-		if bounded {
-			currentNode = keys.nodesBefore(high)[0]
-		}
-		for level := skipListLevels - 1; level >= 0 && !bounded; level-- {
-			for currentNode.next[level] != nil {
-				currentNode = currentNode.next[level]
-			}
-		}
-		for ; currentNode != keys.head && currentNode.key >= low; currentNode = currentNode.previous {
-			if !yield(currentNode.key, currentNode.item) {
+		for keyCursor := state.keys.openCursor(low, high, bounded, true); ; keyCursor.advance() {
+			node := keyCursor.peek()
+			if node == nil || node.key < low || !yield(node.key, node.item) {
 				return
 			}
 		}
