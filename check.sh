@@ -46,7 +46,7 @@ fuzz() {
 
 python_client() {
     go build -o "$work/gologdb" .
-    clients/python/fetch-python.sh "$work/python"
+    go run ./clients/python/fetch-python "$work/python"
     "$work/python/bin/python3" -m venv "$work/environment"
     "$work/environment/bin/pip" install --quiet ./clients/python
     (cd clients/python && GOLOGDB_BINARY="$work/gologdb" "$work/environment/bin/python" -m unittest --verbose test_gologdb test_read_set test_synchronous)
