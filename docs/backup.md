@@ -2,7 +2,7 @@
 
 ## What a Backup Is
 
-A backup is a directory that holds the tree of the source's last checkpoint, the value files that it names, and the log after it, through the last marker of each segment. `Backup` takes a shared `flock` on `data.btree` while it reads. The server's checkpoints then append to the tree and keep its free pages, the value files that they drop, and the whole log, so a backup reads a consistent state while a server has the store open. It opens the files read-only and leaves the directory lock to the server (see [Log Format and Replay](format.md)).
+A backup is a directory that holds the tree of the source's last checkpoint, the value files that it names, and the log after it, through the last marker of each segment. `Backup` takes a shared `flock` on `data.btree` while it reads. The server's checkpoints then append to the tree and keep its free pages, the value files that they drop, and the whole log, so a backup reads a consistent state while a server has the store open. It opens the files read-only and leaves the directory lock to the server (see [File Formats and Recovery](format.md)).
 
 A backup holds every commit that the store acknowledged before `Backup` read the size of the last segment (see [Commits](format.md#commits)) and can hold one more, a commit whose marker the page cache holds and that the store is still waiting to acknowledge. A power cut at that moment could leave the same state (see [Durability](durability.md)). A commit that the server answered with an error and logged as `A commit failed` is part of a backup when its marker reached the page cache.
 
@@ -29,7 +29,7 @@ The bytes and the SHA-256 cover the tree followed by the value files, in the ord
 
 ## Restore
 
-A restore is a copy of the backup's files, with their names unchanged, into an empty directory that becomes a server's `-data-directory` directory. The server verifies each page and record that it reads (see [Log Format and Replay](format.md)). A server that opens the backup directory itself changes the backup, so the restore copies first. The project credentials return with the data. The administrative password hash file and the TLS files lie outside the store, so each needs a backup of its own.
+A restore is a copy of the backup's files, with their names unchanged, into an empty directory that becomes a server's `-data-directory` directory. The server verifies each page and record that it reads (see [File Formats and Recovery](format.md)). A server that opens the backup directory itself changes the backup, so the restore copies first. The project credentials return with the data. The administrative password hash file and the TLS files lie outside the store, so each needs a backup of its own.
 
 ## What a Backup Contains
 

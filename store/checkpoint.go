@@ -426,3 +426,39 @@ func (store *Store) Checkpoint() error {
 	}
 	return store.merge()
 }
+
+func (store *Store) due(times int) bool {
+	store.reading.RLock()
+	defer store.reading.RUnlock()
+	return store.delta.bytes >= times*store.options.CheckpointBytes
+}
+
+func (store *Store) finishCheckpoint() {
+	err := store.merge()
+	store.writing.Lock()
+	store.checkpointError = err
+	store.writing.Unlock()
+	store.checkpointing.Unlock()
+}
+
+// CheckpointIfDue starts a checkpoint beside the caller when one is due and returns the error of an earlier one.
+func (store *Store) CheckpointIfDue() error {
+	store.writing.Lock()
+	defer store.writing.Unlock()
+	err := store.checkpointError
+	store.checkpointError = nil
+	if store.failed != nil {
+		return store.failed
+	}
+	if !store.due(1) && store.size < int64(store.options.CheckpointBytes) || !store.checkpointing.TryLock() {
+		return err
+	}
+	if store.frozen == nil {
+		if failed := store.rotate(store.segment + 1); failed != nil {
+			store.checkpointing.Unlock()
+			return errors.Join(err, failed)
+		}
+	}
+	go store.finishCheckpoint()
+	return err
+}

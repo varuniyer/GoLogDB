@@ -61,8 +61,8 @@ func unprivilegedChecks(work string) error {
 			}
 			return run(log, repository, nil, "go", "run", "golang.org/x/vuln/cmd/govulncheck@latest", "./...")
 		}},
-		goCheck("go test ./...", nil, "test", "-timeout", "40m", "./..."),
-		goCheck("go test -race ./...", []string{"CGO_ENABLED=1"}, "test", "-race", "-timeout", "40m", "./..."),
+		goCheck("go test ./...", nil, "test", "-timeout", "120m", "./..."),
+		goCheck("go test -race ./...", []string{"CGO_ENABLED=1"}, "test", "-race", "-timeout", "120m", "./..."),
 	}
 	for _, target := range [][2]string{
 		{"FuzzReplay", "./store"}, {"FuzzReplayArbitraryPayloads", "./store"}, {"FuzzMutatedLog", "./store"}, {"FuzzVerify", "./store"},

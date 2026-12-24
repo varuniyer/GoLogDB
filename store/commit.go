@@ -68,6 +68,11 @@ func (transaction *Transaction) Delete(key []byte) {
 // Update runs write and commits its changes as one record that starts at the next sequence number. The
 // record and its marker are synced when Update returns nil. An error from write commits nothing.
 func (store *Store) Update(write func(*Transaction) error) (err error) {
+	if store.due(2) {
+		if err := store.Checkpoint(); err != nil {
+			return err
+		}
+	}
 	store.writing.Lock()
 	defer store.writing.Unlock()
 	defer guard(&err)

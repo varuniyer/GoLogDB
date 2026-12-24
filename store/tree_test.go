@@ -125,10 +125,12 @@ func TestTreeAgreesWithAMap(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			switch random.IntN(5) {
+			switch random.IntN(6) {
 			case 0:
 				err = opened.Checkpoint()
 			case 1:
+				err = opened.CheckpointIfDue()
+			case 2:
 				if err = opened.Close(); err == nil {
 					opened, err = Open(directory, options)
 				}
@@ -140,6 +142,10 @@ func TestTreeAgreesWithAMap(t *testing.T) {
 		}
 		if err := opened.Checkpoint(); err != nil {
 			t.Fatal(err)
+		}
+		summary, err := Verify(directory)
+		if err != nil || summary.Keys != len(model) {
+			t.Fatalf("seed %d: verify gave %d keys and %v, and the model holds %d", seed, summary.Keys, err, len(model))
 		}
 		opened.Close()
 	}

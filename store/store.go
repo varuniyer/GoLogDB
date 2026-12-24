@@ -14,8 +14,8 @@ import (
 	"syscall"
 )
 
-// CacheBytes bounds the decoded tree nodes that a store keeps. CheckpointBytes bounds the changes that a replay holds in
-// memory and the values that a checkpoint moves, and LogRetainBytes bounds the segments that a checkpoint keeps before its own.
+// CacheBytes bounds the decoded tree nodes that a store keeps. A checkpoint is due once the changes in memory or
+// the log's segment reach CheckpointBytes, and LogRetainBytes bounds the segments that a checkpoint keeps before its own.
 type Options struct {
 	CacheBytes      int
 	CheckpointBytes int
@@ -43,6 +43,7 @@ type Store struct {
 	delta, frozen          *index
 	frozenRoot             rootRecord
 	frozenDeleted          []byte
+	checkpointError        error
 	deleted                *deletedKeys
 	segment                uint32
 	log                    file
@@ -273,7 +274,7 @@ func (store *Store) load() (err error) {
 				return err
 			}
 			// The changes of a long log go into the tree on the way, so they stay within their bound.
-			if store.delta.bytes >= store.options.CheckpointBytes {
+			if store.due(1) {
 				store.freeze(segment + 1)
 				if err := store.merge(); err != nil {
 					return err

@@ -86,6 +86,9 @@ func (server *server) commitGroups() {
 			}
 			close(submitted.done)
 		}
+		if err := server.store.CheckpointIfDue(); err != nil {
+			log.Print("A checkpoint failed: ", err)
+		}
 	}
 }
 

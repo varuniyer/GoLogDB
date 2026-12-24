@@ -32,8 +32,12 @@ func writerStep(i int) step {
 	return workloadStep
 }
 
+// writerOptions make the writer checkpoint often and trim its log soon, which the power cuts reach.
+var writerOptions = Options{CacheBytes: 64 << 10, CheckpointBytes: 32 << 10, LogRetainBytes: 64 << 10}
+
 // writer is the second process of a test that stops a running store. It commits without end, prints
-// each commit's number once the store acknowledges it, and prints a line before and after its open.
+// each commit's number once the store acknowledges it, and requests a checkpoint every 100 commits.
+// It prints a line before and after its open and around each requested checkpoint.
 func writer(directory, backups string) {
 	var files fileSystem = disk{}
 	if os.Getenv("GOLOGDB_WRITER_SYNC_DOES_NOTHING") != "" {
@@ -41,7 +45,7 @@ func writer(directory, backups string) {
 		files = unsynced{files}
 	}
 	fmt.Fprintln(os.Stdout, "start")
-	store, err := openOn(files, directory)
+	store, err := openOn(files, directory, writerOptions)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "The writer's open failed:", err)
 		os.Exit(3)
@@ -113,6 +117,18 @@ func writer(directory, backups string) {
 		}
 		acknowledged.Store(int64(i))
 		fmt.Fprintln(os.Stdout, i)
+		if err := store.CheckpointIfDue(); err != nil {
+			fmt.Fprintln(os.Stderr, "The writer's checkpoint failed:", err)
+			os.Exit(3)
+		}
+		if i%100 == 0 {
+			fmt.Fprintln(os.Stdout, "C")
+			if err := store.Checkpoint(); err != nil {
+				fmt.Fprintln(os.Stderr, "The writer's checkpoint failed:", err)
+				os.Exit(3)
+			}
+			fmt.Fprintln(os.Stdout, "c")
+		}
 	}
 }
 
@@ -125,7 +141,7 @@ func replicateWriter(writer *Store, directory string, acknowledgments *Acknowled
 		// A replica whose sync does nothing is the control, which the replica's power-cut test must fail.
 		files = unsynced{files}
 	}
-	replica, err := openOn(files, directory)
+	replica, err := openOn(files, directory, writerOptions)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "The replica's open failed:", err)
 		os.Exit(3)
@@ -155,12 +171,12 @@ func replicateWriter(writer *Store, directory string, acknowledgments *Acknowled
 // A writerRun is one writer process and what it has printed. replicaSequence is the sequence number of the last
 // commit that its replica printed.
 type writerRun struct {
-	command                       *exec.Cmd
-	acknowledged, replicaSequence atomic.Int64
-	started, opened               atomic.Bool
-	starts                        chan struct{}
-	finishedQueue                 chan struct{}
-	backups                       []printedBackup
+	command                        *exec.Cmd
+	acknowledged, replicaSequence  atomic.Int64
+	started, opened, checkpointing atomic.Bool
+	starts, checkpoints            chan struct{}
+	finishedQueue                  chan struct{}
+	backups                        []printedBackup
 }
 
 // A printedBackup is a backup that the writer printed after it returned: its directory and its summary line.
@@ -171,7 +187,7 @@ func backupsOf(directory string) string { return directory + "-backups" }
 
 // startWriter starts the writer on a directory, with a replica in replicaDirectory when one is given.
 func startWriter(t *testing.T, directory string, replicaDirectory ...string) *writerRun {
-	running := &writerRun{starts: make(chan struct{}, 1), finishedQueue: make(chan struct{})}
+	running := &writerRun{starts: make(chan struct{}, 1), checkpoints: make(chan struct{}, 1), finishedQueue: make(chan struct{})}
 	running.command = exec.Command(os.Args[0], "-test.run=^$")
 	running.command.Env = append(os.Environ(), "GOLOGDB_WRITER_DIRECTORY="+directory, "GOLOGDB_BACKUP_DIRECTORY="+backupsOf(directory))
 	for _, location := range replicaDirectory {
@@ -198,6 +214,16 @@ func startWriter(t *testing.T, directory string, replicaDirectory ...string) *wr
 			case "open":
 				openTime.Store(int64(time.Since(began)))
 				running.opened.Store(true)
+			case "C":
+				began = time.Now()
+				running.checkpointing.Store(true)
+				select {
+				case running.checkpoints <- struct{}{}:
+				default:
+				}
+			case "c":
+				checkpointTime.Store(int64(time.Since(began)))
+				running.checkpointing.Store(false)
 			default:
 				if number, printed := strings.CutPrefix(line, "replica "); printed {
 					n, _ := strconv.ParseInt(number, 10, 64)
@@ -249,8 +275,8 @@ func (running *writerRun) kill(t *testing.T, last int) {
 	}
 }
 
-// The last open took this time, in nanoseconds.
-var openTime atomic.Int64
+// The last open and the last requested checkpoint took these times, in nanoseconds.
+var openTime, checkpointTime atomic.Int64
 
 // after waits for a signal for at most 5 seconds and then for a random time below one and a half
 // times what the signaled work took last, so most of the waits end inside that work.
@@ -269,10 +295,11 @@ var (
 
 // powerRounds starts the writer, stops it, cuts the power, restores it, and checks the store, once in
 // each round. The store must hold the commits up to the last printed number or the one after.
+// Every second round stops the writer just after it starts a checkpoint.
 func powerRounds(t *testing.T, directory string, rounds int, cut, restore func() error) {
 	random := rand.New(rand.NewPCG(uint64(time.Now().UnixNano()), 1))
 	model, modelAt := map[string]string{}, 0
-	verified, recovering := 0, 0
+	verified, checkpointing, recovering := 0, 0, 0
 	fail := func(round int, format string, arguments ...any) {
 		entries, _ := os.ReadDir(directory)
 		var names []string
@@ -314,7 +341,17 @@ func powerRounds(t *testing.T, directory string, rounds int, cut, restore func()
 		running := startWriter(t, directory)
 		running.waitAcknowledged(t, round)
 		time.Sleep(time.Duration(200+random.IntN(1500)) * time.Millisecond)
+		if round%2 == 1 {
+			select {
+			case <-running.checkpoints:
+			default:
+			}
+			after(running.checkpoints, random, &checkpointTime)
+		}
 		last := running.stop()
+		if running.checkpointing.Load() {
+			checkpointing++
+		}
 		if err := cut(); err != nil {
 			fail(round, "the power cut failed with %v", err)
 		}
@@ -374,8 +411,8 @@ func powerRounds(t *testing.T, directory string, rounds int, cut, restore func()
 		store.Close()
 		verified = low
 	}
-	t.Logf("The last open took %v.", time.Duration(openTime.Load()))
-	t.Logf("%d rounds ran with %d second cuts inside the open, and %d acknowledged commits and %d backups were verified.", rounds, recovering, verified, backupsVerified)
+	t.Logf("The last open took %v and the last requested checkpoint took %v.", time.Duration(openTime.Load()), time.Duration(checkpointTime.Load()))
+	t.Logf("%d rounds ran with %d cuts inside a requested checkpoint and %d second cuts inside the open, and %d acknowledged commits and %d backups were verified.", rounds, checkpointing, recovering, verified, backupsVerified)
 }
 
 // TestKillOnDisk kills the writer and leaves the power on, so the page cache stays intact.

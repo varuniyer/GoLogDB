@@ -154,11 +154,11 @@ Workload E, the scan workload, reached 4,342 for GoLogDB and 52 for etcd, and go
 - [Credentials](docs/credentials.md) states what a project's credential and the administrative credential reach, and how they change while the server runs.
 - [Python Client](docs/python-client.md) lists the Python client's calls and states how its read set records reads and commits them.
 - [Operations](docs/operations.md) lists the reads and writes of the package and states what a version is.
-- [Log Format and Replay](docs/format.md) states the bytes of the log and what the store does with a segment when it opens.
+- [File Formats and Recovery](docs/format.md) states the bytes of the log, the tree, and the value files and how the store checkpoints and recovers.
 - [Durability](docs/durability.md) states the store's durability claim and the tests behind it.
 - [Replication](docs/replication.md) states what a replica is, how to start and promote one, what the stream exposes, and how a primary waits for replicas before it answers a write.
 - [Backup](docs/backup.md) states what a backup of the store is and which functions write and verify one.
-- [Limits](docs/limits.md) states what the store costs in memory, at its start, and at each commit, and the server's limits on connections and frames.
+- [Limits](docs/limits.md) states what the store costs in memory, at its start, and at each commit and checkpoint, and the server's limits on connections and frames.
 - [Comparison](docs/comparison.md) cites the source of each cell of the comparison table and defines its rows.
 - [Benchmarks](docs/benchmarks.md) states the setup of the go-ycsb runs and reports the 1-thread and 64-thread runs, the in-process stores, the four-processor runs, load speed, syncs, the bytes and latency of each extended operation, and the rate of synchronous writes.
 - [Layout](docs/layout.md) names the files of the repository.

@@ -4,7 +4,7 @@
 
 A replica is a server that holds a copy of another server's store, which is the primary. It serves reads from its copy and answers each write and administrative request with the status Replica (see [Protocol](protocol.md)). The copy may lag the primary by the commits that the replica has yet to receive, so a read on a replica can return a state that the primary left earlier.
 
-A replica appends the primary's records to its own segments byte for byte, and it verifies every record's length and chained checksum before it writes (see [Log Format and Replay](format.md)). It receives a commit only after the primary acknowledged it, so each state that a replica serves is a state that the primary held after a commit.
+A replica appends the primary's records to its own segments byte for byte, and it verifies every record's length and chained checksum before it writes (see [File Formats and Recovery](format.md)). It receives a commit only after the primary acknowledged it, so each state that a replica serves is a state that the primary held after a commit.
 
 The replica logs how far it lags the primary once a minute. It reconnects after a lost connection, after 1 second at first and then after at most 30 seconds, and it stops with an error when its log diverged from the primary's or the primary's segment is older than its own.
 
@@ -75,7 +75,7 @@ gologdb promote -data-directory /var/lib/gologdb-replica
 
 ## The Replica's Identity and State
 
-A replica that counts for the primary's writes (see [Protocol](protocol.md), operation 21) holds two more files in its data directory. `follower-identity` holds 32 hexadecimal digits and a line end, the 16 random bytes that the replica's first start made, and the primary counts replicas by that identity. `synchronous-state` holds four decimal numbers on one line: the state that the primary last reported, the number of replicas that its writes wait for, the number of replicas that it counts, and the sequence number of the replica's log at that reply. The replica replaces each file by writing a temporary file, syncing it, renaming it, and syncing the directory. Both files sit outside the log, so the log format stays as [Log Format and Replay](format.md) states it, and the store ignores them.
+A replica that counts for the primary's writes (see [Protocol](protocol.md), operation 21) holds two more files in its data directory. `follower-identity` holds 32 hexadecimal digits and a line end, the 16 random bytes that the replica's first start made, and the primary counts replicas by that identity. `synchronous-state` holds four decimal numbers on one line: the state that the primary last reported, the number of replicas that its writes wait for, the number of replicas that it counts, and the sequence number of the replica's log at that reply. The replica replaces each file by writing a temporary file, syncing it, renaming it, and syncing the directory. Both files sit outside the log, so the log format stays as [File Formats and Recovery](format.md) states it, and the store ignores them.
 
 ## Promotion
 
@@ -89,6 +89,6 @@ Two primaries can run at once. A primary that stays up after an operator promote
 
 ## Segments and Checkpoints
 
-A replica appends the primary's records to segments with the primary's numbers. When the primary starts a segment, the replica starts it too and writes a checkpoint of its own from the changes before it.
+A replica appends the primary's records to segments with the primary's numbers. When the primary starts a segment, the replica starts it too and writes a checkpoint of its own from the changes before it, so the replica's checkpoints follow the primary's `-checkpoint-bytes`. The replica trims its own log by its own `-log-retain-bytes`.
 
 The primary keeps every segment that a connected replica has still to read. A replica that was away can ask for a segment that the primary has trimmed. It then copies the primary's last checkpoint into a temporary file, writes the value files out of it, syncs them, truncates the temporary file to the tree, syncs it, renames it over its tree, removes its older segments, and reads the log from the checkpoint's segment on. Reads continue on the old state until the swap. A crash during the copy leaves the old state.

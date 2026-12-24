@@ -36,7 +36,7 @@ func run(t *testing.T, built string, arguments ...string) (printed, logged strin
 	return out.String(), standardError.String(), 0
 }
 
-// TestBackupCommandBesideAWritingServer runs gologdb backup while eight clients write to a server. Each backup must print the line that gologdb verify prints for it, hold a SHA-256 that matches its
+// TestBackupCommandBesideAWritingServer runs gologdb backup while eight clients write to a server, past a checkpoint. Each backup must print the line that gologdb verify prints for it, hold a SHA-256 that matches its
 // files, and open under a second server that holds every put whose version the backup's sequence covers.
 func TestBackupCommandBesideAWritingServer(t *testing.T) {
 	built, directory := buildBinary(t), t.TempDir()
@@ -49,7 +49,8 @@ func TestBackupCommandBesideAWritingServer(t *testing.T) {
 		t.Fatal(err)
 	}
 	data := filepath.Join(directory, "data")
-	_, address := runBinary(t, built, "-data-directory", data, "-admin-password-hash", hashFile)
+	// The values' size makes checkpoints due between the backups only while the server stores them raw.
+	_, address := runBinary(t, built, "-data-directory", data, "-admin-password-hash", hashFile, "-compress-minimum-bytes", "1000000", "-checkpoint-bytes", "4194304")
 	login(t, address, nil, adminName, adminPassword).must(t, statusOK, setCredentialRequest("one", "one password"))
 	const clients, interval = 8, 700
 	type put struct{ number, version uint64 }
@@ -85,6 +86,7 @@ func TestBackupCommandBesideAWritingServer(t *testing.T) {
 		stop.Store(true)
 		writing.Wait()
 	}()
+	segments := map[string]bool{}
 	for round := uint64(1); round <= 7; round++ {
 		for count.Load() < round*interval {
 			time.Sleep(10 * time.Millisecond)
@@ -107,6 +109,7 @@ func TestBackupCommandBesideAWritingServer(t *testing.T) {
 		if err != nil || len(names) == 0 {
 			t.Fatalf("backup %d holds no segment, %v", round, err)
 		}
+		segments[filepath.Base(names[0])] = true
 		values, err := filepath.Glob(filepath.Join(to, "*.val"))
 		if err != nil {
 			t.Fatal(err)
@@ -154,6 +157,9 @@ func TestBackupCommandBesideAWritingServer(t *testing.T) {
 		second.Wait()
 		os.RemoveAll(to)
 		os.RemoveAll(restored)
+	}
+	if len(segments) < 2 {
+		t.Fatalf("the backups took one segment, %v, so no checkpoint ran between two of them", segments)
 	}
 }
 

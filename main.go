@@ -120,6 +120,9 @@ func main() {
 	replicaSynchronous := flag.Bool("replica-synchronous", false, "The replica tells the primary which sequence number it has synced, so the primary counts it for the writes that wait for replicas.")
 	compressMinimum := flag.Int("compress-minimum-bytes", 256, "The server compresses each value of at least this many bytes when it commits it.")
 	compressionLevel := flag.Int("compression-level", 5, "The server compresses values with deflate at this level, from 1 to 9.")
+	cacheBytes := flag.Int("cache-bytes", store.DefaultOptions.CacheBytes, "The server keeps at most about this many bytes of the tree's decoded nodes in memory.")
+	checkpointBytes := flag.Int("checkpoint-bytes", store.DefaultOptions.CheckpointBytes, "A checkpoint is due once the changes in memory or the log's segment reach this many bytes, at least 1.")
+	logRetainBytes := flag.Int64("log-retain-bytes", store.DefaultOptions.LogRetainBytes, "The server retains this many bytes of the log before its checkpoint for replicas.")
 	flag.Parse()
 	replicating := *replicaOf != ""
 	waiting, timeoutSet := false, false
@@ -128,7 +131,7 @@ func main() {
 	})
 	if *data == "" || *adminHashFile == "" || (*certificateFile == "") != (*keyFile == "") || replicating != (*replicaPasswordFile != "") ||
 		!replicating && (*replicaCertificateAuthorityFile != "" || *replicaName != replicationName || *replicaSynchronous) || replicating && *replicationHashFile != "" ||
-		waiting && *synchronousReplicas < 1 || waiting && (replicating || *replicationHashFile == "") || timeoutSet && (!waiting || *synchronousTimeout <= 0) {
+		*cacheBytes < 0 || *checkpointBytes < 1 || *logRetainBytes < 0 || waiting && *synchronousReplicas < 1 || waiting && (replicating || *replicationHashFile == "") || timeoutSet && (!waiting || *synchronousTimeout <= 0) {
 		flag.Usage()
 		os.Exit(2)
 	}
@@ -209,7 +212,7 @@ func main() {
 	if err := checkDirectoryRole(*data, replicating); err != nil {
 		log.Fatal(err)
 	}
-	opened, err := store.Open(*data)
+	opened, err := store.Open(*data, store.Options{CacheBytes: *cacheBytes, CheckpointBytes: *checkpointBytes, LogRetainBytes: *logRetainBytes})
 	if err != nil {
 		log.Fatal(err)
 	}

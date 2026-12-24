@@ -313,6 +313,7 @@ func (replica *replica) connect(ctx context.Context) error {
 			return fatalError{fmt.Errorf("the replica holds %d bytes of segment %d at sequence %d, and the primary's segment %d holds %d bytes at sequence %d, which differ from a continuation of the replica's log",
 				position.Size, position.Segment, position.Sequence, received.segment, received.size, received.sequence)}
 		case store.LogTrimmed:
+			// The primary keeps that checkpoint and the log after it while the connection lasts.
 			checkpointCopy, err := replica.store.BeginCheckpointCopy()
 			if err != nil {
 				return fatalError{err}

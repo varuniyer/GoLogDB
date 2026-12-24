@@ -2,13 +2,19 @@
 
 ## Store
 
-- The index holds every key and value in memory, so memory grows with the data.
-- `Open` reads the whole segment, so its time grows with the segment's size. With 25-byte random keys and 16-byte values on 2 processors, an `Open` took 2.4 s at 1 million keys and 24 s at 5 million.
-- Each commit costs two syncs of the file (see [Log Format and Replay](format.md)), whatever the number of changes it holds (see [Operations](operations.md)).
-- A read of a value is one copy from memory, and one inflation for a compressed value. The store keeps each dictionary in memory after its first read.
+- Memory follows the bounds below, and apart from the free list it stays bounded regardless of the number of keys. The store keeps up to `-cache-bytes` of decoded tree nodes and the changes since the last checkpoint, which `-checkpoint-bytes` bounds (see [Checkpoints](format.md#checkpoints), and [Server](server.md) for the defaults). The frozen changes of a running checkpoint are held beside the new ones.
+- The free list is in memory, 4 bytes a free page, and each checkpoint writes it whole with the deleted-key table.
+- `Open` replays the log after the last checkpoint, so its time grows with that log, which is bounded near twice `-checkpoint-bytes`. `Close` leaves the log for the next open.
+- Each commit costs two syncs of the log (see [File Formats and Recovery](format.md)), whatever the number of changes it holds (see [Operations](operations.md)).
+- A checkpoint rewrites each leaf that holds a change, and its inner nodes, so random writes cost a leaf and its share of the inner nodes for each changed key.
+- A range condition reads the leaves of its range. The first count that meets a changed key costs one lookup for it, beyond the nodes that the count reads (see [Operations](operations.md)).
+- A read that runs across checkpoints keeps the pages that they replace from reuse, so the tree's file can grow by them.
+- Value files take up to about twice the bytes of the live large values, and more until the next checkpoint collects them (see [File Formats and Recovery](format.md)). A file with less than 32 MiB of live values is small. A checkpoint merges the small files once they hold 64 MiB of live values together or number more than 100, within the checkpoint's bound. The store keeps each value file that it reads open, one descriptor each.
+- A damaged page fails every read that reaches it, so a damaged inner node fails the reads of every key under it.
+- A read of a value walks the tree from its root, reading the nodes that the cache lacks, and inflates a compressed value. A value in a value file takes one read. The store keeps each dictionary in memory after its first read.
 - A commit's record is built in memory before it is written.
 - A backup holds a read buffer of 1 MiB, a write buffer of 1 MiB, and one commit's records in memory at a time. It then verifies the copy, and that verification, like `gologdb verify`, holds a byte for each page, an entry for each large value, and an entry for each key that the log changes. A backup is as large as the tree, the value files, and the log after the checkpoint (see [Backup](backup.md)).
-- The deleted-key table holds the newest 100,000 deletes, and a range condition scans at most 1,000,000 keys of the index and the table together, which are the limits of [Conditions on a Range](operations.md#conditions-on-a-range).
+- The deleted-key table holds the newest 100,000 deletes, and a range condition scans at most 1,000,000 keys and table entries together, which are the limits of [Conditions on a Range](operations.md#conditions-on-a-range).
 - The store runs on systems that have `flock`, which `Open` takes from Go's `syscall` package.
 
 ## Server
@@ -31,10 +37,10 @@ Each of these limits is a constant of the server.
 
 A primary that waits for replicas holds one write's connection for each waiting write, so the waiting writes number at most the connections (see [Replication](replication.md#synchronous-mode)).
 
-## Memory and Log Space
+## Memory and Disk Space
 
-- Each connection keeps the buffer that held its last read reply, up to 256 KiB, for the next read reply, and drops a larger one after it sends the reply. The buffers of 4,096 connections hold at most about 1 GiB.
-- Each connection keeps one buffer for the frames of read requests of at most 64 KiB, which the next read request reuses. The buffers of 4,096 connections hold at most 256 MiB.
-- The deleted-key table held 14 MB of heap at its cap of 100,000 entries with keys of 20 bytes, measured as the heap's growth after a collection in one run.
+The server leaves the Go runtime's memory limit at its default, which is unlimited. The cache and the changes in memory are bounded as [Store](#store) states, the Go heap grows to about twice its live size before a collection, and `GOMEMLIMIT` lowers that peak at a cost in throughput. An operator on a machine with little memory sets `-cache-bytes` and `-checkpoint-bytes` to fit it.
 
-The log's space use is separate from memory, and the segment grows with every write.
+Each connection keeps the buffer that held its last read reply, up to 256 KiB, for the next read reply, and one buffer for the frames of read requests of at most 64 KiB. The buffers of 4,096 connections hold at most about 1 GiB and 256 MiB.
+
+The data directory holds the tree, the value files, the log after the checkpoint, and up to `-log-retain-bytes` of earlier log, plus the segments that a lagging connected replica has still to read. A replica that copies a checkpoint also holds the copy until it finishes.

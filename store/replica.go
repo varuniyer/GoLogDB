@@ -54,11 +54,7 @@ func (store *Store) AppendLog(segment uint32, chunk []byte) error {
 			store.checkpointing.Unlock()
 			return err
 		}
-		// A failed checkpoint keeps the frozen changes, which the next segment's checkpoint writes first.
-		go func() {
-			defer store.checkpointing.Unlock()
-			store.merge()
-		}()
+		go store.finishCheckpoint()
 	}
 	if len(records) == 0 {
 		return nil
