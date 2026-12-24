@@ -5,9 +5,8 @@ import (
 	"os"
 )
 
-// A compaction writes groupBytes of keys and values to a record, and one is due once the log passes
-// four times the live bytes plus compactionMinimumExtraBytes. Both are variables so that a test can lower them.
-var groupBytes, compactionMinimumExtraBytes = 1 << 20, int64(64 << 20)
+// A compaction writes groupBytes of keys and values to a record. A test lowers it.
+var groupBytes = 1 << 20
 
 // Compact writes the live records to a new segment that replaces the log.
 func (store *Store) Compact() error {
@@ -17,19 +16,6 @@ func (store *Store) Compact() error {
 		return store.failed
 	}
 	return store.compact()
-}
-
-// CompactIfDue compacts a log that has outgrown its live records and returns the error. A caller runs it after its commits, which stay committed whatever it returns.
-func (store *Store) CompactIfDue() error {
-	store.writing.Lock()
-	defer store.writing.Unlock()
-	if store.failed != nil {
-		return store.failed
-	}
-	if store.size > 4*store.keys.liveBytes+compactionMinimumExtraBytes {
-		return store.compact()
-	}
-	return nil
 }
 
 // compact writes every live record to a new segment, which replaces the old one once it is synced

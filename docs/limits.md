@@ -46,4 +46,4 @@ The server leaves the Go runtime's memory limit at its default, which is unlimit
 - The deleted-key table held 14 MB of heap at its cap of 100,000 entries with keys of 20 bytes, measured as the heap's growth after a collection in one run.
 - Setting `GOMEMLIMIT=256MiB` in the server's environment lowered the peak to 280 MB at a throughput cost of about 12% on one insert workload and 30 to 50% on scans. Setting `GOGC=50` lowered it to 412 MB at a cost of 10 to 15% on every workload. The throughput figures are relative costs.
 
-The log's space use is separate from memory. The segment's due size for a compaction is set by constants in `store/compaction.go` (see [Compaction](operations.md#compaction)), so the data directory can reach about four times its live data before a compaction shrinks it.
+The log's space use is separate from memory (see [Compaction](operations.md#compaction)).

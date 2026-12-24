@@ -2,7 +2,6 @@ package store
 
 import (
 	"bytes"
-	"errors"
 	"os"
 	"slices"
 	"testing"
@@ -87,65 +86,4 @@ func TestCompactKeepsTheSequenceNumberOfAnEmptyStore(t *testing.T) {
 		t.Fatal(err)
 	}
 	requireGet(t, store, "a", "value", 3)
-}
-
-func TestCompactIfDueCompactsOnceTheLogOutgrowsItsLiveRecords(t *testing.T) {
-	defer func(slack int64) { compactionMinimumExtraBytes = slack }(compactionMinimumExtraBytes)
-	compactionMinimumExtraBytes = 1000
-	directory := t.TempDir()
-	store, err := Open(directory)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for i := range 40 {
-		if err := store.Update(func(transaction *Transaction) error {
-			transaction.Put([]byte("a"), bytes.Repeat([]byte{byte(i)}, 100))
-			return nil
-		}); err != nil {
-			t.Fatal(err)
-		}
-		if err := store.CompactIfDue(); err != nil {
-			t.Fatal(err)
-		}
-		if names, err := (disk{}).ReadDirectory(directory); i < 5 && (err != nil || len(names) != 1 || names[0] != "00000000.log") {
-			t.Errorf("after %d overwrites the directory holds %v, error %v", i+1, names, err)
-		}
-	}
-	names, err := disk{}.ReadDirectory(directory)
-	if err != nil || len(names) != 1 || slices.Contains(names, "00000000.log") {
-		t.Errorf("after 40 overwrites the directory holds %v, error %v", names, err)
-	}
-	requireGet(t, store, "a", string(bytes.Repeat([]byte{39}, 100)), 40)
-}
-
-// TestCompactIfDueReturnsTheErrorOfAFailedCompaction fails the open of the new segment.
-func TestCompactIfDueReturnsTheErrorOfAFailedCompaction(t *testing.T) {
-	memory := newMemoryFileSystem(nil)
-	store, err := openOn(memory, "d")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for i := range 40 {
-		if err := store.Update(func(transaction *Transaction) error {
-			transaction.Put([]byte("a"), bytes.Repeat([]byte{byte(i)}, 100))
-			return nil
-		}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	memory.inject = func(faultCall call) *fault {
-		if faultCall.name == "open" {
-			return &fault{err: errNoSpace}
-		}
-		return nil
-	}
-	if err := store.CompactIfDue(); !errors.Is(err, errNoSpace) {
-		t.Errorf("the due compaction returned %v", err)
-	}
-	memory.inject = nil
-	requireGet(t, store, "a", string(bytes.Repeat([]byte{39}, 100)), 40)
-	if err := store.CompactIfDue(); err != nil {
-		t.Errorf("the second compaction returned %v", err)
-	}
-	requireGet(t, store, "a", string(bytes.Repeat([]byte{39}, 100)), 40)
 }

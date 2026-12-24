@@ -44,7 +44,7 @@ The minimum accepted sequence is the lowest `Since` for which the table's answer
 
 ## Compaction
 
-`Compact` writes the live records to a new segment. `CompactIfDue` does so once the segment is larger than four times its live records plus 64 MiB. `CompactIfDue` returns the error of that work. A caller runs `CompactIfDue` after its commits, which stay committed whatever it returns.
+`Compact` writes the live records to a new segment. A caller of the store runs it, and the server keeps its segment, which grows with every write.
 
 ## Replication
 

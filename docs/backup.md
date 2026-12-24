@@ -39,6 +39,6 @@ A backup holds every record of its segment:
 
 - The backup holds each project's keys, values, and versions.
 - The backup holds each project's credential, a password hash that allows offline guesses of the password (see [Credentials](credentials.md)).
-- The backup holds each superseded and deleted value that no compaction has dropped. The segment grows to about four times the live data plus 64 MiB before a compaction is due (see [Operations](operations.md#compaction)), so a backup can be as large. A deletion reaches a backup when the operator discards that backup.
+- The backup holds each superseded and deleted value that no compaction has dropped. A backup is as large as the segment (see [Operations](operations.md#compaction)). A deletion reaches a backup when the operator discards that backup.
 
 A backup is plaintext and keeps the mode 0600. It needs the protection of the data directory, such as an encrypted file system, or a tool like `age` run on its file.

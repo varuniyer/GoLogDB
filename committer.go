@@ -86,9 +86,6 @@ func (server *server) commitGroups() {
 			}
 			close(submitted.done)
 		}
-		if err := server.store.CompactIfDue(); err != nil {
-			log.Print("A compaction failed: ", err)
-		}
 	}
 }
 

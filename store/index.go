@@ -6,9 +6,6 @@ import (
 
 const skipListLevels = 20
 
-// putBytes returns the bytes that encodeRecord writes for a put of a key and a value of a length.
-func putBytes(key string, length uint32) int64 { return int64(len(key)) + int64(length) + 21 }
-
 // A node is one key of the index. Its value is length bytes at offset in the log. previous is the
 // node before it in key order, which is the head for the first key.
 type node struct {
@@ -21,12 +18,10 @@ type node struct {
 	previous     *node
 }
 
-// An index is a skip list of the store's keys in order. liveBytes is the size of the puts that a
-// log of the index's keys alone holds, and count is the number of keys.
+// An index is a skip list of the store's keys in order, and count is the number of keys.
 type index struct {
-	head      *node
-	liveBytes int64
-	count     int
+	head  *node
+	count int
 }
 
 func newIndex() index { return index{head: &node{next: make([]*node, skipListLevels)}} }
@@ -69,7 +64,6 @@ func (index *index) find(key string) (*node, bool) {
 func (index *index) set(key string, offset int64, length uint32, version uint64, isCompressed bool) {
 	previousNodes := index.nodesBefore(key)
 	if found := previousNodes[0].next[0]; found != nil && found.key == key {
-		index.liveBytes += putBytes(key, length) - putBytes(key, found.length)
 		found.offset, found.length, found.isCompressed, found.version = offset, length, isCompressed, version
 		return
 	}
@@ -89,7 +83,6 @@ func (index *index) newNode(key string, offset int64, length uint32, version uin
 	for height < skipListLevels && rand.Uint32()&3 == 0 {
 		height++
 	}
-	index.liveBytes += putBytes(key, length)
 	index.count++
 	return &node{key: key, offset: offset, length: length, isCompressed: isCompressed, version: version, next: make([]*node, height), previous: previous}
 }
@@ -106,6 +99,5 @@ func (index *index) remove(key string) {
 	if found.next[0] != nil {
 		found.next[0].previous = previousNodes[0]
 	}
-	index.liveBytes -= putBytes(key, found.length)
 	index.count--
 }

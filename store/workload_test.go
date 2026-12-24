@@ -44,7 +44,6 @@ func (conditionToCheck *valueCondition) holds(value string, found bool) bool {
 var errCondition = errors.New("the condition fails")
 
 func commitStep(store *Store, workloadStep step) error {
-	defer store.CompactIfDue()
 	return store.Update(func(transaction *Transaction) error {
 		if conditionToCheck := workloadStep.condition; conditionToCheck != nil {
 			value, _, found, err := transaction.Get([]byte(conditionToCheck.key))
@@ -168,8 +167,7 @@ func short(model map[string]string) string {
 }
 
 // workload returns a fixed sequence with puts, deletes, overwrites, conditional batches that hold and
-// that fail, values of several sizes, three requested compactions, one compaction that a commit makes due,
-// and two reopens.
+// that fail, values of several sizes, three compactions, and two reopens.
 func workload(seed uint64) []step {
 	random := rand.New(rand.NewPCG(seed, 1))
 	var steps []step
@@ -221,7 +219,6 @@ func workload(seed uint64) []step {
 	steps = append(steps, step{name: "compact"})
 	batch()
 	commit(put("k00", 40), change{key: "k00", isDelete: true}, put("k00", 5))
-	// These overwrites grow the log past four times the live bytes, so one of them makes a compaction due.
 	for i := range 14 {
 		commit(put("big", 2000-i))
 	}
@@ -244,8 +241,8 @@ func TestMain(m *testing.M) {
 		}
 		os.Exit(0)
 	}
-	// The low limits make a compaction write many records and make one due in a small workload.
-	groupBytes, compactionMinimumExtraBytes = 64, 64
+	// The low limit makes a compaction write many records.
+	groupBytes = 64
 	os.Exit(m.Run())
 }
 
@@ -290,8 +287,7 @@ func runClean(t *testing.T, memory *memoryFileSystem, files fileSystem, steps []
 	return commits
 }
 
-// TestWorkloadOnMemFS runs each workload on the test double and requires more renames than the
-// workload requests compactions, so a commit made one due.
+// TestWorkloadOnMemFS runs each workload on the test double and requires a rename for each compaction.
 func TestWorkloadOnMemFS(t *testing.T) {
 	for seed := uint64(1); seed <= 3; seed++ {
 		memory := newMemoryFileSystem(nil)
@@ -303,7 +299,7 @@ func TestWorkloadOnMemFS(t *testing.T) {
 				requested++
 			}
 		}
-		if len(commits) == 0 || memory.counts["rename"] <= requested {
+		if len(commits) == 0 || memory.counts["rename"] < requested {
 			t.Errorf("workload %d: %d commits changed the store, and %d renames followed %d requested compactions", seed, len(commits), memory.counts["rename"], requested)
 		}
 	}
