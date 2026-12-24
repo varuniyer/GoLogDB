@@ -76,17 +76,17 @@ You need Go, Python, and a checkout of this repository. The steps run the server
 
 ## Comparison
 
-The table compares gologdb with etcd v3.7.5, FoundationDB 8.0.1, TiKV v8.5.8, Amazon DynamoDB (API version 2012-08-10), and Valkey 9.2.2. The page [Comparison](docs/comparison.md) holds the definition of each row, the source of each cell, and each server's language and way of running.
+The table compares GoLogDB with etcd v3.7.5, FoundationDB 8.0.1, TiKV v8.5.8, Amazon DynamoDB (API version 2012-08-10), and Valkey 9.2.2. The page [Comparison](docs/comparison.md) holds the definition of each row, the source of each cell, and each server's language and way of running.
 
 ### Reads
 
-| Row | gologdb | etcd | FoundationDB | TiKV | Amazon DynamoDB | Valkey |
+| Row | GoLogDB | etcd | FoundationDB | TiKV | Amazon DynamoDB | Valkey |
 | --- | --- | --- | --- | --- | --- | --- |
 | Version with a read | ✅ | ✅ | ❌ | ✅ | ❌ | ❌ |
 
 ### Scans
 
-| Row | gologdb | etcd | FoundationDB | TiKV | Amazon DynamoDB | Valkey |
+| Row | GoLogDB | etcd | FoundationDB | TiKV | Amazon DynamoDB | Valkey |
 | --- | --- | --- | --- | --- | --- | --- |
 | Range scan | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ |
 | Scan without values | ✅ | ✅ | ❌ | ✅ | ✅ | ✅ |
@@ -97,7 +97,7 @@ The table compares gologdb with etcd v3.7.5, FoundationDB 8.0.1, TiKV v8.5.8, Am
 
 ### Counts
 
-| Row | gologdb | etcd | FoundationDB | TiKV | Amazon DynamoDB | Valkey |
+| Row | GoLogDB | etcd | FoundationDB | TiKV | Amazon DynamoDB | Valkey |
 | --- | --- | --- | --- | --- | --- | --- |
 | Count of keys | ✅ | ✅ | ❌ | ✅ | ✅ | ❌ |
 | Count grouped by a delimiter | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
@@ -105,7 +105,7 @@ The table compares gologdb with etcd v3.7.5, FoundationDB 8.0.1, TiKV v8.5.8, Am
 
 ### Writes
 
-| Row | gologdb | etcd | FoundationDB | TiKV | Amazon DynamoDB | Valkey |
+| Row | GoLogDB | etcd | FoundationDB | TiKV | Amazon DynamoDB | Valkey |
 | --- | --- | --- | --- | --- | --- | --- |
 | Multi-key writes apply together | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Condition on a key's version | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ |
@@ -119,31 +119,31 @@ The table compares gologdb with etcd v3.7.5, FoundationDB 8.0.1, TiKV v8.5.8, Am
 
 ### Leases
 
-| Row | gologdb | etcd | FoundationDB | TiKV | Amazon DynamoDB | Valkey |
+| Row | GoLogDB | etcd | FoundationDB | TiKV | Amazon DynamoDB | Valkey |
 | --- | --- | --- | --- | --- | --- | --- |
 | Put with a time to live | ✅ | ❌ | ❌ | ✅ | ✅ | ✅ |
 | Expiry instant in the reply | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
 
 ### Servers
 
-| Row | gologdb | etcd | FoundationDB | TiKV | Amazon DynamoDB | Valkey |
+| Row | GoLogDB | etcd | FoundationDB | TiKV | Amazon DynamoDB | Valkey |
 | --- | --- | --- | --- | --- | --- | --- |
 | A copy that follows writes | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | A write waits for the copy | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 
-Among etcd, FoundationDB, TiKV, Amazon DynamoDB, and Valkey at the versions listed, only gologdb has ✅ in the rows for count grouped by a delimiter, count grouped by a length, and expiry instant in the reply.
+Among etcd, FoundationDB, TiKV, Amazon DynamoDB, and Valkey at the versions listed, only GoLogDB has ✅ in the rows for count grouped by a delimiter, count grouped by a length, and expiry instant in the reply.
 
 ## Benchmark
 
-go-ycsb ran workloads A to F with 64 threads over 500,000 records of 1 KB against gologdb, etcd 3.7.5, and Valkey 9.2.2 with `appendfsync always`. Each server ran over TLS on an m9g.medium with one processor and synced every acknowledged write, and a separate m9g.2xlarge ran the load. Each rate is the mean of five 30-second runs in operations per second.
+go-ycsb ran workloads A to F with 64 threads over 500,000 records of 1 KB against GoLogDB, etcd 3.7.5, and Valkey 9.2.2 with `appendfsync always`. Each server ran over TLS on an m9g.medium with one processor and synced every acknowledged write, and a separate m9g.2xlarge ran the load. Each rate is the mean of five 30-second runs in operations per second.
 
 | Store | A | B | C | D | F |
 | --- | --- | --- | --- | --- | --- |
-| gologdb | 12,632 | 24,089 | 118,120 | 40,992 | 17,812 |
+| GoLogDB | 12,632 | 24,089 | 118,120 | 40,992 | 17,812 |
 | etcd | 2,848 | 5,186 | 9,080 | 6,614 | 3,620 |
 | Valkey | 9,730 | 13,516 | 162,750 | 13,614 | 10,424 |
 
-Workload E, the scan workload, reached 4,342 for gologdb and 52 for etcd, and go-ycsb's Redis binding returns an error for scans. At 64 threads gologdb's rate was the highest of the three on workloads A, B, D, and F, and Valkey's was the highest on workload C. At one thread gologdb's workload A rate of 257 was the lowest of the three. The benchmark page holds the 1-thread and 64-thread runs, the in-process stores, the four-processor runs, the synchronous writes across two instances, and the bytes that each extended operation saves (see [Benchmarks](docs/benchmarks.md)).
+Workload E, the scan workload, reached 4,342 for GoLogDB and 52 for etcd, and go-ycsb's Redis binding returns an error for scans. At 64 threads GoLogDB's rate was the highest of the three on workloads A, B, D, and F, and Valkey's was the highest on workload C. At one thread GoLogDB's workload A rate of 257 was the lowest of the three. The benchmark page holds the 1-thread and 64-thread runs, the in-process stores, the four-processor runs, the synchronous writes across two instances, and the bytes that each extended operation saves (see [Benchmarks](docs/benchmarks.md)).
 
 ## Documentation
 

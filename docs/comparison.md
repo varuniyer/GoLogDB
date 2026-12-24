@@ -6,7 +6,7 @@ This page holds the definitions, the sources, and the deployment facts behind th
 
 | Store | Version | What was read |
 | --- | --- | --- |
-| gologdb | this repository's `main` | the pages of docs/ named in the gologdb table |
+| GoLogDB | this repository's `main` | the pages of docs/ named in the GoLogDB table |
 | etcd | v3.7.5 | `rpc.proto`, `kv.proto`, and `auth.proto` at that tag, `client/v3/concurrency/stm.go` at that tag, and the quickstart, hardware, and API pages of the v3.7 documentation at commit `d9d123f` of etcd-io/website |
 | FoundationDB | 8.0.1 | the documentation's source at that tag, which GitHub marks a prerelease |
 | TiKV | v8.5.8 | `etc/config-template.toml` and `README.md` at that tag, kvproto at commit `07aa8c6`, the revision that `Cargo.lock` of that tag names, and the pages of tikv/website at commit `1578bc3` |
@@ -64,7 +64,7 @@ The README leaves out facts that are values and not properties.
 
 | Store | Language | How the documented server runs | Source |
 | --- | --- | --- | --- |
-| gologdb | Go | one program, `gologdb` | [Server](server.md) |
+| GoLogDB | Go | one program, `gologdb` | [Server](server.md) |
 | etcd | Go | one program, `etcd`, as "a single-member cluster" | [quickstart L7](https://github.com/etcd-io/website/blob/d9d123fa7a4fb356e453f317f498d17bf22634f5/content/en/docs/v3.7/quickstart.md?plain=1#L7) |
 | FoundationDB | C++ | `fdbserver` "run and monitored" by the `fdbmonitor` daemon | [configuration.rst L183](https://github.com/apple/foundationdb/blob/8.0.1/documentation/sphinx/source/configuration.rst#L183) |
 | TiKV | Rust | "run separately with PD, which is the minimal deployment required" | [README L83](https://github.com/tikv/tikv/blob/v8.5.8/README.md?plain=1#L83) |
@@ -74,7 +74,7 @@ Amazon DynamoDB is a managed service that AWS runs and exposes as an API, so the
 
 The languages are the primary languages that GitHub reports for each repository.
 
-## gologdb
+## GoLogDB
 
 | Row | Cell | Source |
 | --- | --- | --- |

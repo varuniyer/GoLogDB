@@ -4,58 +4,58 @@
 
 The runs happened on 2026-12-22 with go-ycsb v1.0.3 on Fedora 45's kernel 7.3.9 with SELinux enforcing, in us-east-2. Every server instance was an m9g.medium with 1 processor and 3.8 GB of memory, except the four-processor runs and the read-buffers runs, which used an m9g.xlarge, and the in-process synchronous writes, which used an m9g.large. A load generator and its server ran in one availability zone, us-east-2c, except the four-processor Valkey pair and the read-buffers instance, which ran in us-east-2a. Each store kept its data on an ext4 file system on a 30 GB gp3 volume. Each run loaded 500,000 records of 1 KB through 64 threads, and every rate in this page is in operations per second.
 
-The gologdb server of the network runs was built from commit `98558a8` and every other gologdb server from commit `f4025d5`, both with Go 1.27.5.
+The GoLogDB server of the network runs was built from commit `98558a8` and every other GoLogDB server from commit `f4025d5`, both with Go 1.27.5.
 
 The matched settings of the network stores are these.
 
-- The stores are gologdb, etcd 3.7.5, and Valkey 9.2.2 built from its release archive with TLS, and Valkey runs with `appendfsync always` (see [Comparison](comparison.md)).
+- The stores are GoLogDB, etcd 3.7.5, and Valkey 9.2.2 built from its release archive with TLS, and Valkey runs with `appendfsync always` (see [Comparison](comparison.md)).
 - Each server listens over TLS with a P-256 certificate from a per-instance certificate authority, and each client verifies the certificate against that authority. Every program uses its own default TLS version and cipher suites.
-- Every acknowledged write reached the disk. gologdb commits through a group-commit window of 2 milliseconds, etcd syncs its write-ahead log by default, and Valkey syncs on every write.
+- Every acknowledged write reached the disk. GoLogDB commits through a group-commit window of 2 milliseconds, etcd syncs its write-ahead log by default, and Valkey syncs on every write.
 - The load generator was an m9g.2xlarge with 8 processors. One go-ycsb process drove each server, and the drivers ran at the same time on the one load generator. Its CPU reached 55 percent at most in any run of these three stores.
 - Each server started with a fresh load and ran five rounds. A round ran workloads A, B, C, F, D, and E in turn, each at 1 thread and then at 64 threads for 30 seconds. Every table reports the mean of the five rounds, and the spread is the highest minus the lowest round as a percentage of the mean. The minimum and maximum of each cell are in `benchmark/results/ycsb.csv`.
 
 ## Network Key-Value Stores
 
-The workload E results list gologdb and etcd, because go-ycsb's Redis binding returns `scan is not supported` from `Scan` (`db/redis/db.go`, line 107).
+The workload E results list GoLogDB and etcd, because go-ycsb's Redis binding returns `scan is not supported` from `Scan` (`db/redis/db.go`, line 107).
 
 ### One Thread
 
 | Store | A | B | C | D | F |
 | --- | --- | --- | --- | --- | --- |
-| gologdb | 257 | 1,801 | 6,862 | 1,879 | 382 |
+| GoLogDB | 257 | 1,801 | 6,862 | 1,879 | 382 |
 | etcd | 785 | 1,999 | 2,700 | 2,317 | 1,023 |
 | Valkey | 697 | 4,583 | 23,685 | 4,348 | 1,006 |
 
-Workload E reached 1,240 for gologdb and 45 for etcd.
+Workload E reached 1,240 for GoLogDB and 45 for etcd.
 
 ### 64 Threads
 
 | Store | A | B | C | D | F |
 | --- | --- | --- | --- | --- | --- |
-| gologdb | 12,632 | 24,089 | 118,120 | 40,992 | 17,812 |
+| GoLogDB | 12,632 | 24,089 | 118,120 | 40,992 | 17,812 |
 | etcd | 2,848 | 5,186 | 9,080 | 6,614 | 3,620 |
 | Valkey | 9,730 | 13,516 | 162,750 | 13,614 | 10,424 |
 
-Workload E reached 4,342 for gologdb and 52 for etcd.
+Workload E reached 4,342 for GoLogDB and 52 for etcd.
 
 ### Spread
 
 | Store | Threads | A | B | C | D | F |
 | --- | --- | --- | --- | --- | --- | --- |
-| gologdb | 1 | 4.8% | 12.6% | 14.6% | 4.7% | 2.0% |
+| GoLogDB | 1 | 4.8% | 12.6% | 14.6% | 4.7% | 2.0% |
 | etcd | 1 | 5.2% | 1.7% | 5.8% | 3.9% | 1.7% |
 | Valkey | 1 | 3.5% | 34.5% | 89.2% | 28.0% | 9.7% |
-| gologdb | 64 | 26.6% | 123.0% | 8.7% | 83.7% | 41.6% |
+| GoLogDB | 64 | 26.6% | 123.0% | 8.7% | 83.7% | 41.6% |
 | etcd | 64 | 16.0% | 4.6% | 6.8% | 6.7% | 15.4% |
 | Valkey | 64 | 21.7% | 0.7% | 5.8% | 0.7% | 0.5% |
 
-Workload E's spread was 14.5 percent at 1 thread and 7.7 percent at 64 threads for gologdb, and 29.3 and 26.7 percent for etcd. gologdb's log grew to 3.2 GB over the five rounds against 3.8 GB of memory, and its rates at 64 threads fell in rounds 3 to 5, where the server's I/O wait read 80 to 90 percent.
+Workload E's spread was 14.5 percent at 1 thread and 7.7 percent at 64 threads for GoLogDB, and 29.3 and 26.7 percent for etcd. GoLogDB's log grew to 3.2 GB over the five rounds against 3.8 GB of memory, and its rates at 64 threads fell in rounds 3 to 5, where the server's I/O wait read 80 to 90 percent.
 
 ### Load Speed
 
 | Store | Inserts per second |
 | --- | --- |
-| gologdb | 7,101 |
+| GoLogDB | 7,101 |
 | etcd | 2,386 |
 | Valkey | 9,373 |
 
@@ -65,13 +65,13 @@ An m9g.xlarge server with 4 processors ran workloads A, B, C, D, and F at 64 thr
 
 | Store | A | B | C | D | F |
 | --- | --- | --- | --- | --- | --- |
-| gologdb | 14,188 | 109,583 | 359,264 | 112,178 | 21,148 |
+| GoLogDB | 14,188 | 109,583 | 359,264 | 112,178 | 21,148 |
 | etcd | 10,024 | 14,455 | 30,336 | 14,394 | 10,356 |
 | Valkey | 10,079 | 13,483 | 170,206 | 13,536 | 10,366 |
 
 | Store | A | B | C | D | F |
 | --- | --- | --- | --- | --- | --- |
-| gologdb | 1% | 15% | 52% | 17% | 1% |
+| GoLogDB | 1% | 15% | 52% | 17% | 1% |
 | etcd | 6% | 11% | 25% | 11% | 6% |
 | Valkey | 1% | 1% | 52% | 1% | 1% |
 
@@ -79,7 +79,7 @@ An m9g.xlarge server with 4 processors ran workloads A, B, C, D, and F at 64 thr
 
 Each store ran inside the go-ycsb process on the server instance with a sync on every acknowledged write. The runs took five rounds at 64 threads followed by five rounds at 1 thread, and the server's own processor ran the load generator, so the CPU readings in the raw results are the whole machine's. The rows use these settings.
 
-- The gologdb rows use the `store` package with its 2-millisecond group-commit window and two syncs per commit.
+- The GoLogDB rows use the `store` package with its 2-millisecond group-commit window and two syncs per commit.
 - The bbolt rows write through `Batch` with the default maximum delay of 10 milliseconds, so its 1-thread rates follow that delay.
 - The Badger rows set `sync_writes` on, and an update that conflicts starts again.
 - The Pebble rows use version 1.1.5 with default options and `pebble.Sync` on every write.
@@ -88,7 +88,7 @@ Each store ran inside the go-ycsb process on the server instance with a sync on 
 
 | Store | A | B | C | D | E | F |
 | --- | --- | --- | --- | --- | --- | --- |
-| gologdb | 268 | 2,597 | 129,997 | 2,653 | 1,586 | 402 |
+| GoLogDB | 268 | 2,597 | 129,997 | 2,653 | 1,586 | 402 |
 | bbolt | 166 | 1,634 | 320,859 | 1,621 | 1,464 | 249 |
 | Badger | 658 | 3,075 | 4,878 | 5,321 | 39 | 1,025 |
 | Pebble | 757 | 6,497 | 59,174 | 7,201 | 3,884 | 1,132 |
@@ -97,7 +97,7 @@ Each store ran inside the go-ycsb process on the server instance with a sync on 
 
 | Store | A | B | C | D | E | F |
 | --- | --- | --- | --- | --- | --- | --- |
-| gologdb | 14,129 | 43,906 | 153,880 | 52,801 | 4,003 | 19,643 |
+| GoLogDB | 14,129 | 43,906 | 153,880 | 52,801 | 4,003 | 19,643 |
 | bbolt | 2,238 | 21,975 | 321,507 | 85,576 | 12,112 | 3,344 |
 | Badger | 10,283 | 35,958 | 87,841 | 51,803 | 641 | 16,527 |
 | Pebble | 18,186 | 24,599 | 63,500 | 46,334 | 7,395 | 18,771 |
@@ -106,11 +106,11 @@ Each store ran inside the go-ycsb process on the server instance with a sync on 
 
 | Store | Threads | A | B | C | D | E | F |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| gologdb | 1 | 3.6% | 4.2% | 51.2% | 2.5% | 22.9% | 2.5% |
+| GoLogDB | 1 | 3.6% | 4.2% | 51.2% | 2.5% | 22.9% | 2.5% |
 | bbolt | 1 | 2.0% | 5.6% | 2.2% | 2.4% | 2.6% | 3.5% |
 | Badger | 1 | 5.7% | 13.6% | 28.6% | 21.3% | 43.8% | 4.2% |
 | Pebble | 1 | 1.4% | 1.2% | 2.9% | 5.2% | 1.0% | 0.7% |
-| gologdb | 64 | 0.7% | 40.2% | 6.2% | 48.6% | 22.2% | 20.4% |
+| GoLogDB | 64 | 0.7% | 40.2% | 6.2% | 48.6% | 22.2% | 20.4% |
 | bbolt | 64 | 6.3% | 7.2% | 8.1% | 1.1% | 1.9% | 7.4% |
 | Badger | 64 | 174.9% | 344.2% | 273.4% | 364.4% | 448.6% | 151.4% |
 | Pebble | 64 | 10.2% | 13.8% | 41.7% | 10.6% | 13.1% | 25.9% |
@@ -121,12 +121,12 @@ Badger's rates fell across the five rounds. Its workload C rate at 64 threads fe
 
 | Store | Inserts per second |
 | --- | --- |
-| gologdb | 6,905 |
+| GoLogDB | 6,905 |
 | bbolt | 4,149 |
 | Badger | 10,482 |
 | Pebble | 22,773 |
 
-### gologdb In-Process and over TLS
+### GoLogDB In-Process and over TLS
 
 The in-process row runs go-ycsb on the server's one processor, and the TLS row runs it on a separate load generator.
 
@@ -139,17 +139,17 @@ The in-process row runs go-ycsb on the server's one processor, and the TLS row r
 
 A run of 500 updates from one thread counted the server's sync calls. bbolt's run held 300 updates.
 
-- gologdb made 2.00 `fsync` calls per update, with a mean of 2.65 ms each.
+- GoLogDB made 2.00 `fsync` calls per update, with a mean of 2.65 ms each.
 - Valkey made 1.00 `fdatasync` call per update, with a mean of 2.67 ms.
 - etcd made 1.04 `fdatasync` calls per update.
 - bbolt made 2.00 `fdatasync` calls per update.
 - Badger made 0.02 `fsync` calls per update and wrote through files opened with `O_DSYNC`.
 
-A run of 8,000 updates from 16 threads made 0.12 syncs per update for gologdb and Valkey and 0.14 for etcd.
+A run of 8,000 updates from 16 threads made 0.12 syncs per update for GoLogDB and Valkey and 0.14 for etcd.
 
 ## Extended Operations
 
-The basic operations are get, put, delete, and an ordered scan, and the extended operations are every other operation of gologdb. The extended runs used 500,000 records of 1 KB under the keys `tenant/<n>/item/<id>`, with 100 tenants of 5,000 items each. Each case ran for 15 seconds at 1 thread and at 64 threads over TLS. The gologdb server ran on an m9g.medium with a load generator of its own, an m9g.large. Each case runs in up to two variants for the same task. The `extended` variant uses gologdb's extended operation. The `plain` variant uses the basic operations alone. Get, put, and delete are one frame in both variants, so the `extended` and `plain` variants are the same operation for them and the tables list one gologdb result.
+The basic operations are get, put, delete, and an ordered scan, and the extended operations are every other operation of GoLogDB. The extended runs used 500,000 records of 1 KB under the keys `tenant/<n>/item/<id>`, with 100 tenants of 5,000 items each. Each case ran for 15 seconds at 1 thread and at 64 threads over TLS. The GoLogDB server ran on an m9g.medium with a load generator of its own, an m9g.large. Each case runs in up to two variants for the same task. The `extended` variant uses GoLogDB's extended operation. The `plain` variant uses the basic operations alone. Get, put, and delete are one frame in both variants, so the `extended` and `plain` variants are the same operation for them and the tables list one GoLogDB result.
 
 The bytes are per operation and come from the server's network counters at 1 thread, where "in" is what the server received and "out" is what it sent. The saved column is the `plain` variant's total minus the `extended` variant's total. The `plain` batch reads the item and the counter and writes both, and it gives up the atomicity of the single batch.
 
