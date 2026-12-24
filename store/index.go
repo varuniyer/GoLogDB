@@ -2,7 +2,6 @@ package store
 
 import (
 	"math/rand/v2"
-	"strings"
 )
 
 const skipListLevels = 20
@@ -48,7 +47,12 @@ func (index *index) nodesBefore(key string) [skipListLevels]*node {
 // prefixEnd returns the key that ends the keys with a prefix, which is the prefix without its trailing
 // bytes of 0xff and with its last remaining byte raised by one. A prefix of 0xff bytes alone is unbounded above, so it returns false.
 func prefixEnd(prefix string) (end string, bounded bool) {
-	if bound := strings.TrimRight(prefix, "\xff"); bound != "" {
+	bound := prefix
+	// The loop compares bytes, because strings.TrimRight reads any byte that is not valid UTF-8 as the cutset's.
+	for bound != "" && bound[len(bound)-1] == 0xff {
+		bound = bound[:len(bound)-1]
+	}
+	if bound != "" {
 		return bound[:len(bound)-1] + string([]byte{bound[len(bound)-1] + 1}), true
 	}
 	return "", false
