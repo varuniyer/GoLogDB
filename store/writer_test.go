@@ -255,13 +255,13 @@ func (running *writerRun) stop() int {
 	return int(running.acknowledged.Load())
 }
 
-// waitAcknowledged fails the test unless the writer prints a commit within 5 seconds, because the stores keep
-// their sequence across rounds and a round without a printed commit has no count to bound them by.
+// waitAcknowledged fails the test unless the writer prints a commit within a minute, because a round without one has
+// no count to bound the stores by. A slow disk can hold the writer's open and first syncs for seconds.
 func (running *writerRun) waitAcknowledged(t *testing.T, round int) {
-	for deadline := time.Now().Add(5 * time.Second); running.acknowledged.Load() == 0; time.Sleep(time.Millisecond) {
+	for deadline := time.Now().Add(time.Minute); running.acknowledged.Load() == 0; time.Sleep(time.Millisecond) {
 		if time.Now().After(deadline) {
 			running.stop()
-			t.Fatalf("round %d: the writer acknowledged nothing in 5 seconds", round)
+			t.Fatalf("round %d: the writer acknowledged nothing in a minute", round)
 		}
 	}
 }
