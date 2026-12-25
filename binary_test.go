@@ -128,6 +128,7 @@ func TestKilledServerKeepsEachAcknowledgedWrite(t *testing.T) {
 					round, clientNumber, value, version, acknowledged[clientNumber].Load(), versions[clientNumber].Load())
 			}
 			acknowledged[clientNumber].Store(number)
+			versions[clientNumber].Store(version)
 			sent[clientNumber].Store(number)
 			total += number
 		}
