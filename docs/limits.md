@@ -23,10 +23,13 @@ Each of these limits is a constant of the server.
 
 - The server holds at most 4,096 connections. Past that number a new connection waits unaccepted until another connection ends.
 - A connection has 10 seconds from its accept to complete the first frame and read the reply, the TLS handshake included.
-- The server ends a connection 5 minutes after its last complete request frame. A reply that the client leaves unread for 5 minutes also ends the connection.
+- The server ends a connection 5 minutes after its last complete request frame or transfer under a semaphore. A reply that the client leaves unread for 5 minutes also ends the connection.
 - A stream reply holds at most 8 MiB of the log or of a checkpoint's image, or one record of the log when that record is longer, and at most 4 stream reads run at once.
 - A replica reads a stream reply of at most 128 MiB.
-- The first frame's body is at most 4,096 bytes, and a request frame's body is at most 64 MiB. The server compares a frame's length with the cap before it allocates memory for the body, and it allocates as the body's bytes arrive.
+- The first frame's body is at most 4,096 bytes, and a request frame's body is at most 64 MiB. The server compares a frame's length with the cap before it allocates memory for the body, and a body of at most 256 KiB takes memory as it arrives.
+- A request frame over 256 KiB takes its length from a semaphore of 128 MiB, in units of 1 MiB, after its first 256 KiB arrived, and holds it until its reply is written. The server then allocates the whole body. A frame that finds too little left in the semaphore waits, and frames of at most 256 KiB pass it by.
+- A scan, a range scan, and a multi-get take 8 MiB from a second semaphore of 128 MiB before they build their reply, so at most 16 build at once. A reply of at most 256 KiB returns its share before the server writes it. A longer reply keeps up to 8 MiB until it is written.
+- Each 1 MiB of a request frame over 256 KiB must arrive within 10 seconds, and each 1 MiB of a scan or multi-get reply over 256 KiB must leave within 10 seconds, or the connection ends. Each semaphore admits frames in the order in which they ask.
 - A range delete removes at most 100,000 keys, and its reply says whether the range holds more.
 - A transaction names at most 10,000 conditions for keys and at most 16 conditions for ranges, and the reply is Invalid for more. The reply is Invalid too when its range conditions scan more keys than the store's scan limit, and Refused when a condition finds a change before the limit.
 - A condition for a value counts toward the 10,000 conditions for keys.
@@ -41,6 +44,6 @@ A primary that waits for replicas holds one write's connection for each waiting 
 
 The server leaves the Go runtime's memory limit at its default, which is unlimited. The cache and the changes in memory are bounded as [Store](#store) states, the Go heap grows to about twice its live size before a collection, and `GOMEMLIMIT` lowers that peak at a cost in throughput. An operator on a machine with little memory sets `-cache-bytes` and `-checkpoint-bytes` to fit it.
 
-Each connection keeps the buffer that held its last read reply, up to 256 KiB, for the next read reply, and one buffer for the frames of read requests of at most 64 KiB. The buffers of 4,096 connections hold at most about 1 GiB and 256 MiB.
+Each connection keeps the buffer that held its last read reply, up to 256 KiB, for the next read reply, and one buffer for the frames of read requests of at most 64 KiB. The buffers of 4,096 connections hold at most about 1 GiB and 256 MiB. [Server](#server) states the semaphores for larger requests and of scan and multi-get replies.
 
 The data directory holds the tree, the value files, the log after the checkpoint, and up to `-log-retain-bytes` of earlier log, plus the segments that a lagging connected replica has still to read. A replica that copies a checkpoint also holds the copy until it finishes.

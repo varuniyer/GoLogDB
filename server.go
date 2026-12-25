@@ -22,6 +22,7 @@ import (
 const (
 	maxConnections            = 4096
 	authenticationDeadline    = 10 * time.Second
+	defaultStallTimeout       = 10 * time.Second
 	idleTimeout               = 5 * time.Minute
 	maxHelloBytes             = 4096
 	maxRequestBytes           = 64 << 20
@@ -34,7 +35,8 @@ const (
 	maxStreamReplyBytes       = 128 << 20
 	scanPage                  = 1024
 	maxKeptFrameBytes         = 64 << 10
-	maxKeptReplyBytes         = 256 << 10
+	largeBytes                = 256 << 10
+	semaphoreBytes            = 128 << 20
 	deletedKeysPerCommit      = 4096
 	maxRangeDeleteKeys        = 100_000
 	maxKeyConditions          = 10_000
@@ -53,21 +55,24 @@ type limits struct {
 	failCommit             func() bool
 	replicaLiveness        time.Duration
 	synchronousTimeout     time.Duration
+	stallTimeout           time.Duration
 }
 
 // A server serves one store. administering serializes the administrative requests, so the
-// store's credentials and the credentials in memory change in one order. streamReads holds a slot for each
-// stream request that reads the log, so at most concurrentStreamReads chunks are in memory at once.
+// store's credentials and the credentials in memory change in one order. streamReads holds a slot for each stream
+// request that reads the log, so at most concurrentStreamReads chunks are in memory. The semaphores bound large requests and replies.
 type server struct {
-	limits          limits
-	store           *store.Store
-	pending         chan *submission
-	credentials     credentials
-	administering   chan struct{}
-	replica         bool
-	streamReads     chan struct{}
-	acknowledgments atomic.Pointer[store.Acknowledgments]
-	connections     atomic.Uint64
+	limits           limits
+	store            *store.Store
+	pending          chan *submission
+	credentials      credentials
+	administering    chan struct{}
+	replica          bool
+	streamReads      chan struct{}
+	requestSemaphore byteSemaphore
+	replySemaphore   byteSemaphore
+	acknowledgments  atomic.Pointer[store.Acknowledgments]
+	connections      atomic.Uint64
 }
 
 // newServer loads each project's credential from the store.
@@ -80,7 +85,8 @@ func newServer(opened *store.Store, admin *passwordCheck, adminNetworks []netip.
 	if err != nil {
 		return nil, err
 	}
-	server := &server{limits: limits{maxConnections, authenticationDeadline, idleTimeout, groupBytes, returnedBytes, streamChunkBytes, streamWait, nil, replicaLiveness, defaultSynchronousTimeout}, store: opened,
+	server := &server{limits: limits{maxConnections, authenticationDeadline, idleTimeout, groupBytes, returnedBytes, streamChunkBytes, streamWait, nil, replicaLiveness, defaultSynchronousTimeout, defaultStallTimeout}, store: opened,
+		requestSemaphore: newByteSemaphore(semaphoreBytes), replySemaphore: newByteSemaphore(semaphoreBytes),
 		pending: make(chan *submission, maxConnections), administering: make(chan struct{}, 1), streamReads: make(chan struct{}, concurrentStreamReads),
 		credentials: credentials{projects: map[string]*credential{}, admin: newCredential(nil, admin, ""), adminNetworks: adminNetworks, unknown: unknownCheck}}
 	return server, server.reloadCredentials()
@@ -300,13 +306,14 @@ func (server *server) serveConnection(socket net.Conn) {
 		socket.SetDeadline(time.Now().Add(server.limits.idleTimeout))
 		next := held
 		if held = nil; next == nil {
-			next = readRequest(reader, &frame)
+			next = server.readWithinSemaphore(socket, reader, &frame)
 		}
 		if next.status != statusOK {
 			// The frames after this one cannot be found, so the connection ends with this reply.
 			send([]byte{next.status})
 		}
 		if next.err != nil || next.status != statusOK {
+			server.requestSemaphore.release(next.units)
 			writer.Flush()
 			return
 		}
@@ -322,9 +329,31 @@ func (server *server) serveConnection(socket net.Conn) {
 		case administrative:
 			send(server.administer(incomingRequest, from))
 		case isRead(incomingRequest.operation):
+			// The size of a scan or multi-get reply is known only once it is built, so it takes the cap's units first.
+			units := 0
+			if operation := incomingRequest.operation; operation == operationMultiGet || operation == operationScan || operation == operationRangeScan {
+				units = server.replySemaphore.acquire(maxReplyBytes)
+			}
 			reply := server.read(incomingRequest, from, replies[:0])
-			send(reply)
-			if cap(reply) <= maxKeptReplyBytes {
+			if len(reply) <= largeBytes {
+				server.replySemaphore.release(units)
+				send(reply)
+			} else {
+				keptUnits := min(units, unitsFor(len(reply)))
+				server.replySemaphore.release(units - keptUnits)
+				binary.BigEndian.PutUint32(length[:], uint32(len(reply)))
+				writer.Write(length[:])
+				err := writer.Flush()
+				if err == nil {
+					err = server.transfer(socket.SetWriteDeadline, socket.Write, reply)
+				}
+				server.replySemaphore.release(keptUnits)
+				if err != nil {
+					return
+				}
+				socket.SetDeadline(time.Now().Add(server.limits.idleTimeout))
+			}
+			if cap(reply) <= largeBytes {
 				replies = reply
 			} else {
 				replies = nil
@@ -351,19 +380,66 @@ func (server *server) serveConnection(socket net.Conn) {
 				send(queued.reply)
 			}
 		}
+		server.requestSemaphore.release(next.units)
 		if held == nil && reader.Buffered() == 0 && writer.Flush() != nil {
 			return
 		}
 	}
 }
 
-// An incoming is a request frame as it arrived. A status other than statusOK is the reply to a
-// frame that is too large or outside the protocol, and err is a failed read.
+// An incoming is a request frame as it arrived. A status other than statusOK is the reply to a frame that is
+// too large or outside the protocol, err is a failed read, and units is what the frame holds of the request semaphore.
 type incoming struct {
 	request request
 	size    int
 	status  byte
 	err     error
+	units   int
+}
+
+// transfer moves content in pieces of one semaphoreUnit, each of which must finish within the stall timeout.
+func (server *server) transfer(setDeadline func(time.Time) error, move func([]byte) (int, error), content []byte) error {
+	for len(content) > 0 {
+		piece := content[:min(len(content), semaphoreUnit)]
+		if err := setDeadline(time.Now().Add(server.limits.stallTimeout)); err != nil {
+			return err
+		}
+		if _, err := move(piece); err != nil {
+			return err
+		}
+		content = content[len(piece):]
+	}
+	return nil
+}
+
+// readWithinSemaphore reads the next request. A frame over largeBytes takes its length from the request
+// semaphore once that many of its bytes arrived, and then arrives under the stall timeout.
+func (server *server) readWithinSemaphore(socket net.Conn, reader *bufio.Reader, frame *[]byte) *incoming {
+	header, err := reader.Peek(4)
+	if err != nil {
+		return &incoming{err: err}
+	}
+	length := binary.BigEndian.Uint32(header)
+	if length <= largeBytes || length > maxRequestBytes {
+		return readRequest(reader, frame)
+	}
+	reader.Discard(4)
+	first, err := io.ReadAll(io.LimitReader(reader, largeBytes))
+	if err == nil && len(first) < largeBytes {
+		err = io.ErrUnexpectedEOF
+	}
+	if err != nil {
+		return &incoming{err: err}
+	}
+	units := server.requestSemaphore.acquire(int(length))
+	body := make([]byte, length)
+	if err := server.transfer(socket.SetReadDeadline, func(piece []byte) (int, error) { return io.ReadFull(reader, piece) }, body[copy(body, first):]); err != nil {
+		return &incoming{err: err, units: units}
+	}
+	socket.SetDeadline(time.Now().Add(server.limits.idleTimeout))
+	decoded := incomingFromBody(body)
+	decoded.units = units
+	return decoded
 }
 
 func readRequest(reader *bufio.Reader, frame *[]byte) *incoming {
@@ -374,6 +450,10 @@ func readRequest(reader *bufio.Reader, frame *[]byte) *incoming {
 	if tooLarge {
 		return &incoming{status: statusTooLarge}
 	}
+	return incomingFromBody(body)
+}
+
+func incomingFromBody(body []byte) *incoming {
 	decoded, defined := decodeRequest(body)
 	if !defined {
 		return &incoming{status: statusMalformed}
