@@ -18,7 +18,6 @@ import (
 )
 
 var (
-	repository = environment("REPO", "/opt/gologdb")
 	// storeVolume is the mount point of a server's data file system, which also holds the Go toolchain.
 	storeVolume = environment("STORE_VOLUME", "/opt/store-volume")
 	terminal    = environment("TTY", "/dev/ttyS0")
@@ -27,6 +26,9 @@ var (
 	workloads   = bench + "/workloads"
 	data        = storeVolume + "/data"
 )
+
+// repositoryPath is where user data clones this repository on an instance.
+const repositoryPath = "/opt/gologdb"
 
 // The client ports of gologdb, Valkey, and etcd.
 const gologdbPort, valkeyPort, etcdPort = "7001", "6379", "2379"

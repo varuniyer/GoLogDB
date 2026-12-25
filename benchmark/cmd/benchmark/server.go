@@ -208,7 +208,7 @@ func serverAction(arguments []string) {
 		etcd, _, _ := strings.Cut(reportedOutput(bench+"/bin/etcd", "--version"), "\n")
 		fmt.Printf("kernel=%s nproc=%d mem_kb=%s fs=%s %s %s %s gologdb=%s selinux=%s\n", readValue("/proc/sys/kernel/osrelease"), runtime.NumCPU(), memory,
 			strings.ReplaceAll(reportedOutput("findmnt", "-no", "FSTYPE,OPTIONS", "-T", storeVolume), " ", ":"), underscored(valkey[:min(len(valkey), 40)]), underscored(etcd),
-			underscored(reportedOutput(storeVolume+"/go/bin/go", "version")), reportedOutput("git", "-C", repository, "rev-parse", "--short", "HEAD"), reportedOutput("getenforce"))
+			underscored(reportedOutput(storeVolume+"/go/bin/go", "version")), reportedOutput("git", "-C", repositoryPath, "rev-parse", "--short", "HEAD"), reportedOutput("getenforce"))
 	case "start-replica":
 		requireArguments(arguments, 2)
 		primary := arguments[1]
@@ -327,7 +327,7 @@ func serverAction(arguments []string) {
 		for _, directory := range directories {
 			runner.say("I " + runner.tag + " The synchronous in-process run is on " + directory + ", which is " + strings.ReplaceAll(reportedOutput("findmnt", "-no", "FSTYPE,SOURCE", "-T", directory), " ", ":") + ".")
 			test := exec.Command("go", "test", "-timeout", "60m", "-run", "TestMeasureSynchronousWrites", "-v", ".")
-			test.Dir, test.Env = repository, append(os.Environ(), "GOLOGDB_MEASURE=1", "TMPDIR="+directory)
+			test.Dir, test.Env = repositoryPath, append(os.Environ(), "GOLOGDB_MEASURE=1", "TMPDIR="+directory)
 			runner.sayOutput(test, "Y "+runner.tag+" "+directory+" ", "RESULT", true)
 		}
 		runner.say("I " + runner.tag + " The synchronous in-process run is done.")
@@ -339,7 +339,7 @@ func serverAction(arguments []string) {
 		removeAll(directory)
 		makeDirectories(directory)
 		source := directory + "/src"
-		if err := run("cp", "-r", repository, source); err != nil {
+		if err := run("cp", "-r", repositoryPath, source); err != nil {
 			fail(err)
 		}
 		removeAll(source + "/.git")

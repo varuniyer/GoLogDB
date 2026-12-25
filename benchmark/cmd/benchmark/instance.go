@@ -60,7 +60,7 @@ func prepareInstance(arguments []string) {
 	requireArguments(arguments, 1)
 	role := arguments[0]
 	// The instance's later programs inherit these.
-	for name, value := range map[string]string{"STORE_VOLUME": storeVolume, "TTY": terminal, "HOME": "/root"} {
+	for name, value := range map[string]string{"STORE_VOLUME": storeVolume, "TTY": terminal} {
 		if err := os.Setenv(name, value); err != nil {
 			fail(err)
 		}
@@ -103,7 +103,7 @@ func prepareInstance(arguments []string) {
 	}
 	check(os.MkdirAll(storeVolume, 0o755))
 	for _, file := range []string{"memory-endpoint.go.txt", "memory-difference.py"} {
-		must("cp", repository+"/benchmark/scripts/"+file, bench+"/")
+		must("cp", repositoryPath+"/benchmark/scripts/"+file, bench+"/")
 	}
 	note("The instance began booting.")
 	if role == "server" {
@@ -162,13 +162,13 @@ func prepareInstance(arguments []string) {
 
 	must("git", "clone", "-q", "https://github.com/pingcap/go-ycsb", "src-ycsb")
 	must("git", "-C", "src-ycsb", "checkout", "-q", "f030f9942393a8febbf4365c2d582711723159f5")
-	must("git", "-C", "src-ycsb", "apply", repository+"/benchmark/go-ycsb.patch")
+	must("git", "-C", "src-ycsb", "apply", repositoryPath+"/benchmark/go-ycsb.patch")
 	must("cp", "-r", "src-ycsb/workloads", workloads)
-	runIn("src-ycsb", "go", "mod", "edit", "-require=GoLogDB/benchmark@v0.0.0", "-replace=GoLogDB/benchmark="+repository+"/benchmark", "-require=GoLogDB@v0.0.0", "-replace=GoLogDB="+repository)
+	runIn("src-ycsb", "go", "mod", "edit", "-require=GoLogDB/benchmark@v0.0.0", "-replace=GoLogDB/benchmark="+repositoryPath+"/benchmark", "-require=GoLogDB@v0.0.0", "-replace=GoLogDB="+repositoryPath)
 	runIn("src-ycsb", "go", "build", "-o", bench+"/bin/", "./cmd/go-ycsb")
-	runIn(repository+"/benchmark", "go", "build", "-o", bench+"/bin/", "./cmd/benchmark", "./cmd/server-control-endpoint", "./cmd/operation-benchmark", "./cmd/create-project-credential", "./cmd/synchronous-writes")
+	runIn(repositoryPath+"/benchmark", "go", "build", "-o", bench+"/bin/", "./cmd/benchmark", "./cmd/server-control-endpoint", "./cmd/operation-benchmark", "./cmd/create-project-credential", "./cmd/synchronous-writes")
 	if role == "server" {
-		runIn(repository, "go", "build", "-o", bench+"/bin/gologdb", ".")
+		runIn(repositoryPath, "go", "build", "-o", bench+"/bin/gologdb", ".")
 		const etcdVersion = "v3.7.5"
 		const etcdRelease = "etcd-" + etcdVersion + "-linux-arm64"
 		check(verified("https://github.com/etcd-io/etcd/releases/download/"+etcdVersion+"/"+etcdRelease+".tar.gz", "etcd.tgz", "f213bf7cad661ff125d07dae8f9453425861a214e27946eab7d71babba20b9db"))
