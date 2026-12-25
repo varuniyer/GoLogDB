@@ -123,6 +123,8 @@ func main() {
 	cacheBytes := flag.Int("cache-bytes", store.DefaultOptions.CacheBytes, "The server keeps at most about this many bytes of the tree's decoded nodes in memory.")
 	checkpointBytes := flag.Int("checkpoint-bytes", store.DefaultOptions.CheckpointBytes, "A checkpoint is due once the changes in memory or the log's segment reach this many bytes, at least 1.")
 	logRetainBytes := flag.Int64("log-retain-bytes", store.DefaultOptions.LogRetainBytes, "The server retains this many bytes of the log before its checkpoint for replicas.")
+	requestSemaphoreBytes := flag.Int("request-semaphore-bytes", semaphoreBytes, fmt.Sprintf("The request frames over %d bytes hold at most this many bytes together, at least %d.", largeBytes, maxRequestBytes))
+	replySemaphoreBytes := flag.Int("reply-semaphore-bytes", semaphoreBytes, fmt.Sprintf("The scans, range scans, and multi-gets take %d bytes each of this many, at least %d.", maxReplyBytes, maxReplyBytes))
 	flag.Parse()
 	replicating := *replicaOf != ""
 	waiting, timeoutSet := false, false
@@ -131,7 +133,7 @@ func main() {
 	})
 	if *data == "" || *adminHashFile == "" || (*certificateFile == "") != (*keyFile == "") || replicating != (*replicaPasswordFile != "") ||
 		!replicating && (*replicaCertificateAuthorityFile != "" || *replicaName != replicationName || *replicaSynchronous) || replicating && *replicationHashFile != "" ||
-		*cacheBytes < 0 || *checkpointBytes < 1 || *logRetainBytes < 0 || waiting && *synchronousReplicas < 1 || waiting && (replicating || *replicationHashFile == "") || timeoutSet && (!waiting || *synchronousTimeout <= 0) {
+		*cacheBytes < 0 || *requestSemaphoreBytes < maxRequestBytes || *replySemaphoreBytes < maxReplyBytes || *checkpointBytes < 1 || *logRetainBytes < 0 || waiting && *synchronousReplicas < 1 || waiting && (replicating || *replicationHashFile == "") || timeoutSet && (!waiting || *synchronousTimeout <= 0) {
 		flag.Usage()
 		os.Exit(2)
 	}
@@ -223,6 +225,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	server.requestSemaphore, server.replySemaphore = newByteSemaphore(*requestSemaphoreBytes), newByteSemaphore(*replySemaphoreBytes)
 	if *replicationHashFile != "" {
 		replicationHash, err := os.ReadFile(*replicationHashFile)
 		if err != nil {
