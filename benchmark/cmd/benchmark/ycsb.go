@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"cmp"
 	"fmt"
@@ -38,16 +39,25 @@ var cpuField = regexp.MustCompile(`cpu=([0-9]+)/([0-9]+)/([0-9]+)`)
 var insertCount = regexp.MustCompile(`INSERT:([0-9]+)`)
 
 // A workloadRunner runs go-ycsb against one store after another and records their lines in the results file of
-// its directory out.
+// its directory out. Its statisticsLine function returns the server's statistics line.
 type workloadRunner struct {
 	out, tag, database string
 	properties, base   []string
 	recordCount        int64
+	statisticsLine     func() string
 }
 
-func newWorkloadRunner(out, tag string) *workloadRunner {
-	return &workloadRunner{out: out, tag: tag, recordCount: integer(records),
+func newWorkloadRunner(out, tag string, statisticsLine func() string) *workloadRunner {
+	return &workloadRunner{out: out, tag: tag, recordCount: integer(records), statisticsLine: statisticsLine,
 		base: []string{"-p", "writeallfields=true", "-p", "debug.pprof=127.0.0.1:0", "-p", "maxscanlength=100", "-p", "finishoperations=true", "-p", "badger.retry=true", "-p", "silence=false", "--interval", "100000"}}
+}
+
+// noFinish makes the signal that ends a run cancel the operations under way.
+func (runner *workloadRunner) noFinish() {
+	replacer := strings.NewReplacer("finishoperations=true", "finishoperations=false", "badger.retry=true", "badger.retry=false")
+	for i, argument := range runner.base {
+		runner.base[i] = replacer.Replace(argument)
+	}
 }
 
 func integer(text string) int64 {
@@ -58,7 +68,6 @@ func integer(text string) int64 {
 	return number
 }
 
-// writeLine writes one line to path under the flags and reports a failure on standard error.
 func writeLine(path string, flags int, line string) {
 	file, err := os.OpenFile(path, flags|os.O_WRONLY|os.O_CREATE, 0o644)
 	if err == nil {
@@ -70,7 +79,6 @@ func writeLine(path string, flags int, line string) {
 	}
 }
 
-// say appends a line to the results and writes it to the console.
 func (runner *workloadRunner) say(line string) {
 	writeLine(runner.out+"/results.txt", os.O_APPEND, line)
 	writeLine(terminal, os.O_TRUNC, line)
@@ -201,8 +209,7 @@ func (runner *workloadRunner) report(summaryLine, path, name string) {
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 	}
-	last := bytes.ReplaceAll(text[max(0, len(text)-400):], []byte("\n"), []byte(" "))
-	runner.say(fmt.Sprintf("E %s:%s The run printed no summary, and its last output is: %s", runner.tag, name, last))
+	runner.say(fmt.Sprintf("E %s:%s The run printed no summary, and its last output is: %s", runner.tag, name, bytes.ReplaceAll(text[max(0, len(text)-400):], []byte("\n"), []byte(" "))))
 }
 
 func (runner *workloadRunner) loadPhase(store string) {
@@ -218,10 +225,10 @@ func (runner *workloadRunner) loadPhase(store string) {
 
 func (runner *workloadRunner) runWorkload(store, workload string, threads int, round string) {
 	out := fmt.Sprintf("%s/%s.%s.%d.%s.txt", runner.out, store, workload, threads, round)
-	loadGenerator, server := cpu(), statisticsLine()
+	loadGenerator, server := cpu(), runner.statisticsLine()
 	ycsb(out, time.Duration(integer(seconds))*time.Second, slices.Concat([]string{"run", runner.database, "-P", workloads + "/workload" + workload}, runner.properties, runner.base,
 		[]string{"-p", "recordcount=" + strconv.FormatInt(runner.recordCount, 10), "-p", "operationcount=2000000000", "--threads", strconv.Itoa(threads)})...)
-	loadGeneratorAfter, serverAfter, line := cpu(), statisticsLine(), summary(out)
+	loadGeneratorAfter, serverAfter, line := cpu(), runner.statisticsLine(), summary(out)
 	runner.recordCount += inserted(line)
 	// A reading of the server's statistics that failed leaves its percentages empty.
 	var serverUse string
@@ -257,19 +264,58 @@ func fetch(url string, limit time.Duration) ([]byte, error) {
 	return body, err
 }
 
-// actionURL is the URL that runs a named action of serverAction on the server instance at address.
-func actionURL(address string, action ...string) string {
-	return "http://" + address + ":8000/do?a=" + strings.Join(action, "&a=")
+// download writes a URL's body to path, and leaves path as it was when the request fails.
+func download(url, path string, limit time.Duration) error {
+	body, err := fetch(url, limit)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, body, 0o644)
 }
 
-// dataSize returns the bytes that the data directory holds.
+func controlURL(address string) string {
+	return "http://" + address + ":8000"
+}
+
+func actionURL(address string, action ...string) string {
+	return controlURL(address) + "/do?a=" + strings.Join(action, "&a=")
+}
+
+func fileURL(address, name string) string {
+	return controlURL(address) + "/file?name=" + name
+}
+
+// sayOutput runs a command and says each line of its standard output that starts with keep, after prefix, as it
+// arrives. withStandardError adds its standard error, which otherwise goes to this process's.
+func (runner *workloadRunner) sayOutput(process *exec.Cmd, prefix, keep string, withStandardError bool) {
+	reader, writer := io.Pipe()
+	process.Stdout, process.Stderr = writer, os.Stderr
+	if withStandardError {
+		process.Stderr = writer
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		lines := bufio.NewScanner(reader)
+		for lines.Scan() {
+			if strings.HasPrefix(lines.Text(), keep) {
+				runner.say(prefix + strings.Trim(lines.Text(), " \t"))
+			}
+		}
+		_, _ = io.Copy(io.Discard, reader)
+	}()
+	if err := process.Run(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+	}
+	writer.Close()
+	<-done
+}
+
 func dataSize() string {
-	size, _ := output("du", "-sb", data)
-	size, _, _ = strings.Cut(size, "\t")
+	size, _, _ := strings.Cut(reportedOutput("du", "-sb", data), "\t")
 	return size
 }
 
-// statisticsLine returns the data directory's size, the processor ticks, and the network counters of this instance.
 func statisticsLine() string {
 	ticks := cpu()
 	line := fmt.Sprintf("du=%s cpu=%d/%d/%d ", dataSize(), ticks[0], ticks[1], ticks[2])

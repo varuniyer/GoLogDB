@@ -16,7 +16,7 @@ import (
 func readBuffers(arguments []string) {
 	requireArguments(arguments, 3)
 	round, limit, directory := arguments[0], arguments[1], arguments[2]
-	runner := newWorkloadRunner(bench+"/out", "")
+	runner := newWorkloadRunner(bench+"/out", "", statisticsLine)
 	memoryDirectory := "/dev/shm/readbuffers-" + round
 	const port, debug = "7012", "127.0.0.1:6072"
 	out := directory + "/r" + round
@@ -39,7 +39,6 @@ func readBuffers(arguments []string) {
 		os.Exit(1)
 	}
 	properties := []string{"-p", "gologdb.address=127.0.0.1:" + port, "-p", "gologdb.password_file=" + bench + "/pub/projpw", "-p", "writeallfields=true", "-p", "maxscanlength=100", "--interval", "100000"}
-	// loadGenerator runs a command on processors 1 to 3 with both outputs in the file path.
 	loadGenerator := func(path string, arguments ...string) {
 		file, err := os.Create(path)
 		if err != nil {
@@ -48,7 +47,7 @@ func readBuffers(arguments []string) {
 		defer file.Close()
 		process := exec.Command("taskset", append([]string{"-c", "1-3"}, arguments...)...)
 		process.Stdout, process.Stderr = file, file
-		// timeout ends each run with a signal, and the run's output shows what go-ycsb printed.
+		// timeout ends each run with a signal, so its exit status reports a failure.
 		_ = process.Run()
 	}
 	loadGenerator(out+"/load.txt", append([]string{bench + "/bin/go-ycsb", "load", "gologdb", "-P", workloads + "/workloada"}, append(properties, "-p", "recordcount="+records, "--threads", "64")...)...)
@@ -97,8 +96,8 @@ func readBuffers(arguments []string) {
 		<-sampled
 		line := summary(result)
 		recordCount += inserted(line)
-		difference, _ := output("python3", "-I", bench+"/memory-difference.py", counters("before"), counters("after"), out+"/pss."+tag, line)
-		runner.say(fmt.Sprintf("M r%s %s t%s %s %s", round, workload, threads, line, difference))
+		runner.say(fmt.Sprintf("M r%s %s t%s %s %s", round, workload, threads, line,
+			reportedOutput("python3", "-I", bench+"/memory-difference.py", counters("before"), counters("after"), out+"/pss."+tag, line)))
 		time.Sleep(3 * time.Second)
 	}
 	_ = server.Process.Signal(syscall.SIGTERM)

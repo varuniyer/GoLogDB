@@ -96,4 +96,4 @@ embedded | syncinprocess | readbuffers)
 replica) exit 0 ;;
 esac
 until curl -sf --max-time 10 "http://$LOADGEN:8000/do?a=run-plan&a=$NAME&a=$TAG&a=$ip&a=$PLAN&a=$STORE${REPLICA:+&a=$REPLICA}"; do sleep 10; done
-note "The run-plan script is started."
+note "The run-plan action is started."

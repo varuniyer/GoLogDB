@@ -17,6 +17,12 @@ import (
 // bench is the directory of an instance's programs, inputs, and results.
 const bench = "/opt/bench"
 
+func raiseFileLimit() {
+	if err := syscall.Setrlimit(syscall.RLIMIT_NOFILE, &syscall.Rlimit{Cur: 65536, Max: 65536}); err != nil {
+		fmt.Fprintln(os.Stderr, "Raising the limit of open files failed:", err)
+	}
+}
+
 func makeDirectories(paths ...string) {
 	for _, path := range paths {
 		if err := os.MkdirAll(path, 0o755); err != nil {
@@ -93,6 +99,16 @@ func awaitPort(port string) {
 	os.Exit(1)
 }
 
+func startBackground(log string, arguments ...string) {
+	self, err := os.Executable()
+	if err == nil {
+		_, err = startSession(log, self, arguments...)
+	}
+	if err != nil {
+		fail(err)
+	}
+}
+
 // createCredential sets the project's credential on the loopback server at port, with its output in log. The
 // transport arguments name what the connection verifies.
 func createCredential(log io.Writer, port string, transport ...string) error {
@@ -113,9 +129,7 @@ func finish(runner *workloadRunner, name string) {
 func serverAction(arguments []string) {
 	out := bench + "/out"
 	makeDirectories(out, storeDirectory)
-	if err := syscall.Setrlimit(syscall.RLIMIT_NOFILE, &syscall.Rlimit{Cur: 65536, Max: 65536}); err != nil {
-		fmt.Fprintln(os.Stderr, "Raising the limit of open files failed:", err)
-	}
+	raiseFileLimit()
 	badger := []string{"-p", "badger.dir=" + data + "/badger", "-p", "badger.sync_writes=true"}
 	requireArguments(arguments, 1)
 	action := arguments[0]
@@ -123,7 +137,7 @@ func serverAction(arguments []string) {
 	// tagged returns a runner of the run that the tag in the action's first argument names.
 	tagged := func() *workloadRunner {
 		requireArguments(arguments, 2)
-		return newWorkloadRunner(out, arguments[1])
+		return newWorkloadRunner(out, arguments[1], statisticsLine)
 	}
 	freshData := func() {
 		removeAll(data)
@@ -183,11 +197,6 @@ func serverAction(arguments []string) {
 	case "counters":
 		fmt.Println(statisticsLine())
 	case "info":
-		// A program that is missing leaves its field empty.
-		field := func(name string, arguments ...string) string {
-			text, _ := output(name, arguments...)
-			return text
-		}
 		var memory string
 		for line := range strings.Lines(readValue("/proc/meminfo")) {
 			if strings.HasPrefix(line, "MemTotal") {
@@ -195,21 +204,17 @@ func serverAction(arguments []string) {
 			}
 		}
 		underscored := func(text string) string { return strings.ReplaceAll(text, " ", "_") }
-		valkey := field(bench+"/bin/valkey-server", "--version")
-		etcd, _, _ := strings.Cut(field(bench+"/bin/etcd", "--version"), "\n")
+		valkey := reportedOutput(bench+"/bin/valkey-server", "--version")
+		etcd, _, _ := strings.Cut(reportedOutput(bench+"/bin/etcd", "--version"), "\n")
 		fmt.Printf("kernel=%s nproc=%d mem_kb=%s fs=%s %s %s %s gologdb=%s selinux=%s\n", readValue("/proc/sys/kernel/osrelease"), runtime.NumCPU(), memory,
-			strings.ReplaceAll(field("findmnt", "-no", "FSTYPE,OPTIONS", "-T", storeVolume), " ", ":"), underscored(valkey[:min(len(valkey), 40)]), underscored(etcd),
-			underscored(field(storeVolume+"/go/bin/go", "version")), field("git", "-C", repository, "rev-parse", "--short", "HEAD"), field("getenforce"))
+			strings.ReplaceAll(reportedOutput("findmnt", "-no", "FSTYPE,OPTIONS", "-T", storeVolume), " ", ":"), underscored(valkey[:min(len(valkey), 40)]), underscored(etcd),
+			underscored(reportedOutput(storeVolume+"/go/bin/go", "version")), reportedOutput("git", "-C", repository, "rev-parse", "--short", "HEAD"), reportedOutput("getenforce"))
 	case "start-replica":
 		requireArguments(arguments, 2)
 		primary := arguments[1]
 		freshData()
 		for name, path := range map[string]string{"ca.pem": bench + "/primary-ca.pem", "replpw": bench + "/replpw"} {
-			body, err := fetch("http://"+primary+":8000/file?name="+name, 0)
-			if err == nil {
-				err = os.WriteFile(path, body, 0o644)
-			}
-			if err != nil {
+			if err := download(fileURL(primary, name), path, 0); err != nil {
 				fail(err)
 			}
 		}
@@ -255,19 +260,11 @@ func serverAction(arguments []string) {
 		removeAll(data)
 		fmt.Println(line)
 	case "run-plan":
-		if _, err := startSession(os.DevNull, bench+"/run-plan.sh", arguments[1:]...); err != nil {
-			fail(err)
-		}
+		startBackground(os.DevNull, append([]string{"run-plan"}, arguments[1:]...)...)
 		fmt.Println("The job started.")
 	case "badger":
 		requireArguments(arguments, 2)
-		self, err := os.Executable()
-		if err == nil {
-			_, err = startSession(out+"/badger.log", self, "server", "badger-run", arguments[1])
-		}
-		if err != nil {
-			fail(err)
-		}
+		startBackground(out+"/badger.log", "server", "badger-run", arguments[1])
 		fmt.Println("The job started.")
 	case "badger-run":
 		runner := tagged()
@@ -277,10 +274,7 @@ func serverAction(arguments []string) {
 			runner.recordCount = integer(records)
 			// The finish variant keeps the nofinish settings, which the variant before it left.
 			if variant == "nofinish" {
-				replacer := strings.NewReplacer("finishoperations=true", "finishoperations=false", "badger.retry=true", "badger.retry=false")
-				for i, argument := range runner.base {
-					runner.base[i] = replacer.Replace(argument)
-				}
+				runner.noFinish()
 			}
 			store := "badger-" + variant
 			runner.loadPhase(store)
@@ -331,19 +325,10 @@ func serverAction(arguments []string) {
 		directories := []string{data + "/inprocess", "/dev/shm/inprocess"}
 		makeDirectories(directories...)
 		for _, directory := range directories {
-			mounted, _ := output("findmnt", "-no", "FSTYPE,SOURCE", "-T", directory)
-			runner.say("I " + runner.tag + " The synchronous in-process run is on " + directory + ", which is " + strings.ReplaceAll(mounted, " ", ":") + ".")
+			runner.say("I " + runner.tag + " The synchronous in-process run is on " + directory + ", which is " + strings.ReplaceAll(reportedOutput("findmnt", "-no", "FSTYPE,SOURCE", "-T", directory), " ", ":") + ".")
 			test := exec.Command("go", "test", "-timeout", "60m", "-run", "TestMeasureSynchronousWrites", "-v", ".")
 			test.Dir, test.Env = repository, append(os.Environ(), "GOLOGDB_MEASURE=1", "TMPDIR="+directory)
-			results, err := test.CombinedOutput()
-			if err != nil {
-				fmt.Fprintln(os.Stderr, err)
-			}
-			for line := range strings.Lines(string(results)) {
-				if strings.HasPrefix(line, "RESULT") {
-					runner.say("Y " + runner.tag + " " + directory + " " + strings.Trim(line, " \t\n"))
-				}
-			}
+			runner.sayOutput(test, "Y "+runner.tag+" "+directory+" ", "RESULT", true)
 		}
 		runner.say("I " + runner.tag + " The synchronous in-process run is done.")
 		finish(runner, "syncinprocess.done")

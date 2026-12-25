@@ -1,5 +1,5 @@
-// benchmark runs a server instance's named actions and the rounds of the read-buffers measurements.
-// Its actions are server and readbuffers.
+// benchmark runs each plan of a benchmark run on its load generator and server instances.
+// Its actions are server, run-plan, and readbuffers.
 package main
 
 import (
@@ -16,14 +16,12 @@ func environment(name, unset string) string {
 	return unset
 }
 
-// command returns a command that writes to this process's standard output and standard error.
 func command(name string, arguments ...string) *exec.Cmd {
 	prepared := exec.Command(name, arguments...)
 	prepared.Stdout, prepared.Stderr = os.Stdout, os.Stderr
 	return prepared
 }
 
-// named adds a command's arguments to the error that running it returned.
 func named(prepared *exec.Cmd, err error) error {
 	if err != nil {
 		return fmt.Errorf("%s: %w", strings.Join(prepared.Args, " "), err)
@@ -42,6 +40,15 @@ func output(name string, arguments ...string) (string, error) {
 	prepared.Stderr = os.Stderr
 	text, err := prepared.Output()
 	return strings.TrimRight(string(text), "\n"), named(prepared, err)
+}
+
+// reportedOutput returns what output returns and reports a failure on standard error.
+func reportedOutput(name string, arguments ...string) string {
+	text, err := output(name, arguments...)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+	}
+	return text
 }
 
 func requireArguments(arguments []string, count int) {
@@ -66,10 +73,10 @@ func fail(message any) {
 
 func main() {
 	actions := map[string]func([]string){
-		"server": serverAction, "readbuffers": readBuffers,
+		"server": serverAction, "run-plan": runPlan, "readbuffers": readBuffers,
 	}
 	if len(os.Args) < 2 || actions[os.Args[1]] == nil {
-		fail("Run it as benchmark ACTION ARGUMENTS..., where ACTION is server or readbuffers.")
+		fail("Run it as benchmark ACTION ARGUMENTS..., where ACTION is server, run-plan, or readbuffers.")
 	}
 	actions[os.Args[1]](os.Args[2:])
 }
