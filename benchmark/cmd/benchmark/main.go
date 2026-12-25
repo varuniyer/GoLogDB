@@ -1,5 +1,5 @@
-// benchmark runs each plan of a benchmark run on its load generator and server instances.
-// Its actions are server, run-plan, and readbuffers.
+// benchmark prepares the instances of a benchmark run and runs each plan on them.
+// Its actions are prepare-instance, server, run-plan, and readbuffers.
 package main
 
 import (
@@ -73,10 +73,10 @@ func fail(message any) {
 
 func main() {
 	actions := map[string]func([]string){
-		"server": serverAction, "run-plan": runPlan, "readbuffers": readBuffers,
+		"prepare-instance": prepareInstance, "server": serverAction, "run-plan": runPlan, "readbuffers": readBuffers,
 	}
 	if len(os.Args) < 2 || actions[os.Args[1]] == nil {
-		fail("Run it as benchmark ACTION ARGUMENTS..., where ACTION is server, run-plan, or readbuffers.")
+		fail("Run it as benchmark ACTION ARGUMENTS..., where ACTION is prepare-instance, server, run-plan, or readbuffers.")
 	}
 	actions[os.Args[1]](os.Args[2:])
 }

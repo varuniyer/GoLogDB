@@ -33,10 +33,10 @@ runcmd:
   exec >> /var/log/bench-init.log 2>&1
   echo "YB init" > /dev/ttyS0
   shutdown -h +$LIFETIME_MINUTES
-  dnf -y -q install git-core
+  dnf -y -q install git-core golang
   git clone -q https://github.com/varuniyer/GoLogDB /opt/gologdb
   git -C /opt/gologdb checkout -q $commit
-  bash /opt/gologdb/benchmark/scripts/start-instance.sh $args
+  env HOME=/root GOTOOLCHAIN=auto go -C /opt/gologdb/benchmark run ./cmd/benchmark prepare-instance $args
 EOT
 	} > $STATE/userdata-$name.yaml
 	id=$(aws ec2 run-instances --image-id $AMI --instance-type $type --security-group-ids $(cat $STATE/sg.id) \

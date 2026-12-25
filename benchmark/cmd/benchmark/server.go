@@ -125,7 +125,7 @@ func finish(runner *workloadRunner, name string) {
 	}
 }
 
-// serverAction runs one named action on a server instance, which the control endpoint or start-instance.sh asks for.
+// serverAction runs one named action on a server instance, which the control endpoint or prepareInstance asks for.
 func serverAction(arguments []string) {
 	out := bench + "/out"
 	makeDirectories(out, storeDirectory)
