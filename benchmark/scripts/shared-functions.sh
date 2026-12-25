@@ -1,7 +1,7 @@
 # shared-functions.sh holds what run-plan.sh and server.sh share.
 B=/opt/bench
 REPO=${REPO:-/opt/gologdb}
-BIG=${BIG:-/opt/big}
+BIG=${BIG:-/opt/store-volume}
 TTY=${TTY:-/dev/ttyS0}
 RECORDS=${RECORDS:-500000}
 SECS=${SECS:-30}

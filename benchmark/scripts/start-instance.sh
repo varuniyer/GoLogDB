@@ -45,7 +45,7 @@ git -C src-ycsb checkout -q f030f9942393a8febbf4365c2d582711723159f5
 git -C src-ycsb apply $REPO/benchmark/go-ycsb.patch
 cp -r src-ycsb/workloads $B/workloads
 (cd src-ycsb && go mod edit -require=GoLogDB/benchmark@v0.0.0 -replace=GoLogDB/benchmark=$REPO/benchmark -require=GoLogDB@v0.0.0 -replace=GoLogDB=$REPO && go build -o $B/bin/ ./cmd/go-ycsb)
-(cd $REPO/benchmark && go build -o $B/bin/ ./cmd/server-control-endpoint ./cmd/operation-benchmark ./cmd/create-project-credential ./cmd/synchronous-writes)
+(cd $REPO/benchmark && go build -o $B/bin/ ./cmd/benchmark ./cmd/server-control-endpoint ./cmd/operation-benchmark ./cmd/create-project-credential ./cmd/synchronous-writes)
 if [ $ROLE = server ]; then
 LOADGEN=$2 NAME=$3 TAG=$4 PLAN=$5 STORE=$6 REPLICA=${7:-}
 (cd $REPO && go build -o $B/bin/gologdb .)
@@ -90,7 +90,7 @@ note "The instance is ready at $ip."
 [ $ROLE = loadgen ] && exit 0
 case $PLAN in
 embedded | syncinprocess | readbuffers)
-	setsid $B/server.sh $PLAN-run $TAG $STORE > $B/out/$PLAN.log 2>&1 < /dev/null &
+	setsid $B/bin/benchmark server $PLAN-run $TAG $STORE > $B/out/$PLAN.log 2>&1 < /dev/null &
 	note "The $PLAN run is started."
 	exit 0 ;;
 replica) exit 0 ;;

@@ -22,7 +22,7 @@ func main() {
 				return
 			}
 		}
-		out, err := exec.Command(dir+"/server.sh", arguments...).CombinedOutput()
+		out, err := exec.Command(dir+"/bin/benchmark", append([]string{"server"}, arguments...)...).CombinedOutput()
 		if err != nil {
 			responseWriter.WriteHeader(500)
 			out = append(out, []byte("\n"+err.Error()+"\n")...)
