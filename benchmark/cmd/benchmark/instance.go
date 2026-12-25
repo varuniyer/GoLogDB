@@ -238,5 +238,5 @@ func prepareInstance(arguments []string) {
 		fmt.Fprintln(os.Stderr, err)
 		time.Sleep(10 * time.Second)
 	}
-	note("The run-plan script is started.")
+	note("The run-plan action is started.")
 }
