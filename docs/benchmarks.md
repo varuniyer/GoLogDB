@@ -2,16 +2,16 @@
 
 ## Setup
 
-The runs happened on 2026-12-22 with go-ycsb v1.0.3 on Fedora 45's kernel 7.3.9 with SELinux enforcing, in us-east-2. Every server instance was an m9g.medium with 1 processor and 3.8 GB of memory, except the four-processor runs and the read-buffers runs, which used an m9g.xlarge, and the in-process synchronous writes, which used an m9g.large. A load generator and its server ran in one availability zone, us-east-2c, except the four-processor Valkey pair and the read-buffers instance, which ran in us-east-2a. Each store kept its data on an ext4 file system on a 30 GB gp3 volume. Each run loaded 500,000 records of 1 KB through 64 threads, and every rate in this page is in operations per second.
+The runs happened on 2026-12-25 (UTC) with go-ycsb v1.0.3 on Fedora 45's kernel 7.3.9 with SELinux enforcing, in us-east-2. Every server instance was an m9g.medium with 1 processor and 3.8 GB of memory, except the four-processor runs and the read-buffers runs, which used an m9g.xlarge, and the in-process synchronous writes, which used an m9g.large. A load generator and its server ran in one availability zone, us-east-2c, except the network runs, whose load generator and three servers ran in us-east-2a. Each store kept its data on an ext4 file system on a 30 GB gp3 volume. Each run loaded 500,000 records of 1 KB through 64 threads, and every rate in this page is in operations per second.
 
-The GoLogDB server of the network runs was built from commit `98558a8` and every other GoLogDB server from commit `f4025d5`, both with Go 1.27.5.
+Every GoLogDB server was built from commit `58b67f1` with Go 1.27.5.
 
 The matched settings of the network stores are these.
 
 - The stores are GoLogDB, etcd 3.7.5, and Valkey 9.2.2 built from its release archive with TLS, and Valkey runs with `appendfsync always` (see [Comparison](comparison.md)).
 - Each server listens over TLS with a P-256 certificate from a per-instance certificate authority, and each client verifies the certificate against that authority. Every program uses its own default TLS version and cipher suites.
 - Every acknowledged write reached the disk. GoLogDB commits through a group-commit window of 2 milliseconds, etcd syncs its write-ahead log by default, and Valkey syncs on every write.
-- The load generator was an m9g.2xlarge with 8 processors. One go-ycsb process drove each server, and the drivers ran at the same time on the one load generator. Its CPU reached 55 percent at most in any run of these three stores.
+- The load generator was an m9g.2xlarge with 8 processors. One go-ycsb process drove each server, and the drivers ran at the same time on the one load generator. Its CPU reached 40 percent at most in any run of these three stores.
 - Each server started with a fresh load and ran five rounds. A round ran workloads A, B, C, F, D, and E in turn, each at 1 thread and then at 64 threads for 30 seconds. Every table reports the mean of the five rounds, and the spread is the highest minus the lowest round as a percentage of the mean. The minimum and maximum of each cell are in `benchmark/results/ycsb.csv`.
 
 ## Network Key-Value Stores
@@ -22,42 +22,42 @@ The workload E results list GoLogDB and etcd, because go-ycsb's Redis binding re
 
 | Store | A | B | C | D | F |
 | --- | --- | --- | --- | --- | --- |
-| GoLogDB | 257 | 1,801 | 6,862 | 1,879 | 382 |
-| etcd | 785 | 1,999 | 2,700 | 2,317 | 1,023 |
-| Valkey | 697 | 4,583 | 23,685 | 4,348 | 1,006 |
+| GoLogDB | 255 | 1,657 | 4,798 | 1,702 | 373 |
+| etcd | 745 | 1,680 | 2,219 | 1,898 | 948 |
+| Valkey | 610 | 2,872 | 4,697 | 2,839 | 906 |
 
-Workload E reached 1,240 for GoLogDB and 45 for etcd.
+Workload E reached 1,135 for GoLogDB and 40 for etcd.
 
 ### 64 Threads
 
 | Store | A | B | C | D | F |
 | --- | --- | --- | --- | --- | --- |
-| GoLogDB | 12,632 | 24,089 | 118,120 | 40,992 | 17,812 |
-| etcd | 2,848 | 5,186 | 9,080 | 6,614 | 3,620 |
-| Valkey | 9,730 | 13,516 | 162,750 | 13,614 | 10,424 |
+| GoLogDB | 13,846 | 33,282 | 121,096 | 66,643 | 18,195 |
+| etcd | 2,515 | 4,877 | 8,497 | 6,409 | 3,165 |
+| Valkey | 10,178 | 13,836 | 155,420 | 14,164 | 10,497 |
 
-Workload E reached 4,342 for GoLogDB and 52 for etcd.
+Workload E reached 4,480 for GoLogDB and 46 for etcd.
 
 ### Spread
 
 | Store | Threads | A | B | C | D | F |
 | --- | --- | --- | --- | --- | --- | --- |
-| GoLogDB | 1 | 4.8% | 12.6% | 14.6% | 4.7% | 2.0% |
-| etcd | 1 | 5.2% | 1.7% | 5.8% | 3.9% | 1.7% |
-| Valkey | 1 | 3.5% | 34.5% | 89.2% | 28.0% | 9.7% |
-| GoLogDB | 64 | 26.6% | 123.0% | 8.7% | 83.7% | 41.6% |
-| etcd | 64 | 16.0% | 4.6% | 6.8% | 6.7% | 15.4% |
-| Valkey | 64 | 21.7% | 0.7% | 5.8% | 0.7% | 0.5% |
+| GoLogDB | 1 | 2.0% | 6.2% | 29.0% | 3.4% | 2.0% |
+| etcd | 1 | 5.9% | 10.8% | 15.5% | 3.9% | 3.1% |
+| Valkey | 1 | 21.7% | 5.8% | 27.1% | 5.1% | 1.2% |
+| GoLogDB | 64 | 11.7% | 80.7% | 12.7% | 24.5% | 27.0% |
+| etcd | 64 | 13.1% | 24.1% | 26.3% | 4.8% | 14.8% |
+| Valkey | 64 | 1.1% | 2.4% | 1.8% | 6.8% | 0.7% |
 
-Workload E's spread was 14.5 percent at 1 thread and 7.7 percent at 64 threads for GoLogDB, and 29.3 and 26.7 percent for etcd. GoLogDB's log grew to 3.2 GB over the five rounds against 3.8 GB of memory, and its rates at 64 threads fell in rounds 3 to 5, where the server's I/O wait read 80 to 90 percent.
+Workload E's spread was 18.3 percent at 1 thread and 6.3 percent at 64 threads for GoLogDB, and 30.2 and 31.3 percent for etcd. GoLogDB's data directory grew from 1.1 GB after the load to 2.7 GB over the five rounds, against 3.8 GB of memory. Its workload B rate at 64 threads fell to 25,290 in round 3 and 15,231 in round 4, where the server's I/O wait read 73 and 77 percent, and reached 41,871 in round 5.
 
 ### Load Speed
 
 | Store | Inserts per second |
 | --- | --- |
-| GoLogDB | 7,101 |
-| etcd | 2,386 |
-| Valkey | 9,373 |
+| GoLogDB | 7,468 |
+| etcd | 2,121 |
+| Valkey | 9,306 |
 
 ### Four Processors
 
@@ -65,15 +65,15 @@ An m9g.xlarge server with 4 processors ran workloads A, B, C, D, and F at 64 thr
 
 | Store | A | B | C | D | F |
 | --- | --- | --- | --- | --- | --- |
-| GoLogDB | 14,188 | 109,583 | 359,264 | 112,178 | 21,148 |
-| etcd | 10,024 | 14,455 | 30,336 | 14,394 | 10,356 |
-| Valkey | 10,079 | 13,483 | 170,206 | 13,536 | 10,366 |
+| GoLogDB | 14,856 | 94,702 | 272,064 | 97,497 | 21,599 |
+| etcd | 10,049 | 14,644 | 31,160 | 14,597 | 10,414 |
+| Valkey | 10,392 | 13,638 | 162,822 | 13,658 | 10,476 |
 
 | Store | A | B | C | D | F |
 | --- | --- | --- | --- | --- | --- |
-| GoLogDB | 1% | 15% | 52% | 17% | 1% |
-| etcd | 6% | 11% | 25% | 11% | 6% |
-| Valkey | 1% | 1% | 52% | 1% | 1% |
+| GoLogDB | 2% | 26% | 62% | 27% | 3% |
+| etcd | 5% | 10% | 26% | 10% | 6% |
+| Valkey | 1% | 1% | 55% | 1% | 1% |
 
 ## In-Process Stores
 
@@ -88,43 +88,43 @@ Each store ran inside the go-ycsb process on the server instance with a sync on 
 
 | Store | A | B | C | D | E | F |
 | --- | --- | --- | --- | --- | --- | --- |
-| GoLogDB | 268 | 2,597 | 129,997 | 2,653 | 1,586 | 402 |
-| bbolt | 166 | 1,634 | 320,859 | 1,621 | 1,464 | 249 |
-| Badger | 658 | 3,075 | 4,878 | 5,321 | 39 | 1,025 |
-| Pebble | 757 | 6,497 | 59,174 | 7,201 | 3,884 | 1,132 |
+| GoLogDB | 268 | 2,619 | 183,883 | 2,655 | 1,996 | 402 |
+| bbolt | 165 | 1,632 | 264,170 | 1,621 | 1,338 | 248 |
+| Badger | 634 | 2,682 | 3,550 | 5,003 | 34 | 976 |
+| Pebble | 776 | 6,504 | 57,058 | 7,955 | 3,877 | 1,152 |
 
 ### 64 Threads
 
 | Store | A | B | C | D | E | F |
 | --- | --- | --- | --- | --- | --- | --- |
-| GoLogDB | 14,129 | 43,906 | 153,880 | 52,801 | 4,003 | 19,643 |
-| bbolt | 2,238 | 21,975 | 321,507 | 85,576 | 12,112 | 3,344 |
-| Badger | 10,283 | 35,958 | 87,841 | 51,803 | 641 | 16,527 |
-| Pebble | 18,186 | 24,599 | 63,500 | 46,334 | 7,395 | 18,771 |
+| GoLogDB | 13,132 | 42,705 | 178,048 | 49,973 | 5,629 | 19,746 |
+| bbolt | 2,233 | 21,629 | 316,338 | 85,535 | 12,023 | 3,343 |
+| Badger | 9,919 | 34,513 | 55,235 | 48,576 | 619 | 14,565 |
+| Pebble | 18,109 | 24,178 | 65,507 | 44,890 | 7,216 | 17,572 |
 
 ### Spread
 
 | Store | Threads | A | B | C | D | E | F |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| GoLogDB | 1 | 3.6% | 4.2% | 51.2% | 2.5% | 22.9% | 2.5% |
-| bbolt | 1 | 2.0% | 5.6% | 2.2% | 2.4% | 2.6% | 3.5% |
-| Badger | 1 | 5.7% | 13.6% | 28.6% | 21.3% | 43.8% | 4.2% |
-| Pebble | 1 | 1.4% | 1.2% | 2.9% | 5.2% | 1.0% | 0.7% |
-| GoLogDB | 64 | 0.7% | 40.2% | 6.2% | 48.6% | 22.2% | 20.4% |
-| bbolt | 64 | 6.3% | 7.2% | 8.1% | 1.1% | 1.9% | 7.4% |
-| Badger | 64 | 174.9% | 344.2% | 273.4% | 364.4% | 448.6% | 151.4% |
-| Pebble | 64 | 10.2% | 13.8% | 41.7% | 10.6% | 13.1% | 25.9% |
+| GoLogDB | 1 | 2.6% | 6.9% | 5.6% | 1.4% | 6.6% | 1.2% |
+| bbolt | 1 | 3.0% | 3.2% | 59.7% | 6.7% | 22.7% | 2.1% |
+| Badger | 1 | 12.9% | 42.2% | 48.0% | 29.4% | 44.9% | 8.0% |
+| Pebble | 1 | 12.7% | 1.2% | 13.4% | 2.4% | 1.5% | 1.0% |
+| GoLogDB | 64 | 48.0% | 47.9% | 14.2% | 75.4% | 9.0% | 27.4% |
+| bbolt | 64 | 6.9% | 7.3% | 9.2% | 1.1% | 3.4% | 7.3% |
+| Badger | 64 | 185.5% | 387.8% | 438.6% | 398.8% | 468.7% | 177.2% |
+| Pebble | 64 | 9.0% | 12.9% | 35.4% | 32.3% | 13.8% | 42.5% |
 
-Badger's rates fell across the five rounds. Its workload C rate at 64 threads fell from 245,590 in round 1 to 5,453 in round 5, and the server's I/O wait read 95 percent from round 3.
+Badger's rates fell across the five rounds. Its workload C rate at 64 threads fell from 246,339 in round 1 to 4,092 in round 5, and the server's I/O wait read 97 percent from round 3.
 
 ### Load Speed
 
 | Store | Inserts per second |
 | --- | --- |
-| GoLogDB | 6,905 |
-| bbolt | 4,149 |
-| Badger | 10,482 |
-| Pebble | 22,773 |
+| GoLogDB | 7,127 |
+| bbolt | 4,151 |
+| Badger | 10,480 |
+| Pebble | 22,874 |
 
 ### GoLogDB In-Process and over TLS
 
@@ -132,20 +132,20 @@ The in-process row runs go-ycsb on the server's one processor, and the TLS row r
 
 | Path | A | B | C | D | E | F |
 | --- | --- | --- | --- | --- | --- | --- |
-| In-process | 14,129 | 43,906 | 153,880 | 52,801 | 4,003 | 19,643 |
-| Over TLS | 12,632 | 24,089 | 118,120 | 40,992 | 4,342 | 17,812 |
+| In-process | 13,132 | 42,705 | 178,048 | 49,973 | 5,629 | 19,746 |
+| Over TLS | 13,846 | 33,282 | 121,096 | 66,643 | 4,480 | 18,195 |
 
 ## Syncs per Acknowledged Update
 
-A run of 500 updates from one thread counted the server's sync calls. bbolt's run held 300 updates.
+A run of 500 updates from one thread counted the server's sync calls after a load of 500,000 records. bbolt's run held 300 updates. GoLogDB, Valkey, and etcd ran on an m9g.medium under `strace -f --seccomp-bpf`, which stops a server at its sync calls alone, with go-ycsb on an m9g.large. bbolt and Badger ran inside go-ycsb on an m9g.medium under `strace`.
 
 - GoLogDB made 2.00 `fsync` calls per update, with a mean of 2.65 ms each.
-- Valkey made 1.00 `fdatasync` call per update, with a mean of 2.67 ms.
+- Valkey made 1.00 `fdatasync` call per update, with a mean of 2.68 ms.
 - etcd made 1.04 `fdatasync` calls per update.
 - bbolt made 2.00 `fdatasync` calls per update.
-- Badger made 0.02 `fsync` calls per update and wrote through files opened with `O_DSYNC`.
+- Badger made 0.01 `fsync` calls per update and wrote through files opened with `O_DSYNC`.
 
-A run of 8,000 updates from 16 threads made 0.12 syncs per update for GoLogDB and Valkey and 0.14 for etcd.
+A run of 8,000 updates from 16 threads made 0.125 syncs per update for GoLogDB and Valkey and 0.46 for etcd.
 
 ## Extended Operations
 
@@ -158,69 +158,69 @@ The bytes are per operation and come from the server's network counters at 1 thr
 | get | 113 | 1,093 | 113 | 1,093 | 0 |
 | multiget | 635 | 15,284 | 2,260 | 16,795 | 3,136 |
 | put | 1,108 | 87 | 1,108 | 87 | 0 |
-| delete | 102 | 87 | 102 | 87 | 0 |
+| delete | 104 | 87 | 104 | 87 | 0 |
 | exists | 113 | 89 | 113 | 1,093 | 1,004 |
-| listkeys | 108 | 3,384 | 197 | 104,072 | 100,777 |
-| limit | 160 | 10,454 | 9,074 | 5,197,273 | 5,195,733 |
-| reverse | 160 | 10,454 | 9,424 | 5,197,292 | 5,196,102 |
-| cursor | 213 | 104,072 | 5,108 | 2,702,736 | 2,603,559 |
-| count | 104 | 87 | 209 | 165,512 | 165,530 |
-| groupcount | 95 | 2,383 | 34,563 | 16,538,671 | 16,570,756 |
+| listkeys | 108 | 3,384 | 203 | 104,072 | 100,783 |
+| limit | 160 | 10,454 | 10,089 | 5,197,270 | 5,196,745 |
+| reverse | 160 | 10,454 | 9,982 | 5,197,314 | 5,196,682 |
+| cursor | 227 | 104,072 | 5,386 | 2,702,721 | 2,603,808 |
+| count | 104 | 87 | 184 | 165,512 | 165,505 |
+| groupcount | 95 | 2,383 | 32,547 | 16,538,484 | 16,568,553 |
 | condget | 113 | 89 | 113 | 1,093 | 1,004 |
-| batch | 1,288 | 1,192 | 1,425 | 1,363 | 308 |
-| lease | 114 | 87 | 186 | 173 | 158 |
-| rangescan | 223 | 104,080 | 382 | 104,208 | 287 |
-| rangedelete | 131 | 122 | 469 | 515 | 731 |
+| batch | 1,288 | 1,192 | 1,426 | 1,364 | 310 |
+| lease | 114 | 87 | 185 | 172 | 156 |
+| rangescan | 231 | 104,080 | 403 | 104,208 | 300 |
+| rangedelete | 135 | 124 | 491 | 535 | 767 |
 | conditionversion | 145 | 99 | 318 | 273 | 347 |
 | conditionvalue | 1,149 | 99 | 318 | 1,277 | 347 |
 | conditionrange | 170 | 99 | 334 | 3,568 | 3,633 |
 | putprevious | 1,108 | 1,100 | 1,221 | 1,180 | 193 |
-| deleteprevious | 102 | 1,100 | 213 | 1,180 | 191 |
+| deleteprevious | 104 | 1,100 | 217 | 1,180 | 193 |
 
 The next table gives rates in operations per second and latencies in microseconds. A batch at 64 threads can fail its condition, because 64 threads update the same 100 counters at once.
 
 | Operation | Variant | Rate at 1 thread | p50 at 1 thread | p99 at 1 thread | Rate at 64 threads | p50 at 64 threads | p99 at 64 threads |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| get | extended | 8,768 | 109 | 175 | 127,111 | 482 | 894 |
-| multiget | extended | 5,294 | 180 | 324 | 16,457 | 3,737 | 12,103 |
-| multiget | plain | 435 | 2,280 | 2,701 | 6,843 | 8,992 | 20,094 |
-| put | extended | 133 | 7,522 | 7,821 | 6,891 | 8,829 | 29,447 |
-| delete | extended | 132 | 7,583 | 7,882 | 7,929 | 7,940 | 9,974 |
-| exists | extended | 8,904 | 107 | 178 | 149,178 | 411 | 752 |
-| exists | plain | 8,703 | 111 | 159 | 126,625 | 482 | 847 |
-| listkeys | extended | 7,426 | 118 | 237 | 36,503 | 980 | 9,390 |
-| listkeys | plain | 2,273 | 381 | 638 | 6,423 | 9,323 | 26,212 |
-| limit | extended | 6,537 | 138 | 334 | 47,449 | 1,199 | 7,403 |
-| limit | plain | 43 | 16,542 | 55,805 | 75 | 827,096 | 1,623,042 |
-| reverse | extended | 6,812 | 137 | 302 | 45,439 | 1,258 | 7,562 |
-| reverse | plain | 44 | 15,931 | 52,826 | 76 | 811,429 | 1,631,682 |
-| cursor | extended | 2,411 | 378 | 749 | 6,307 | 9,470 | 26,872 |
-| cursor | plain | 80 | 6,788 | 35,066 | 118 | 507,187 | 1,124,398 |
-| count | extended | 5,284 | 188 | 235 | 12,547 | 5,055 | 10,305 |
-| count | plain | 799 | 773 | 5,846 | 1,110 | 48,256 | 124,455 |
-| groupcount | extended | 98 | 10,186 | 11,764 | 98 | 633,172 | 1,291,352 |
-| groupcount | plain | 7 | 150,134 | 200,390 | 14 | 4,122,459 | 6,395,662 |
-| condget | extended | 9,116 | 107 | 143 | 161,758 | 355 | 660 |
-| condget | plain | 8,609 | 111 | 167 | 132,971 | 471 | 827 |
-| batch | extended | 128 | 7,808 | 8,101 | 6,336 | 9,567 | 31,533 |
-| batch | plain | 66 | 15,229 | 15,573 | 3,469 | 17,833 | 44,239 |
-| lease | extended | 134 | 7,461 | 7,727 | 7,914 | 8,020 | 8,479 |
-| lease | plain | 178 | 7,597 | 7,899 | 66,554 | 272 | 12,044 |
-| rangescan | extended | 2,419 | 373 | 690 | 6,382 | 9,363 | 26,530 |
-| rangescan | plain | 1,544 | 659 | 1,220 | 5,965 | 9,685 | 26,100 |
-| rangedelete | extended | 133 | 7,487 | 7,776 | 6,642 | 9,109 | 29,983 |
-| rangedelete | plain | 126 | 7,932 | 8,253 | 6,201 | 9,354 | 35,124 |
-| conditionversion | extended | 132 | 7,595 | 7,879 | 7,685 | 8,209 | 9,308 |
-| conditionversion | plain | 122 | 8,234 | 8,510 | 7,125 | 8,857 | 9,561 |
-| conditionvalue | extended | 133 | 7,491 | 7,827 | 7,416 | 8,344 | 28,406 |
-| conditionvalue | plain | 127 | 7,857 | 8,144 | 7,037 | 8,927 | 14,223 |
-| conditionrange | extended | 134 | 7,471 | 7,738 | 7,447 | 8,471 | 9,270 |
-| conditionrange | plain | 125 | 7,882 | 8,466 | 5,872 | 9,621 | 38,342 |
-| putprevious | extended | 131 | 7,643 | 7,951 | 6,652 | 9,040 | 30,549 |
-| putprevious | plain | 129 | 7,728 | 8,057 | 6,491 | 9,405 | 31,059 |
-| deleteprevious | extended | 132 | 7,601 | 7,932 | 7,722 | 8,085 | 12,120 |
-| deleteprevious | plain | 131 | 7,599 | 7,894 | 7,500 | 8,376 | 9,682 |
-| sequence | extended | 9,086 | 105 | 153 | 249,303 | 217 | 451 |
+| get | extended | 8,348 | 113 | 178 | 148,384 | 415 | 894 |
+| multiget | extended | 5,848 | 161 | 330 | 22,626 | 2,733 | 7,631 |
+| multiget | plain | 432 | 2,268 | 2,798 | 8,039 | 7,817 | 15,726 |
+| put | extended | 133 | 7,496 | 7,804 | 7,483 | 8,755 | 15,393 |
+| delete | extended | 134 | 7,464 | 7,698 | 7,940 | 8,025 | 8,891 |
+| exists | extended | 8,876 | 109 | 157 | 178,369 | 346 | 569 |
+| exists | plain | 4,753 | 110 | 760 | 131,551 | 421 | 1,241 |
+| listkeys | extended | 7,761 | 120 | 197 | 53,316 | 898 | 8,196 |
+| listkeys | plain | 2,333 | 383 | 847 | 5,449 | 11,734 | 25,341 |
+| limit | extended | 6,955 | 136 | 230 | 41,399 | 1,381 | 7,672 |
+| limit | plain | 60 | 13,511 | 30,956 | 89 | 772,579 | 1,408,887 |
+| reverse | extended | 6,636 | 142 | 242 | 40,326 | 1,405 | 8,003 |
+| reverse | plain | 59 | 13,577 | 30,941 | 90 | 767,274 | 1,319,317 |
+| cursor | extended | 2,308 | 382 | 913 | 5,409 | 11,826 | 25,623 |
+| cursor | plain | 119 | 6,700 | 16,823 | 151 | 420,482 | 849,919 |
+| count | extended | 7,503 | 129 | 184 | 34,520 | 1,578 | 8,999 |
+| count | plain | 1,215 | 686 | 4,128 | 1,880 | 28,191 | 71,946 |
+| groupcount | extended | 1,228 | 807 | 900 | 1,398 | 46,119 | 58,289 |
+| groupcount | plain | 11 | 105,680 | 113,304 | 19 | 3,388,931 | 4,758,713 |
+| condget | extended | 9,036 | 108 | 143 | 199,844 | 319 | 495 |
+| condget | plain | 9,047 | 106 | 146 | 142,331 | 418 | 789 |
+| batch | extended | 128 | 7,778 | 8,140 | 6,661 | 9,541 | 22,161 |
+| batch | plain | 66 | 15,225 | 15,656 | 3,584 | 17,677 | 48,717 |
+| lease | extended | 134 | 7,470 | 7,715 | 8,024 | 7,948 | 8,411 |
+| lease | plain | 179 | 7,630 | 7,963 | 111,657 | 214 | 10,707 |
+| rangescan | extended | 2,320 | 391 | 790 | 5,453 | 11,710 | 25,403 |
+| rangescan | plain | 1,447 | 648 | 1,217 | 5,071 | 10,281 | 25,098 |
+| rangedelete | extended | 134 | 7,485 | 7,716 | 7,022 | 9,051 | 9,673 |
+| rangedelete | plain | 130 | 7,665 | 7,960 | 6,527 | 9,380 | 26,337 |
+| conditionversion | extended | 134 | 7,471 | 7,736 | 7,887 | 8,063 | 8,578 |
+| conditionversion | plain | 129 | 7,732 | 7,958 | 7,336 | 8,666 | 9,334 |
+| conditionvalue | extended | 134 | 7,472 | 7,694 | 7,679 | 8,243 | 9,900 |
+| conditionvalue | plain | 130 | 7,696 | 7,993 | 7,239 | 8,774 | 9,576 |
+| conditionrange | extended | 134 | 7,472 | 7,707 | 7,788 | 8,192 | 8,595 |
+| conditionrange | plain | 129 | 7,728 | 8,142 | 6,731 | 9,193 | 20,793 |
+| putprevious | extended | 133 | 7,507 | 7,774 | 7,092 | 8,998 | 28,069 |
+| putprevious | plain | 129 | 7,720 | 8,042 | 6,532 | 9,358 | 38,268 |
+| deleteprevious | extended | 132 | 7,604 | 7,890 | 7,881 | 8,061 | 9,661 |
+| deleteprevious | plain | 126 | 7,928 | 8,230 | 7,583 | 8,383 | 9,052 |
+| sequence | extended | 9,299 | 103 | 177 | 256,387 | 228 | 365 |
 
 The operations added by the range, condition, previous-value, and sequence frames run as follows.
 
@@ -234,15 +234,15 @@ The operations added by the range, condition, previous-value, and sequence frame
 
 The server reads each value into its reply and keeps one reply buffer of at most 256 KiB and one frame buffer for each connection (see [Limits](limits.md)). These runs differ from the runs above in setup, so their rates stay apart from those tables.
 
-- The server ran at commit `f4025d5` on an m9g.xlarge, on one processor (`taskset -c 0`) with plain loopback and a data directory on memory-backed storage, so every sync cost nothing. go-ycsb ran on the three other processors, and each run lasted 30 seconds after a load of 500,000 records of ten 100-byte fields.
+- The server ran at commit `58b67f1` on an m9g.xlarge, on one processor (`taskset -c 0`) with plain loopback and a data directory on memory-backed storage, so every sync cost nothing. go-ycsb ran on the three other processors, and each run lasted 30 seconds after a load of 500,000 records of ten 100-byte fields.
 - Cells use the convention in Setup, with the minimum and maximum of the five runs in parentheses.
 
 | workload, threads | operations per second | p50, µs | p99, µs | bytes allocated per operation | collector's share of the Go runtime's CPU time | peak PSS, MB |
 |---|---|---|---|---|---|---|
-| C 64 | 129,313 (125,296 to 131,428) | 466 (458 to 481) | 1,011 (994 to 1,051) | 470 | 4.7% (4.6 to 4.7) | 184 (184 to 185) |
-| C 256 | 127,335 (123,811 to 131,813) | 1,928 (1,855 to 1,982) | 5,490 (5,271 to 5,675) | 477 | 3.8% (3.7 to 4.1) | 225 (221 to 227) |
-| E 64 | 14,301 (14,038 to 14,865) | 4,061 (3,873 to 4,147) | 15,828 (15,543 to 16,095) | 15,728 | 12.1% (11.7 to 12.8) | 264 (261 to 266) |
-| E 256 | 13,718 (13,434 to 14,382) | 17,887 (16,991 to 18,319) | 44,159 (42,335 to 45,023) | 16,044 | 10.2% (10.0 to 10.5) | 337 (332 to 340) |
+| C 64 | 140,124 (139,006 to 142,134) | 435 (428 to 439) | 1,116 (1,108 to 1,131) | 1,518 | 2.3% (2.2 to 2.3) | 333 (330 to 336) |
+| C 256 | 136,247 (135,104 to 137,338) | 1,827 (1,812 to 1,841) | 4,295 (4,227 to 4,383) | 1,470 | 1.9% (1.9 to 2.0) | 384 (381 to 387) |
+| E 64 | 12,439 (12,352 to 12,519) | 4,906 (4,879 to 4,935) | 13,596 (13,543 to 13,671) | 63,644 | 7.5% (7.4 to 7.5) | 463 (459 to 467) |
+| E 256 | 12,404 (12,285 to 12,514) | 20,383 (20,191 to 20,591) | 39,397 (38,815 to 39,871) | 62,191 | 7.1% (7.0 to 7.1) | 628 (623 to 635) |
 
 ## Synchronous Writes
 
@@ -252,9 +252,9 @@ A primary started with `-synchronous-replicas 1` waits for a replica on a second
 
 | Connections | Rate without the replica | Rate with it | Ratio | p50, ms | p99, ms |
 | --- | --- | --- | --- | --- | --- |
-| 1 | 133 (131 to 134) | 78 (78 to 78) | 0.59 | 7.5 to 12.8 | 7.7 to 13.2 |
-| 64 | 7,928 (7,908 to 7,956) | 4,688 (4,672 to 4,704) | 0.59 | 8.1 to 13.6 | 8.4 to 14.0 |
-| 256 | 29,074 (28,680 to 29,317) | 15,346 (15,131 to 15,514) | 0.53 | 8.7 to 16.6 | 10.1 to 18.8 |
+| 1 | 133 (131 to 138) | 78 (77 to 78) | 0.58 | 7.5 to 12.9 | 7.8 to 13.3 |
+| 64 | 7,952 (7,939 to 7,972) | 4,683 (4,674 to 4,694) | 0.59 | 8.0 to 13.7 | 8.6 to 14.1 |
+| 256 | 28,779 (28,657 to 28,904) | 15,447 (15,287 to 15,655) | 0.54 | 8.7 to 16.5 | 12.7 to 19.1 |
 
 Every write succeeded in the 30 runs.
 
@@ -264,21 +264,23 @@ Every write succeeded in the 30 runs.
 
 | Store location | Connections | Rate without the replica | Rate with it | Ratio |
 | --- | --- | --- | --- | --- |
-| Disk | 1 | 136 | 79 | 0.58 |
-| Disk | 64 | 8,007 | 3,571 | 0.45 |
-| Disk | 256 | 26,441 | 13,910 | 0.53 |
-| Memory | 1 | 470 | 460 | 0.98 |
-| Memory | 64 | 25,022 | 23,396 | 0.94 |
-| Memory | 256 | 66,098 | 71,264 | 1.08 |
+| Disk | 1 | 136 | 78 | 0.57 |
+| Disk | 64 | 8,049 | 3,385 | 0.42 |
+| Disk | 256 | 26,882 | 14,517 | 0.54 |
+| Memory | 1 | 470 | 456 | 0.97 |
+| Memory | 64 | 24,983 | 23,079 | 0.92 |
+| Memory | 256 | 66,359 | 67,720 | 1.02 |
 
-The median latency at 1 connection rose from 7.4 to 12.7 milliseconds on disk and from 2.1 to 2.2 milliseconds in memory.
+The median latency at 1 connection rose from 7.4 to 12.8 milliseconds on disk and from 2.1 to 2.2 milliseconds in memory.
 
 ## Errors
 
-The go-ycsb runs above let in-flight operations finish (go-ycsb's `finishoperations`) and retry Badger conflicts, and they reported zero errors. Without those two settings, go-ycsb counts errors from two sources. The extended runs recorded 5 failed batch conditions for the `extended` variant at 64 threads.
+The go-ycsb runs behind the tables above set go-ycsb's `finishoperations`, which lets in-flight operations finish, and retry Badger conflicts. Their only errors were Valkey's workload E scans, which go-ycsb's Redis binding rejects. The extended runs recorded 3 failed batch conditions for the `extended` variant at 64 threads.
+
+Separate runs without those two settings counted errors from two sources.
 
 - etcd's workload A counts one error for each thread. `cmd/benchmark` ends go-ycsb with a signal, which cancels each thread's in-flight operation with `context canceled`. A run at 1 thread counted 1 such error and a run at 64 threads counted 64.
-- Badger's workload A, B, and F runs at 64 threads counted 30 to 41 `Transaction Conflict. Please retry` errors, because the binding's update reads and writes a record in one optimistic transaction and gives up on a conflict. The patch retries on `badger.ErrConflict`.
+- Badger's workload A, B, and F runs at 64 threads counted 35, 1, and 31 `Transaction Conflict. Please retry` errors after one load, and 37, 29, and 30 after a second load. The errors occur because the binding's update reads and writes a record in one optimistic transaction and gives up on a conflict. The patch retries on `badger.ErrConflict`.
 
 ## Rerunning
 
