@@ -50,7 +50,7 @@ A second process, the writer, commits without end and prints each commit's numbe
 
 ## Running the checks
 
-The image build of [bootc-sealed-VM](https://github.com/varuniyer/bootc-sealed-VM) runs `go run ./check` and publishes the image only when it passes. [`check/`](../check/main.go) holds the commands of the unit, race, fuzz, power-cut, and Python client checks.
+The image build of [sealed-Go-Linux](https://github.com/varuniyer/sealed-Go-Linux) runs `go run ./check` and publishes the image only when it passes. [`check/`](../check/main.go) holds the commands of the unit, race, fuzz, power-cut, and Python client checks.
 
 The dm-flakey tests run once on ext4 and once on XFS, and the LazyFS tests run on a LazyFS that the check builds from its pinned commit.
 
