@@ -34,6 +34,9 @@ const (
 	operationPutReturningPrevious     = 12
 	operationDeleteReturningPrevious  = 13
 	operationSetCredential            = 16
+	operationDeleteCredential         = 17
+	operationListCredentials          = 18
+	operationDeleteProjectKeys        = 19
 	operationSetCompressionDictionary = 22
 
 	statusOK             = 0
@@ -585,9 +588,37 @@ func (c *Client) SetCredential(name, password string) error {
 	return err
 }
 
+// DeleteCredential deletes a project's credential and returns whether it existed. The project's keys stay.
+func (c *Client) DeleteCredential(name string) (bool, error) {
+	reply, err := c.call(request(operationDeleteCredential, []byte(name)))
+	if err != nil {
+		return false, err
+	}
+	existed := reply.flag()
+	return existed, reply.err
+}
+
+// ListCredentials returns the names of the projects that have a credential, in order.
+func (c *Client) ListCredentials() ([]string, error) {
+	reply, err := c.call([]byte{operationListCredentials})
+	if err != nil {
+		return nil, err
+	}
+	var names []string
+	for range reply.count() {
+		names = append(names, string(reply.bytes()))
+	}
+	return names, reply.err
+}
+
 // SetCompressionDictionary stores a compression dictionary that the server's later commits use (see
 // docs/format.md). The administrative credential alone may call this.
 func (c *Client) SetCompressionDictionary(number uint32, dictionary []byte) error {
 	_, err := c.call(appendBytes(binary.BigEndian.AppendUint32([]byte{operationSetCompressionDictionary}, number), dictionary))
 	return err
+}
+
+// DeleteProjectKeys deletes every key of a project whose credential is deleted, and returns their number.
+func (c *Client) DeleteProjectKeys(name string) (uint64, error) {
+	return c.number(request(operationDeleteProjectKeys, []byte(name)))
 }

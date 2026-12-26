@@ -38,7 +38,10 @@ type clientUnderTest interface {
 	DeleteRange(start []byte, end *[]byte, limit *uint32) (uint64, error)
 	Lease(key, owner []byte, milliseconds uint64) (client.Lease, error)
 	SetCredential(name, password string) error
+	DeleteCredential(name string) (bool, error)
+	ListCredentials() ([]string, error)
 	SetCompressionDictionary(number uint32, dictionary []byte) error
+	DeleteProjectKeys(name string) (uint64, error)
 }
 
 // A dialer connects one client, over TLS when certificateAuthorityFile is set.

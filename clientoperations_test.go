@@ -304,6 +304,47 @@ func TestClientsLease(t *testing.T) {
 	})
 }
 
+func TestClientsProjectsAndCredentials(t *testing.T) {
+	forEachClientFixture(t, func(t *testing.T, fixture clientFixture) {
+		one, k := fixture.one, []byte("k")
+		versionOfOne := must(one.Put(k, []byte("of one")))(t)
+		two := fixture.loginAs("two", "the password of two")
+		_, found, err := two.Get(k)
+		expectEqual(t, []any{found, err}, []any{false, nil})
+		expectEntries(t, drain(t, two, prefixScan("", client.ScanOptions{})), nil)
+		_, err = two.ListCredentials()
+		expectStatus(t, err, statusForbidden)
+		for _, wrong := range [][2]string{{"one", "the password of two"}, {"three", "the password of one"}, {"admin", ""}} {
+			_, err := fixture.dial(t, fixture.address, fixture.certificate, wrong[0], wrong[1])
+			expectStatus(t, err, statusAuthenticationFailed)
+		}
+		admin := fixture.loginAs("admin", adminPassword)
+		expectEqual(t, must(admin.ListCredentials())(t), []string{"one", "two"})
+		if err := admin.SetCredential("three", "first"); err != nil {
+			t.Fatal(err)
+		}
+		replaced := fixture.loginAs("three", "first")
+		versionOfThree := must(replaced.Put(k, []byte("of three")))(t)
+		if err := admin.SetCredential("three", "second"); err != nil {
+			t.Fatal(err)
+		}
+		var answered *client.ServerError
+		if _, _, err := replaced.Get(k); err == nil || errors.As(err, &answered) {
+			t.Fatalf("the connection of the replaced credential answered %v", err)
+		}
+		entry, _, err := fixture.loginAs("three", "second").Get(k)
+		expectEqual(t, []any{entry, err}, []any{client.Entry{Key: k, Value: []byte("of three"), Version: versionOfThree, HasValue: true}, nil})
+		_, err = admin.DeleteProjectKeys("three")
+		expectStatus(t, err, statusInvalid)
+		expectEqual(t, must(admin.DeleteCredential("three"))(t), true)
+		expectEqual(t, must(admin.DeleteCredential("three"))(t), false)
+		expectEqual(t, must(admin.DeleteProjectKeys("three"))(t), uint64(1))
+		expectEqual(t, must(admin.ListCredentials())(t), []string{"one", "two"})
+		entry, _, err = one.Get(k)
+		expectEqual(t, []any{entry, err}, []any{client.Entry{Key: k, Value: []byte("of one"), Version: versionOfOne, HasValue: true}, nil})
+	})
+}
+
 func TestClientsCompressionDictionary(t *testing.T) {
 	forEachClientFixture(t, func(t *testing.T, fixture clientFixture) {
 		sample := bytes.Repeat([]byte(`{"id":1,"status":"active","labels":["alpha","beta"]},`), 20)
