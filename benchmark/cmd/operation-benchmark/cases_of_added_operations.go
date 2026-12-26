@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"sync"
 
-	"GoLogDB/benchmark/client"
+	"GoLogDB/client"
 )
 
 const (
@@ -43,7 +43,7 @@ func loadNamedTemporaryKeys(run *benchmarkRun, count int, name func(int) string)
 				if item >= count {
 					return
 				}
-				if err := connection.Put([]byte(name(item)), value); err != nil {
+				if _, err := connection.Put([]byte(name(item)), value); err != nil {
 					mutex.Lock()
 					first = err
 					mutex.Unlock()
@@ -58,21 +58,22 @@ func loadNamedTemporaryKeys(run *benchmarkRun, count int, name func(int) string)
 
 // plainCounter adds one to a tenant's counter the way a client without a batch does, which gives up the atomicity.
 func plainCounter(thread *benchmarkThread, tenant int) error {
-	_, _, counterText, has, err := thread.connection.Get([]byte(counterKey(tenant)), 0, 0)
+	counter, has, err := thread.connection.Get([]byte(counterKey(tenant)))
 	if err != nil {
 		return err
 	}
 	n := int64(0)
 	if has {
-		if n, err = strconv.ParseInt(string(counterText), 10, 64); err != nil {
+		if n, err = strconv.ParseInt(string(counter.Value), 10, 64); err != nil {
 			return err
 		}
 	}
-	return thread.connection.Put([]byte(counterKey(tenant)), strconv.AppendInt(nil, n+1, 10))
+	_, err = thread.connection.Put([]byte(counterKey(tenant)), strconv.AppendInt(nil, n+1, 10))
+	return err
 }
 
 func addOne(tenant int) []client.Effect {
-	return []client.Effect{{Type: 2, Key: []byte(counterKey(tenant)), Amount: 1}}
+	return []client.Effect{client.Add{Key: []byte(counterKey(tenant)), Amount: 1}}
 }
 
 func operationCases() []testCase {
@@ -80,7 +81,7 @@ func operationCases() []testCase {
 	testCases = append(testCases,
 		testCase{name: "rangescan", variant: "extended", operation: func(thread *benchmarkThread) error {
 			tenant, item := thread.random.IntN(tenants-1), itemsPerTenant-rangeWidth/2
-			_, _, n, err := thread.connection.RangeScan([]byte(itemKey(tenant, item)), []byte(itemKey(tenant+1, rangeWidth/2)), 0, nil, rangeWidth, func([]byte, uint64, []byte) {})
+			n, err := countEntries(thread.connection.ScanRange([]byte(itemKey(tenant, item)), new([]byte(itemKey(tenant+1, rangeWidth/2))), client.ScanOptions{Limit: new(uint32(rangeWidth))}))
 			if err == nil && n != rangeWidth {
 				err = fmt.Errorf("the range scan returned %d entries", n)
 			}
@@ -88,11 +89,11 @@ func operationCases() []testCase {
 		}},
 		testCase{name: "rangescan", variant: "plain", operation: func(thread *benchmarkThread) error {
 			tenant, item := thread.random.IntN(tenants-1), itemsPerTenant-rangeWidth/2
-			_, _, first, err := thread.connection.Scan([]byte(tenantPrefix(tenant)), client.FlagResume, []byte(itemKey(tenant, item-1)), rangeWidth/2, func([]byte, uint64, []byte) {})
+			first, err := countEntries(thread.connection.Scan([]byte(tenantPrefix(tenant)), client.ScanOptions{Cursor: new([]byte(itemKey(tenant, item-1))), Limit: new(uint32(rangeWidth / 2))}))
 			if err != nil {
 				return err
 			}
-			_, _, second, err := thread.connection.Scan([]byte(tenantPrefix(tenant+1)), 0, nil, rangeWidth/2, func([]byte, uint64, []byte) {})
+			second, err := countEntries(thread.connection.Scan([]byte(tenantPrefix(tenant+1)), client.ScanOptions{Limit: new(uint32(rangeWidth / 2))}))
 			if err == nil && first+second != rangeWidth {
 				err = fmt.Errorf("the scans returned %d entries", first+second)
 			}
@@ -112,7 +113,7 @@ func operationCases() []testCase {
 				return errDone
 			}
 			prefix := chunkPrefix(chunk)
-			deleted, _, err := thread.connection.RangeDelete([]byte(prefix), []byte(upperBound(prefix)), rangeDeleteChunkSize)
+			deleted, err := thread.connection.DeleteRange([]byte(prefix), new([]byte(upperBound(prefix))), new(uint32(rangeDeleteChunkSize)))
 			if err == nil && deleted != rangeDeleteChunkSize {
 				err = fmt.Errorf("the range delete removed %d keys", deleted)
 			}
@@ -124,15 +125,16 @@ func operationCases() []testCase {
 				return errDone
 			}
 			var effects []client.Effect
-			if _, _, _, err := thread.connection.Scan([]byte(chunkPrefix(chunk)), client.FlagKeysOnly, nil, rangeDeleteChunkSize, func(key []byte, _ uint64, _ []byte) {
-				effects = append(effects, client.Effect{Type: 1, Key: append([]byte(nil), key...)})
-			}); err != nil {
-				return err
+			for entry, err := range thread.connection.Scan([]byte(chunkPrefix(chunk)), client.ScanOptions{KeysOnly: true, Limit: new(uint32(rangeDeleteChunkSize))}) {
+				if err != nil {
+					return err
+				}
+				effects = append(effects, client.Delete{Key: entry.Key})
 			}
 			if len(effects) != rangeDeleteChunkSize {
 				return fmt.Errorf("the scan found %d keys", len(effects))
 			}
-			ok, err := thread.connection.Transaction(nil, effects)
+			_, ok, err := thread.connection.Transaction(nil, effects)
 			if err == nil && !ok {
 				err = errors.New("the batch was refused")
 			}
@@ -145,7 +147,7 @@ func operationCases() []testCase {
 	testCases = append(testCases,
 		testCase{name: "conditionversion", variant: "extended", begin: holdVersions, operation: func(thread *benchmarkThread) error {
 			key, heldVersion := heldKey(thread)
-			ok, err := thread.connection.Transaction([]client.Condition{{Key: []byte(key), Version: heldVersion}}, addOne(tenantOf(thread)))
+			_, ok, err := thread.connection.Transaction([]client.Condition{client.AtVersion{Key: []byte(key), Version: heldVersion}}, addOne(tenantOf(thread)))
 			if err == nil && !ok {
 				err = errors.New("the condition failed")
 			}
@@ -153,22 +155,22 @@ func operationCases() []testCase {
 		}},
 		testCase{name: "conditionversion", variant: "plain", begin: holdVersions, operation: func(thread *benchmarkThread) error {
 			key, heldVersion := heldKey(thread)
-			found, version, _, _, err := thread.connection.Get([]byte(key), client.FlagKeysOnly, 0)
+			version, found, err := thread.connection.Version([]byte(key))
 			if err != nil || !found || version != heldVersion {
 				return fmt.Errorf("the version of %s differs: %v", key, err)
 			}
 			return plainCounter(thread, tenantOf(thread))
 		}},
 		testCase{name: "conditionvalue", variant: "extended", operation: func(thread *benchmarkThread) error {
-			ok, err := thread.connection.Transaction([]client.Condition{{Key: []byte(randomItem(thread)), OnValue: true, Value: value}}, addOne(tenantOf(thread)))
+			_, ok, err := thread.connection.Transaction([]client.Condition{client.AtValue{Key: []byte(randomItem(thread)), Value: value}}, addOne(tenantOf(thread)))
 			if err == nil && !ok {
 				err = errors.New("the condition failed")
 			}
 			return err
 		}},
 		testCase{name: "conditionvalue", variant: "plain", operation: func(thread *benchmarkThread) error {
-			found, _, readValue, _, err := thread.connection.Get([]byte(randomItem(thread)), 0, 0)
-			if err != nil || !found || string(readValue) != string(value) {
+			entry, found, err := thread.connection.Get([]byte(randomItem(thread)))
+			if err != nil || !found || string(entry.Value) != string(value) {
 				return fmt.Errorf("the value differs: %v", err)
 			}
 			return plainCounter(thread, tenantOf(thread))
@@ -181,7 +183,7 @@ func operationCases() []testCase {
 	testCases = append(testCases,
 		testCase{name: "conditionrange", variant: "extended", begin: sinceNow, operation: func(thread *benchmarkThread) error {
 			tenant, item := tenantOf(thread), 1+thread.random.IntN(itemsPerTenant-rangeWidth-1)
-			ok, err := thread.connection.Transaction([]client.Condition{{Key: []byte(itemKey(tenant, item)), End: []byte(itemKey(tenant, item+rangeWidth)), OnRange: true, Since: thread.since}}, addOne(tenant))
+			_, ok, err := thread.connection.Transaction([]client.Condition{client.RangeCondition{Start: []byte(itemKey(tenant, item)), End: new([]byte(itemKey(tenant, item+rangeWidth))), Sequence: thread.since}}, addOne(tenant))
 			if err == nil && !ok {
 				err = errors.New("the condition failed")
 			}
@@ -190,11 +192,15 @@ func operationCases() []testCase {
 		testCase{name: "conditionrange", variant: "plain", begin: sinceNow, operation: func(thread *benchmarkThread) error {
 			tenant, item := tenantOf(thread), 1+thread.random.IntN(itemsPerTenant-rangeWidth-1)
 			changed := false
-			_, _, n, err := thread.connection.Scan([]byte(tenantPrefix(tenant)), client.FlagKeysOnly|client.FlagResume, []byte(itemKey(tenant, item-1)), rangeWidth, func(_ []byte, version uint64, _ []byte) {
-				changed = changed || version > thread.since
-			})
-			if err != nil || changed || n != rangeWidth {
-				return fmt.Errorf("the range changed or the scan failed: %d %v", n, err)
+			n := 0
+			for entry, err := range thread.connection.Scan([]byte(tenantPrefix(tenant)), client.ScanOptions{KeysOnly: true, Cursor: new([]byte(itemKey(tenant, item-1))), Limit: new(uint32(rangeWidth))}) {
+				if err != nil {
+					return err
+				}
+				n, changed = n+1, changed || entry.Version > thread.since
+			}
+			if changed || n != rangeWidth {
+				return fmt.Errorf("the range changed: %d", n)
 			}
 			return plainCounter(thread, tenant)
 		}},
@@ -202,19 +208,20 @@ func operationCases() []testCase {
 
 	testCases = append(testCases,
 		testCase{name: "putprevious", variant: "extended", operation: func(thread *benchmarkThread) error {
-			_, previous, err := thread.connection.PutReturningPrevious([]byte(randomItem(thread)), value)
-			if err == nil && (!previous.Held || len(previous.Value) != valueSize) {
+			previous, err := thread.connection.PutReturningPrevious([]byte(randomItem(thread)), value)
+			if err == nil && (previous.Entry == nil || len(previous.Entry.Value) != valueSize) {
 				err = errors.New("the previous value is missing")
 			}
 			return err
 		}},
 		testCase{name: "putprevious", variant: "plain", operation: func(thread *benchmarkThread) error {
 			key := []byte(randomItem(thread))
-			found, _, readValue, _, err := thread.connection.Get(key, 0, 0)
-			if err != nil || !found || len(readValue) != valueSize {
+			entry, found, err := thread.connection.Get(key)
+			if err != nil || !found || len(entry.Value) != valueSize {
 				return fmt.Errorf("the previous value is missing: %v", err)
 			}
-			return thread.connection.Put(key, value)
+			_, err = thread.connection.Put(key, value)
+			return err
 		}},
 	)
 	testCases = append(testCases,
@@ -223,8 +230,8 @@ func operationCases() []testCase {
 			if i >= temporaryKeyCount {
 				return errDone
 			}
-			_, previous, err := thread.connection.DeleteReturningPrevious([]byte(temporaryKey(int(i))))
-			if err == nil && (!previous.Held || len(previous.Value) != valueSize) {
+			previous, err := thread.connection.DeleteReturningPrevious([]byte(temporaryKey(int(i))))
+			if err == nil && (previous.Entry == nil || len(previous.Entry.Value) != valueSize) {
 				err = errors.New("the previous value is missing")
 			}
 			return err
@@ -235,11 +242,12 @@ func operationCases() []testCase {
 				return errDone
 			}
 			key := []byte(temporaryKey(int(i)))
-			found, _, readValue, _, err := thread.connection.Get(key, 0, 0)
-			if err != nil || !found || len(readValue) != valueSize {
+			entry, found, err := thread.connection.Get(key)
+			if err != nil || !found || len(entry.Value) != valueSize {
 				return fmt.Errorf("the previous value is missing: %v", err)
 			}
-			return thread.connection.Delete(key)
+			_, err = thread.connection.Delete(key)
+			return err
 		}},
 		testCase{name: "sequence", variant: "extended", operation: func(thread *benchmarkThread) error {
 			_, err := thread.connection.Sequence()

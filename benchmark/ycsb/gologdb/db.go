@@ -4,7 +4,6 @@ package gologdb
 import (
 	"context"
 	"crypto/tls"
-	"errors"
 	"os"
 
 	"github.com/magiconair/properties"
@@ -12,8 +11,8 @@ import (
 	"github.com/pingcap/go-ycsb/pkg/util"
 	"github.com/pingcap/go-ycsb/pkg/ycsb"
 
-	"GoLogDB/benchmark/client"
 	"GoLogDB/benchmark/ycsb/rows"
+	"GoLogDB/client"
 )
 
 type database struct {
@@ -44,7 +43,7 @@ func (creator) Create(workloadProperties *properties.Properties) (ycsb.DB, error
 		created.password = string(password)
 	}
 	// The first login of a credential derives a key, so one login completes before the threads' logins.
-	connection, err := client.Dial(created.address, created.tls, created.name, created.password)
+	connection, err := client.Dialer{TLS: created.tls}.Dial(created.address, created.name, created.password)
 	if err != nil {
 		return nil, err
 	}
@@ -54,7 +53,7 @@ func (creator) Create(workloadProperties *properties.Properties) (ycsb.DB, error
 func (database *database) Close() error { return nil }
 
 func (database *database) InitThread(ctx context.Context, _ int, _ int) context.Context {
-	connection, err := client.Dial(database.address, database.tls, database.name, database.password)
+	connection, err := client.Dialer{TLS: database.tls}.Dial(database.address, database.name, database.password)
 	if err != nil {
 		panic(err)
 	}
@@ -62,57 +61,49 @@ func (database *database) InitThread(ctx context.Context, _ int, _ int) context.
 }
 
 func (database *database) CleanupThread(ctx context.Context) {
-	ctx.Value(connectionKey{}).(*client.Connection).Close()
+	ctx.Value(connectionKey{}).(*client.Client).Close()
 }
 
 func (database *database) Read(ctx context.Context, table string, key string, fields []string) (map[string][]byte, error) {
-	found, _, value, _, err := ctx.Value(connectionKey{}).(*client.Connection).Get(rows.Key(table, key), 0, 0)
+	entry, found, err := ctx.Value(connectionKey{}).(*client.Client).Get(rows.Key(table, key))
 	if err != nil {
 		return nil, err
 	}
 	if !found {
 		return nil, rows.NotFound(key)
 	}
-	return database.rowCodec.Decode(value, fields)
+	return database.rowCodec.Decode(entry.Value, fields)
 }
 
 func (database *database) Scan(ctx context.Context, table string, startKey string, count int, fields []string) ([]map[string][]byte, error) {
-	connection := ctx.Value(connectionKey{}).(*client.Connection)
+	connection := ctx.Value(connectionKey{}).(*client.Client)
 	cursor := rows.CursorBefore(table, startKey)
 	scannedRows := make([]map[string][]byte, 0, count)
-	var scanErr error
-	for count > 0 {
-		more, last, n, err := connection.Scan(rows.TablePrefix(table), client.FlagResume, cursor, count, func(_ []byte, _ uint64, value []byte) {
-			if scanErr != nil {
-				return
-			}
-			row, err := database.rowCodec.Decode(value, fields)
-			scannedRows = append(scannedRows, row)
-			scanErr = err
-		})
-		if err != nil || scanErr != nil {
-			return scannedRows, errors.Join(err, scanErr)
+	for entry, err := range connection.Scan(rows.TablePrefix(table), client.ScanOptions{Cursor: &cursor, Limit: new(uint32(count))}) {
+		if err != nil {
+			return scannedRows, err
 		}
-		count -= n
-		if !more || n == 0 {
-			break
+		row, err := database.rowCodec.Decode(entry.Value, fields)
+		if err != nil {
+			return scannedRows, err
 		}
-		cursor = append([]byte(nil), last...)
+		scannedRows = append(scannedRows, row)
 	}
 	return scannedRows, nil
 }
 
 func (database *database) Update(ctx context.Context, table string, key string, values map[string][]byte) error {
-	connection := ctx.Value(connectionKey{}).(*client.Connection)
+	connection := ctx.Value(connectionKey{}).(*client.Client)
 	encodedKey := rows.Key(table, key)
 	row, err := rows.UpdatedRow(database.rowCodec, database.fieldCount, key, values, func() ([]byte, bool, error) {
-		found, _, value, _, err := connection.Get(encodedKey, 0, 0)
-		return value, found, err
+		entry, found, err := connection.Get(encodedKey)
+		return entry.Value, found, err
 	})
 	if err != nil {
 		return err
 	}
-	return connection.Put(encodedKey, row)
+	_, err = connection.Put(encodedKey, row)
+	return err
 }
 
 func (database *database) Insert(ctx context.Context, table string, key string, values map[string][]byte) error {
@@ -120,11 +111,13 @@ func (database *database) Insert(ctx context.Context, table string, key string, 
 	if err != nil {
 		return err
 	}
-	return ctx.Value(connectionKey{}).(*client.Connection).Put(rows.Key(table, key), row)
+	_, err = ctx.Value(connectionKey{}).(*client.Client).Put(rows.Key(table, key), row)
+	return err
 }
 
 func (database *database) Delete(ctx context.Context, table string, key string) error {
-	return ctx.Value(connectionKey{}).(*client.Connection).Delete(rows.Key(table, key))
+	_, err := ctx.Value(connectionKey{}).(*client.Client).Delete(rows.Key(table, key))
+	return err
 }
 
 func init() {

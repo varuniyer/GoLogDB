@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"GoLogDB/benchmark/client"
+	"GoLogDB/client"
 )
 
 var value = make([]byte, 100)
@@ -26,8 +26,8 @@ type result struct {
 }
 
 // putFor sends puts from connections until stop, each to one of 50 keys of its own, and returns the run's result.
-func putFor(dial func() (*client.Connection, error), connections int, stop time.Time) (result, error) {
-	conns := make([]*client.Connection, connections)
+func putFor(dial func() (*client.Client, error), connections int, stop time.Time) (result, error) {
+	conns := make([]*client.Client, connections)
 	for i := range conns {
 		connection, err := dial()
 		if err != nil {
@@ -49,7 +49,7 @@ func putFor(dial func() (*client.Connection, error), connections int, stop time.
 			errorCount := 0
 			for n := 0; time.Now().Before(stop); n++ {
 				started := time.Now()
-				if err := connection.Put(fmt.Appendf(nil, "k%d-%d", i, n%50), value); err != nil {
+				if _, err := connection.Put(fmt.Appendf(nil, "k%d-%d", i, n%50), value); err != nil {
 					errorCount++
 					continue
 				}
@@ -88,8 +88,8 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	dial := func() (*client.Connection, error) {
-		return client.Dial(*address, tlsConfiguration, "ycsb", string(password))
+	dial := func() (*client.Client, error) {
+		return client.Dialer{TLS: tlsConfiguration}.Dial(*address, "ycsb", string(password))
 	}
 	for _, field := range strings.Split(*counts, ",") {
 		var n int

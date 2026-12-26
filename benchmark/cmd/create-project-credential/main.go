@@ -7,7 +7,7 @@ import (
 	"log"
 	"os"
 
-	"GoLogDB/benchmark/client"
+	"GoLogDB/client"
 )
 
 func main() {
@@ -31,7 +31,7 @@ func main() {
 			log.Fatal(err)
 		}
 	}
-	connection, err := client.Dial(*address, tlsConfiguration, "admin", string(admin))
+	connection, err := client.Dialer{TLS: tlsConfiguration}.Dial(*address, "admin", string(admin))
 	if err != nil {
 		log.Fatal(err)
 	}

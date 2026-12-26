@@ -11,6 +11,7 @@ import (
 	"io"
 	"log"
 	"math/rand/v2"
+	"net"
 	"net/http"
 	"os"
 	"regexp"
@@ -21,7 +22,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"GoLogDB/benchmark/client"
+	"GoLogDB/client"
 )
 
 var tenants = 100
@@ -56,7 +57,7 @@ var value = func() []byte {
 // benchmarkThread is one thread of a run.
 type benchmarkThread struct {
 	random           *rand.Rand
-	connection       *client.Connection
+	connection       *client.Client
 	ctx              context.Context
 	versionsOfKeys   map[string]uint64
 	owner            []byte
@@ -78,14 +79,16 @@ type testCase struct {
 type benchmarkRun struct {
 	address, password string
 	tls               *tls.Config
-	counts            client.Counts
+	counts            byteCounts
 	runDuration       time.Duration
 	nextTemporaryKey  atomic.Int64
 	controlAddress    string
 }
 
-func (run *benchmarkRun) dialGologdb() *client.Connection {
-	connection, err := client.DialCountingBytes(run.address, run.tls, "ycsb", run.password, &run.counts)
+func (run *benchmarkRun) dialGologdb() *client.Client {
+	connection, err := client.Dialer{TLS: run.tls, Wrap: func(connection net.Conn) net.Conn {
+		return countingConnection{connection, &run.counts}
+	}}.Dial(run.address, "ycsb", run.password)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -235,7 +238,7 @@ func loadGologdb(run *benchmarkRun) {
 				if n >= total {
 					return
 				}
-				if err := connection.Put([]byte(itemKey(int(n)/itemsPerTenant, int(n)%itemsPerTenant)), value); err != nil {
+				if _, err := connection.Put([]byte(itemKey(int(n)/itemsPerTenant, int(n)%itemsPerTenant)), value); err != nil {
 					log.Fatal(err)
 				}
 			}
@@ -276,5 +279,5 @@ func (run *benchmarkRun) callControlEndpoint(action string) string {
 
 // bytes returns the bytes that the connections of gologdb sent and received.
 func (run *benchmarkRun) bytes() (sent, received int64) {
-	return run.counts.Sent.Load(), run.counts.Received.Load()
+	return run.counts.sent.Load(), run.counts.received.Load()
 }

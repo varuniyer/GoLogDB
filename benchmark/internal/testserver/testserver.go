@@ -18,7 +18,7 @@ import (
 	"testing"
 	"time"
 
-	"GoLogDB/benchmark/client"
+	"GoLogDB/client"
 )
 
 // AdminPassword is the administrative password of the server that Start runs.
@@ -86,7 +86,7 @@ func start(t *testing.T, useTLS bool) (string, string) {
 	if address == "" {
 		t.Fatalf("the server's log names no address: %q", log.String())
 	}
-	admin, err := client.Dial(address, tlsConfiguration, "admin", AdminPassword)
+	admin, err := client.Dialer{TLS: tlsConfiguration}.Dial(address, "admin", AdminPassword)
 	if err != nil {
 		t.Fatal(err)
 	}

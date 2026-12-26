@@ -322,9 +322,11 @@ func TLSConfiguration(certificateAuthorityFile string) (*tls.Config, error) {
 }
 
 // A Dialer states how to reach a server. The zero Dialer connects over plain TCP. A TLS configuration makes the
-// connection TLS, whose certificate must name the configuration's ServerName or else the address's host.
+// connection TLS, whose certificate must name the configuration's ServerName or else the address's host. Wrap
+// wraps the TCP connection below TLS.
 type Dialer struct {
-	TLS *tls.Config
+	TLS  *tls.Config
+	Wrap func(net.Conn) net.Conn
 }
 
 // Dial connects to the server at host:port and logs in.
@@ -336,6 +338,9 @@ func (d Dialer) Dial(address, name, password string) (*Client, error) {
 	connection, err := net.DialTimeout("tcp", address, defaultTimeout)
 	if err != nil {
 		return nil, err
+	}
+	if d.Wrap != nil {
+		connection = d.Wrap(connection)
 	}
 	if d.TLS != nil {
 		configuration := d.TLS.Clone()
