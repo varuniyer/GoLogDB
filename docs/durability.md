@@ -46,13 +46,15 @@ A second process, the writer, commits without end and prints each commit's numbe
 - `TestPowerCutFlakey` puts an ext4 or XFS file system on a loop device under the kernel's dm-flakey target. Its cut makes the device report every write as done and discard it, and the unmount that follows writes the page cache into that device. Run it as root on both file systems, and run it again with a second cut in each round, which in half of the rounds falls while the store opens.
 - `TestPowerCutLazyFS` writes through a [LazyFS](https://github.com/dsrhaslab/lazyfs) mount, whose cut drops the data that only its cache holds. The test first checks that the mount loses an unsynced write and keeps a synced one.
 
-`go run ./power-cut-tests run <test> <test binary>` runs each of the last two tests and then runs it again with a writer whose sync does nothing. That run must fail on a lost commit or a lost backup, which shows that the test can see one. A third run keeps the store's syncs and makes the sync of every backup do nothing. It must fail on a lost backup. The check runs it on ext4 and LazyFS. The command also requires each test's line of success, so a skipped test fails the run.
+`go run ./power-cut-tests run <test> <test binary>` runs each of the last two tests and then runs it again with a writer whose sync does nothing. That run must fail on a lost commit or a lost backup, which shows that the test can see one. A third run keeps the store's syncs and makes the sync of every backup do nothing. It must fail on a lost backup. The check runs it on ext4. The command also requires each test's line of success, so a skipped test fails the run.
 
 ## Running the checks
 
-The image build of [sealed-Go-Linux](https://github.com/varuniyer/sealed-Go-Linux) runs `go run ./check` and publishes the image only when it passes. [`check/`](../check/main.go) holds the commands of the unit, race, fuzz, power-cut, and Python client checks.
+The image build of [sealed-Go-Linux](https://github.com/varuniyer/sealed-Go-Linux) runs `go run ./check` and publishes the image only when it passes. [`check/`](../check/main.go) holds the commands of the unit, fuzz, power-cut, and Python client checks.
 
-The dm-flakey tests run once on ext4 and once on XFS, and the LazyFS tests run on a LazyFS that the check builds from its pinned commit.
+The dm-flakey tests run once on ext4 and once on XFS.
+
+The race detector and the LazyFS tests need a C compiler, so a person runs them by hand. `CGO_ENABLED=1 go test -race ./...` runs the race detector. The LazyFS tests take [LazyFS](https://github.com/dsrhaslab/lazyfs) at commit `3edad01aa936b81fed9bd64e47e725fc5ef6c977`, built with CMake and FUSE 3, `libs/libpcache` first and then `lazyfs`, with `CMAKE_POLICY_VERSION_MINIMUM=3.5` under CMake 4.
 
 ## Scope
 

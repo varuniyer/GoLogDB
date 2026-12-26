@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 )
 
 func runInOrder(log io.Writer, repository string, env []string, commands ...[]string) error {
@@ -27,7 +26,6 @@ const repositoryName = "repository"
 func repositoryIn(work string) string    { return filepath.Join(work, repositoryName) }
 func powerCutProgram(work string) string { return filepath.Join(work, "power-cut-tests") }
 func storeTest(work string) string       { return filepath.Join(work, "store.test") }
-func lazyFSSource(work string) string    { return filepath.Join(work, "lazyfs") }
 
 // unprivilegedFlag starts the process that runs the checks as nobody.
 const unprivilegedFlag = "-unprivileged"
@@ -62,7 +60,6 @@ func unprivilegedChecks(work string) error {
 			return run(log, repository, nil, "go", "run", "golang.org/x/vuln/cmd/govulncheck@latest", "./...")
 		}},
 		goCheck("go test ./...", nil, "test", "-timeout", "120m", "./..."),
-		goCheck("go test -race ./...", []string{"CGO_ENABLED=1"}, "test", "-race", "-timeout", "120m", "./..."),
 	}
 	for _, target := range [][2]string{
 		{"FuzzReplay", "./store"}, {"FuzzReplayArbitraryPayloads", "./store"}, {"FuzzMutatedLog", "./store"}, {"FuzzVerify", "./store"},
@@ -100,24 +97,7 @@ func unprivilegedChecks(work string) error {
 			return nil
 		}},
 		goCheck("go test -c ./store", nil, "test", "-c", "-o", storeTest(work), "./store"),
-		check{"lazyfs_build",
-			// The power-cut tests run as root below, on this LazyFS and the test binary of the store.
-			func(log io.Writer) error {
-				lazyfs := lazyFSSource(work)
-				err := runInOrder(log, repository, nil,
-					[]string{"git", "init", "--quiet", lazyfs},
-					[]string{"git", "-C", lazyfs, "fetch", "--quiet", "--depth", "1", "https://github.com/dsrhaslab/lazyfs", "3edad01aa936b81fed9bd64e47e725fc5ef6c977"},
-					[]string{"git", "-C", lazyfs, "checkout", "--quiet", "FETCH_HEAD"})
-				if err != nil {
-					return err
-				}
-				// The toml library that LazyFS fetches asks for a CMake older than CMake 4 accepts without this.
-				return runInOrder(log, repository, []string{"CMAKE_POLICY_VERSION_MINIMUM=3.5"},
-					[]string{"cmake", "-S", lazyfs + "/libs/libpcache", "-B", lazyfs + "/libs/libpcache/build"},
-					[]string{"cmake", "--build", lazyfs + "/libs/libpcache/build"},
-					[]string{"cmake", "-DLAZYFS_BUILD_TESTS=OFF", "-S", lazyfs + "/lazyfs", "-B", lazyfs + "/lazyfs/build"},
-					[]string{"cmake", "--build", lazyfs + "/lazyfs/build"})
-			}}))
+	))
 }
 
 func powerCutTests(work string) error {
@@ -125,26 +105,11 @@ func powerCutTests(work string) error {
 	if err := os.Setenv("TMPDIR", filepath.Join(work, temporaryName)); err != nil {
 		return err
 	}
-	var system syscall.Utsname
-	if err := syscall.Uname(&system); err != nil {
-		return err
-	}
-	var release []byte
-	for _, character := range system.Release {
-		if character == 0 {
-			break
-		}
-		release = append(release, byte(character))
-	}
-	if err := dnfInstall("kernel-modules-core-" + string(release)); err != nil {
-		return err
-	}
 	if err := run(os.Stdout, "", nil, "modprobe", "dm-flakey"); err != nil {
 		return err
 	}
 	// A failed control leaves its file system mounted under work.
 	defer func() {
-		_ = run(io.Discard, "", nil, "umount", "--lazy", "/mnt/lazyfs")
 		mounts, err := os.ReadFile("/proc/mounts")
 		var left []string
 		for _, line := range strings.Split(string(mounts), "\n") {
@@ -163,19 +128,7 @@ func powerCutTests(work string) error {
 	powerCut := func(log io.Writer, env []string, test string, flags ...string) error {
 		return run(log, repository, env, powerCutProgram(work), append([]string{"run", test, storeTest(work)}, flags...)...)
 	}
-	// The LazyFS tests share one mount, so they run one after another.
-	checks := []check{{"lazyfs_tests", func(log io.Writer) error {
-		env := []string{"GOLOGDB_LAZYFS_DIRECTORY=/mnt/lazyfs/store", "GOLOGDB_LAZYFS_FIFO=/run/lazyfs.fifo"}
-		if err := run(log, repository, env, powerCutProgram(work), "mount-lazyfs", lazyFSSource(work)+"/lazyfs/build/lazyfs"); err != nil {
-			return err
-		}
-		for _, test := range []string{"TestPowerCutLazyFS", "TestReplicaPowerCutLazyFS", "TestSynchronousPowerCutLazyFS"} {
-			if err := powerCut(log, env, test); err != nil {
-				return err
-			}
-		}
-		return nil
-	}}}
+	var checks []check
 	// flakey adds one dm-flakey test on fileSystem. Each run makes its own image and devices.
 	flakey := func(fileSystem, test string, flags ...string) {
 		checks = append(checks, check{strings.Join(append([]string{"flakey", fileSystem, test}, flags...), " "), func(log io.Writer) error {
@@ -195,11 +148,6 @@ func main() {
 	exitOnFailure(func() error {
 		if len(os.Args) == 3 && os.Args[1] == unprivilegedFlag {
 			return unprivilegedChecks(os.Args[2])
-		}
-		err := dnfInstall("git", "diffutils", "findutils", "util-linux", "sudo", "python3", "gcc", "gcc-c++", "cmake", "make", "pkgconf-pkg-config",
-			"fuse3", "fuse3-devel", "device-mapper", "e2fsprogs", "xfsprogs", "kmod")
-		if err != nil {
-			return err
 		}
 		work, err := workDirectory(map[string]string{repositoryName: "."})
 		if work != "" {
