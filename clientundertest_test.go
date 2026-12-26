@@ -2,12 +2,14 @@ package main
 
 import (
 	"iter"
+	"os"
 	"testing"
 
 	"GoLogDB/client"
 )
 
-// The tests of the clients run each scenario against the Go client in GoLogDB/client through clientUnderTest.
+// The tests of the clients run each scenario against the Go client in GoLogDB/client and against the Python client,
+// which clients/python/runner.py runs under the interpreter that GOLOGDB_PYTHON names.
 
 // A scanCall is one call of Scan, whose prefix is from, or of ScanRange, whose start is from.
 type scanCall struct {
@@ -67,6 +69,12 @@ type dialer func(t *testing.T, address, certificateAuthorityFile, name, password
 
 func forEachClient(t *testing.T, scenario func(t *testing.T, dial dialer)) {
 	t.Run("go", func(t *testing.T) { scenario(t, dialGoClient) })
+	t.Run("python", func(t *testing.T) {
+		if os.Getenv("GOLOGDB_PYTHON") == "" {
+			t.Skip("set GOLOGDB_PYTHON to an interpreter with pydantic to run the Python client")
+		}
+		scenario(t, dialPythonClient)
+	})
 }
 
 func mustDial(t *testing.T, dial dialer, address, certificateAuthorityFile, name, password string) clientUnderTest {

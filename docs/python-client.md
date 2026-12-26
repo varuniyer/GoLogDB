@@ -44,4 +44,4 @@ A primary that waits for replicas answers a write with status 10 or 11 (see [Pro
 
 ## Tests
 
-`test_gologdb.py` runs the client against the server's binary. `test_synchronous.py` runs a primary with a synchronous replica that stops and continues. `test_read_set.py` runs the read set against a stub server in the test file, which answers the requests that the read set sends, and compares each commit's outcome with a sequential model of the store.
+The Go tests of the clients run each scenario against this client and against the [Go client](go-client.md) (see [Repository Layout](layout.md)). `GOLOGDB_PYTHON` names an interpreter that has pydantic, and the Python halves of the tests skip while it is empty. [`check/`](../check/main.go) sets it.

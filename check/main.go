@@ -71,20 +71,17 @@ func unprivilegedChecks(work string) error {
 		check{"python_client", func(log io.Writer) error {
 			environment := work + "/environment"
 			err := runInOrder(log, repository, nil,
-				[]string{"go", "build", "-o", work + "/gologdb", "."},
 				[]string{"go", "run", "./clients/python/fetch-python", work + "/python"},
 				[]string{work + "/python/bin/python3", "-m", "venv", environment},
-				[]string{environment + "/bin/pip", "install", "--quiet", "./clients/python"})
+				[]string{environment + "/bin/pip", "install", "--quiet", "./clients/python", "pydantic", "basedpyright", "ruff"})
 			if err != nil {
 				return err
 			}
-			err = run(log, repository+"/clients/python", []string{"GOLOGDB_BINARY=" + work + "/gologdb"}, environment+"/bin/python",
-				"-m", "unittest", "--verbose", "test_gologdb", "test_read_set", "test_synchronous")
+			err = run(log, repository, []string{"GOLOGDB_PYTHON=" + environment + "/bin/python"}, "go", "test", "-timeout", "120m", "-run", "^TestClients", "-v", ".")
 			if err != nil {
 				return err
 			}
 			return runInOrder(log, repository, nil,
-				[]string{environment + "/bin/pip", "install", "--quiet", "basedpyright", "ruff"},
 				[]string{environment + "/bin/basedpyright", "--warnings", "--pythonpath", environment + "/bin/python", "--project", "clients/python"},
 				[]string{environment + "/bin/ruff", "format", "--no-cache", "--check", "clients/python"})
 		}},
