@@ -2,7 +2,7 @@
 
 <p><img src="docs/logo.svg" alt="The logo shows a database in three parts, each with its own key." height="200"></p>
 
-GoLogDB is a key-value store for one user, written in Go. It keeps its keys and values in a B+tree on disk behind a write-ahead log, and its code imports Go's standard library alone. A server puts the store on a network for several projects, each with a credential that reaches only its own keys, and a Python client speaks to it. Beyond get, put, and delete, it offers range scan and range delete, scans without values, counts of keys and counts grouped by a delimiter or a length, multi-key writes that apply together, put and delete that return the previous value, add in the batch, conditions on a key's version, its value, or a range, put with a time to live, and a request for the last sequence number.
+GoLogDB is a key-value store for one user, written in Go. It keeps its keys and values in a B+tree on disk behind a write-ahead log, and its code imports Go's standard library alone. A server puts the store on a network for several projects, each with a credential that reaches only its own keys, and a Go client and a Python client speak to it. Beyond get, put, and delete, it offers range scan and range delete, scans without values, counts of keys and counts grouped by a delimiter or a length, multi-key writes that apply together, put and delete that return the previous value, add in the batch, conditions on a key's version, its value, or a range, put with a time to live, and a request for the last sequence number.
 
 The server compresses values of 256 bytes or more with deflate by default. The Python client's read set commits a transaction's writes only while every read still holds. A primary can hold each write's reply until a chosen number of replicas hold the write. The tests check that an acknowledged commit survives a power cut, on a model of the disk and on ext4 and XFS. Its memory holds a node cache and the changes since the last checkpoint.
 
@@ -158,6 +158,7 @@ Workload E, the scan workload, reached 4,518 ± 71 for GoLogDB and 46 ± 3 for e
 - [Server](docs/server.md) lists the server's flags and states how it commits.
 - [Protocol](docs/protocol.md) states every frame that a client and the server exchange.
 - [Credentials](docs/credentials.md) states what a project's credential and the administrative credential reach, and how they change while the server runs.
+- [Go Client](docs/go-client.md) lists the Go client's calls and errors.
 - [Python Client](docs/python-client.md) lists the Python client's calls and states how its read set records reads and commits them.
 - [Operations](docs/operations.md) lists the reads and writes of the package and states what a version is.
 - [File Formats and Recovery](docs/format.md) states the bytes of the log, the tree, and the value files and how the store checkpoints and recovers.
