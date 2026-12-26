@@ -36,6 +36,7 @@ type clientUnderTest interface {
 	Delete(key []byte) (uint64, error)
 	DeleteReturningPrevious(key []byte) (client.Previous, error)
 	DeleteRange(start []byte, end *[]byte, limit *uint32) (uint64, error)
+	Transaction(conditions []client.Condition, effects []client.Effect) (client.Result, bool, error)
 	Lease(key, owner []byte, milliseconds uint64) (client.Lease, error)
 	SetCredential(name, password string) error
 	DeleteCredential(name string) (bool, error)

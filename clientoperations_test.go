@@ -269,6 +269,50 @@ func TestClientsCounts(t *testing.T) {
 	})
 }
 
+func TestClientsTransaction(t *testing.T) {
+	forEachClientFixture(t, func(t *testing.T, fixture clientFixture) {
+		one, k, n := fixture.one, []byte("k"), []byte("n")
+		first := must(one.Put(k, []byte("v")))(t)
+		for _, failing := range []client.Condition{client.AtVersion{Key: k, Version: first + 1}, client.Absent{Key: k}} {
+			_, applied, err := one.Transaction([]client.Condition{failing}, []client.Effect{client.Delete{Key: k}})
+			expectEqual(t, []any{applied, err}, []any{false, nil})
+		}
+		result, applied, err := one.Transaction(
+			[]client.Condition{client.AtVersion{Key: k, Version: first}, client.Absent{Key: n}},
+			[]client.Effect{client.Put{Key: []byte("p"), Value: []byte("q")}, client.Delete{Key: k}, client.Add{Key: n, Amount: 5},
+				client.Add{Key: n, Amount: -7}, client.Add{Key: []byte("m"), Amount: -(1 << 62)}})
+		expectEqual(t, []any{result, applied, err}, []any{client.Result{Sequence: first + 1, Sums: []int64{5, -2, -(1 << 62)}}, true, nil})
+		var pairs []string
+		for _, entry := range drain(t, one, prefixScan("", client.ScanOptions{})) {
+			pairs = append(pairs, string(entry.Key)+"="+string(entry.Value))
+		}
+		expectEqual(t, pairs, []string{"m=-4611686018427387904", "n=-2", "p=q"})
+		_, _, err = one.Transaction(nil, []client.Effect{client.Put{Key: []byte("z")}, client.Add{Key: []byte("p"), Amount: 1}})
+		expectStatus(t, err, statusInvalid)
+		_, found, err := one.Get([]byte("z"))
+		expectEqual(t, []any{found, err}, []any{false, nil})
+	})
+}
+
+func TestClientsValueConditions(t *testing.T) {
+	forEachClientFixture(t, func(t *testing.T, fixture clientFixture) {
+		one, k := fixture.one, []byte("k")
+		must(one.Put(k, []byte("one")))(t)
+		applied := func(required client.Condition, effects ...client.Effect) bool {
+			_, applied, err := one.Transaction([]client.Condition{required}, effects)
+			return must(applied, err)(t)
+		}
+		remove := client.Delete{Key: k}
+		expectEqual(t, applied(client.AtValue{Key: k, Value: []byte("two")}, remove), false)
+		expectEqual(t, applied(client.AtValue{Key: k, Value: []byte("on")}, remove), false)
+		expectEqual(t, applied(client.AtValue{Key: []byte("absent")}), false)
+		expectEqual(t, applied(client.AtValue{Key: k, Value: []byte("one")}, client.Put{Key: k}), true)
+		expectEqual(t, applied(client.AtValue{Key: k}, remove), true)
+		_, found, err := one.Get(k)
+		expectEqual(t, []any{found, err}, []any{false, nil})
+	})
+}
+
 func TestClientsPreviousValues(t *testing.T) {
 	forEachClientFixture(t, func(t *testing.T, fixture clientFixture) {
 		one, k := fixture.one, []byte("k")

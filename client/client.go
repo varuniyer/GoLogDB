@@ -27,6 +27,7 @@ const (
 	operationCount                    = 4
 	operationPut                      = 5
 	operationDelete                   = 6
+	operationTransaction              = 7
 	operationLease                    = 8
 	operationRangeScan                = 9
 	operationRangeDelete              = 10
@@ -51,6 +52,15 @@ const (
 	groupingNone        = 0
 	groupingByDelimiter = 1
 	groupingByLength    = 2
+
+	conditionVersion = 0
+	conditionAbsent  = 1
+	conditionRange   = 2
+	conditionValue   = 3
+
+	effectPut    = 0
+	effectDelete = 1
+	effectAdd    = 2
 )
 
 // defaultTimeout is the Timeout of a new Client.
@@ -113,6 +123,82 @@ type Previous struct {
 type Lease struct {
 	Taken  bool
 	Expiry uint64
+}
+
+// A Result is an applied transaction's sequence number and the sum of each Add.
+type Result struct {
+	Sequence uint64
+	Sums     []int64
+}
+
+// A Condition is an AtVersion, Absent, AtValue, or RangeCondition.
+type Condition interface{ appendCondition(body []byte) []byte }
+
+// AtVersion holds when the key is present at the version.
+type AtVersion struct {
+	Key     []byte
+	Version uint64
+}
+
+// Absent holds when the project lacks the key.
+type Absent struct{ Key []byte }
+
+// AtValue holds when the key is present with exactly this value.
+type AtValue struct{ Key, Value []byte }
+
+// RangeCondition holds when every key from Start up to End, which the range leaves out, keeps its state at Sequence.
+// A nil End leaves the range open above.
+type RangeCondition struct {
+	Start    []byte
+	End      *[]byte
+	Sequence uint64
+}
+
+func conditionHead(body, key []byte, kind byte, number uint64) []byte {
+	return binary.BigEndian.AppendUint64(append(appendBytes(body, key), kind), number)
+}
+
+func (c AtVersion) appendCondition(body []byte) []byte {
+	return conditionHead(body, c.Key, conditionVersion, c.Version)
+}
+
+func (c Absent) appendCondition(body []byte) []byte {
+	return conditionHead(body, c.Key, conditionAbsent, 0)
+}
+
+func (c RangeCondition) appendCondition(body []byte) []byte {
+	return appendBytes(conditionHead(body, c.Start, conditionRange, c.Sequence), endKey(c.End))
+}
+
+func (c AtValue) appendCondition(body []byte) []byte {
+	return appendBytes(conditionHead(body, c.Key, conditionValue, 0), c.Value)
+}
+
+// An Effect is a Put, Delete, or Add.
+type Effect interface {
+	appendEffect(body []byte) []byte
+}
+
+type Put struct{ Key, Value []byte }
+
+type Delete struct{ Key []byte }
+
+// Add adds Amount to the decimal counter under the key, where a missing key counts as 0.
+type Add struct {
+	Key    []byte
+	Amount int64
+}
+
+func (e Put) appendEffect(body []byte) []byte {
+	return appendBytes(appendBytes(append(body, effectPut), e.Key), e.Value)
+}
+
+func (e Delete) appendEffect(body []byte) []byte {
+	return appendBytes(append(body, effectDelete), e.Key)
+}
+
+func (e Add) appendEffect(body []byte) []byte {
+	return binary.BigEndian.AppendUint64(appendBytes(append(body, effectAdd), e.Key), uint64(e.Amount))
 }
 
 // endKey returns a range's end as the protocol writes it, where an empty key states a range that is open above.
@@ -570,6 +656,27 @@ func (c *Client) DeleteRange(start []byte, end *[]byte, limit *uint32) (uint64, 
 		}
 	}
 	return deleted, nil
+}
+
+// Transaction applies the effects when every condition holds, and returns false when a condition fails.
+func (c *Client) Transaction(conditions []Condition, effects []Effect) (Result, bool, error) {
+	body := binary.BigEndian.AppendUint32([]byte{operationTransaction}, uint32(len(conditions)))
+	for _, condition := range conditions {
+		body = condition.appendCondition(body)
+	}
+	body = binary.BigEndian.AppendUint32(body, uint32(len(effects)))
+	for _, effect := range effects {
+		body = effect.appendEffect(body)
+	}
+	reply, err := c.call(body)
+	if err != nil || reply.status == statusRefused {
+		return Result{}, false, err
+	}
+	result := Result{Sequence: reply.uint64()}
+	for range reply.count() {
+		result.Sums = append(result.Sums, int64(reply.uint64()))
+	}
+	return result, reply.err == nil, reply.err
 }
 
 // Lease asks for the key's lease for the owner, which the server grants unless another owner's lease is running.
