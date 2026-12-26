@@ -15,6 +15,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 var (
@@ -86,22 +88,33 @@ func (runner *workloadRunner) say(line string) {
 	writeLine(terminal, os.O_TRUNC, line)
 }
 
-// cpu returns the busy, I/O wait, and total ticks of all processors.
+// cpu returns the busy, I/O wait, and total ticks of the processors that this process may run on, which are all
+// of them unless a cpuset restricts it.
 func cpu() (ticks [3]int64) {
 	text, err := os.ReadFile("/proc/stat")
 	if err != nil {
 		fail(err)
 	}
-	line, _, _ := strings.Cut(string(text), "\n")
-	for i, field := range strings.Fields(line)[1:9] {
-		value := integer(field)
-		if i != 3 && i != 4 {
-			ticks[0] += value
+	var allowed unix.CPUSet
+	if err := unix.SchedGetaffinity(0, &allowed); err != nil {
+		fail(err)
+	}
+	for line := range strings.Lines(string(text)) {
+		fields := strings.Fields(line)
+		number, isProcessor := strings.CutPrefix(fields[0], "cpu")
+		if !isProcessor || number == "" || !allowed.IsSet(int(integer(number))) {
+			continue
 		}
-		if i == 4 {
-			ticks[1] = value
+		for i, field := range fields[1:9] {
+			value := integer(field)
+			if i != 3 && i != 4 {
+				ticks[0] += value
+			}
+			if i == 4 {
+				ticks[1] += value
+			}
+			ticks[2] += value
 		}
-		ticks[2] += value
 	}
 	return ticks
 }

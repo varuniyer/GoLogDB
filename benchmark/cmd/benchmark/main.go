@@ -1,5 +1,5 @@
 // benchmark starts the instances of a benchmark run and runs each plan on them.
-// Its actions are ec2, prepare-instance, server, run-plan, and readbuffers.
+// Its actions are ec2, prepare-instance, server, run-plan, readbuffers, and loopback.
 package main
 
 import (
@@ -73,10 +73,10 @@ func fail(message any) {
 
 func main() {
 	actions := map[string]func([]string){
-		"ec2": manageInstances, "prepare-instance": prepareInstance, "server": serverAction, "run-plan": runPlan, "readbuffers": readBuffers,
+		"ec2": manageInstances, "prepare-instance": prepareInstance, "server": serverAction, "run-plan": runPlan, "readbuffers": readBuffers, "loopback": loopback,
 	}
 	if len(os.Args) < 2 || actions[os.Args[1]] == nil {
-		fail("Run it as benchmark ACTION ARGUMENTS..., where ACTION is ec2, prepare-instance, server, run-plan, or readbuffers.")
+		fail("Run it as benchmark ACTION ARGUMENTS..., where ACTION is ec2, prepare-instance, server, run-plan, readbuffers, or loopback.")
 	}
 	actions[os.Args[1]](os.Args[2:])
 }

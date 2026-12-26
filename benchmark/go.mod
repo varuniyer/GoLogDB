@@ -3,10 +3,11 @@ module GoLogDB/benchmark
 go 1.27
 
 require (
+	GoLogDB v0.0.0
 	github.com/cockroachdb/pebble v1.1.5
 	github.com/magiconair/properties v1.8.0
 	github.com/pingcap/go-ycsb v1.0.3
-	GoLogDB v0.0.0
+	golang.org/x/sys v0.22.0
 )
 
 require (
@@ -38,7 +39,6 @@ require (
 	github.com/stretchr/testify v1.11.1 // indirect
 	go.uber.org/atomic v1.9.0 // indirect
 	golang.org/x/exp v0.0.0-20230626212559-97b1e661b5df // indirect
-	golang.org/x/sys v0.22.0 // indirect
 	golang.org/x/text v0.41.0 // indirect
 	google.golang.org/protobuf v1.33.0 // indirect
 )

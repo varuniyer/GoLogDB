@@ -221,7 +221,7 @@ func prepareInstance(arguments []string) {
 
 	tag, plan, store := arguments[2], arguments[3], arguments[4]
 	switch plan {
-	case "embedded", "syncinprocess", "readbuffers":
+	case "in-process", "syncinprocess", "readbuffers":
 		_, err := startSession(bench+"/out/"+plan+".log", bench+"/bin/benchmark", "server", plan+"-run", tag, store)
 		check(err)
 		note("The " + plan + " run is started.")

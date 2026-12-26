@@ -2,82 +2,77 @@
 
 ## Setup
 
-The runs happened on 2026-12-25 (UTC) with go-ycsb v1.0.3 on Fedora 45's kernel 7.3.9 with SELinux enforcing, in us-east-2. Every server instance was an m9g.medium with 1 processor and 3.8 GB of memory, except the four-processor runs and the read-buffers runs, which used an m9g.xlarge, and the in-process synchronous writes, which used an m9g.large. A load generator and its server ran in one availability zone, us-east-2c, except the network runs, whose load generator and three servers ran in us-east-2a. Each store kept its data on an ext4 file system on a 30 GB gp3 volume. Each run loaded 500,000 records of 1 KB through 64 threads, and every rate in this page is in operations per second.
+The runs happened on 2026-12-25 and 2026-12-26 (UTC) with go-ycsb v1.0.3 on Fedora 45's kernel 7.3.9 with SELinux enforcing, in us-east-2. Each store kept its data on an ext4 file system on a 30 GB gp3 volume. The runs of Network Key-Value Stores and In-Process Stores loaded 500,000 records of 1 KB through 64 threads, and every rate in this page is in operations per second. Each later section states its own machines. The separate load generators of those sections ran in us-east-2c with their servers.
 
 Every GoLogDB server was built from commit `58b67f1` with Go 1.27.5.
+
+The tables of Network Key-Value Stores and In-Process Stores come from runs in which the store and go-ycsb shared one instance.
+
+- Five instances each ran every store of a table, one store at a time. Each instance rotated the order of the stores by its `INDEX`, from 0 to 4 (see Rerunning).
+- A server and go-ycsb talked over the loopback interface and ran on separate processors. A cgroup limited the server's processors and memory and turned its swap off.
+- The one-processor runs used an m9g.xlarge. The server had 1 processor and 3,848,532 KiB of memory, which is the `MemTotal` of an m9g.medium, and go-ycsb had the other 3 processors.
+- The in-process runs used the same instance, with the store and go-ycsb together on 1 processor under the same memory limit.
+- The four-processor runs used an m9g.2xlarge. The server had 4 processors and 15,996,892 KiB of memory, which is the `MemTotal` of an m9g.xlarge, and go-ycsb had the other 4 processors.
+- Before each store, the instance removed the previous data, synced, and dropped its page cache.
+- A round ran each workload for 30 seconds. An instance's value for a cell is the mean of its rounds. Every rate in their tables is the mean ± the sample standard deviation of the five instances' values. `benchmark/results/ycsb.csv` also holds the lowest and highest instance value of each rate.
 
 The matched settings of the network stores are these.
 
 - The stores are GoLogDB, etcd 3.7.5, and Valkey 9.2.2 built from its release archive with TLS, and Valkey runs with `appendfsync always` (see [Comparison](comparison.md)).
 - Each server listens over TLS with a P-256 certificate from a per-instance certificate authority, and each client verifies the certificate against that authority. Every program uses its own default TLS version and cipher suites.
 - Every acknowledged write reached the disk. GoLogDB commits through a group-commit window of 2 milliseconds, etcd syncs its write-ahead log by default, and Valkey syncs on every write.
-- The load generator was an m9g.2xlarge with 8 processors. One go-ycsb process drove each server, and the drivers ran at the same time on the one load generator. Its CPU reached 40 percent at most in any run of these three stores.
-- Each server started with a fresh load and ran five rounds. A round ran workloads A, B, C, F, D, and E in turn, each at 1 thread and then at 64 threads for 30 seconds. Every table reports the mean of the five rounds, and the spread is the highest minus the lowest round as a percentage of the mean. The minimum and maximum of each cell are in `benchmark/results/ycsb.csv`.
 
 ## Network Key-Value Stores
 
-The workload E results list GoLogDB and etcd, because go-ycsb's Redis binding returns `scan is not supported` from `Scan` (`db/redis/db.go`, line 107).
+Each store started with a fresh load on each instance. The one-processor runs took five rounds, and a round ran workloads A, B, C, F, D, and E in turn, each at 1 thread and then at 64 threads. The workload E results list GoLogDB and etcd, because go-ycsb's Redis binding returns `scan is not supported` from `Scan` (`db/redis/db.go`, line 107). The highest CPU of go-ycsb's three processors was 62 percent in any one-processor run.
 
 ### One Thread
 
 | Store | A | B | C | D | F |
 | --- | --- | --- | --- | --- | --- |
-| GoLogDB | 255 | 1,657 | 4,798 | 1,702 | 373 |
-| etcd | 745 | 1,680 | 2,219 | 1,898 | 948 |
-| Valkey | 610 | 2,872 | 4,697 | 2,839 | 906 |
+| GoLogDB | 269 ± 1 | 2,566 ± 25 | 60,610 ± 720 | 2,582 ± 21 | 401 ± 1 |
+| etcd | 1,032 ± 4 | 4,697 ± 38 | 8,264 ± 90 | 4,735 ± 34 | 1,445 ± 5 |
+| Valkey | 708 ± 8 | 6,543 ± 58 | 58,418 ± 494 | 6,577 ± 57 | 1,096 ± 1 |
 
-Workload E reached 1,135 for GoLogDB and 40 for etcd.
+Workload E reached 1,897 ± 25 for GoLogDB and 41 ± 3 for etcd.
 
 ### 64 Threads
 
 | Store | A | B | C | D | F |
 | --- | --- | --- | --- | --- | --- |
-| GoLogDB | 13,846 | 33,282 | 121,096 | 66,643 | 18,195 |
-| etcd | 2,515 | 4,877 | 8,497 | 6,409 | 3,165 |
-| Valkey | 10,178 | 13,836 | 155,420 | 14,164 | 10,497 |
+| GoLogDB | 13,341 ± 212 | 32,446 ± 1,462 | 118,645 ± 2,125 | 63,689 ± 3,319 | 18,769 ± 378 |
+| etcd | 3,515 ± 157 | 7,075 ± 145 | 13,145 ± 215 | 7,198 ± 109 | 4,454 ± 118 |
+| Valkey | 12,532 ± 129 | 17,066 ± 38 | 154,161 ± 2,006 | 16,910 ± 113 | 13,314 ± 108 |
 
-Workload E reached 4,480 for GoLogDB and 46 for etcd.
-
-### Spread
-
-| Store | Threads | A | B | C | D | F |
-| --- | --- | --- | --- | --- | --- | --- |
-| GoLogDB | 1 | 2.0% | 6.2% | 29.0% | 3.4% | 2.0% |
-| etcd | 1 | 5.9% | 10.8% | 15.5% | 3.9% | 3.1% |
-| Valkey | 1 | 21.7% | 5.8% | 27.1% | 5.1% | 1.2% |
-| GoLogDB | 64 | 11.7% | 80.7% | 12.7% | 24.5% | 27.0% |
-| etcd | 64 | 13.1% | 24.1% | 26.3% | 4.8% | 14.8% |
-| Valkey | 64 | 1.1% | 2.4% | 1.8% | 6.8% | 0.7% |
-
-Workload E's spread was 18.3 percent at 1 thread and 6.3 percent at 64 threads for GoLogDB, and 30.2 and 31.3 percent for etcd. GoLogDB's data directory grew from 1.1 GB after the load to 2.7 GB over the five rounds, against 3.8 GB of memory. Its workload B rate at 64 threads fell to 25,290 in round 3 and 15,231 in round 4, where the server's I/O wait read 73 and 77 percent, and reached 41,871 in round 5.
+Workload E reached 4,518 ± 71 for GoLogDB and 46 ± 3 for etcd.
 
 ### Load Speed
 
 | Store | Inserts per second |
 | --- | --- |
-| GoLogDB | 7,468 |
-| etcd | 2,121 |
-| Valkey | 9,306 |
+| GoLogDB | 7,555 ± 80 |
+| etcd | 2,498 ± 70 |
+| Valkey | 10,357 ± 121 |
 
 ### Four Processors
 
-An m9g.xlarge server with 4 processors ran workloads A, B, C, D, and F at 64 threads, three rounds each on a fresh load, with an m9g.xlarge load generator of 4 processors for each store. These rates come from a separate run with a larger server and three rounds, so they compare only with each other. The second table gives the load generator's highest CPU of the three rounds.
+A server with 4 processors ran workloads A, B, C, D, and F at 64 threads, three rounds each on a fresh load. These rates come from a larger server and three rounds, so they compare only with each other. The second table gives the highest CPU of go-ycsb's four processors in any round of the five instances.
 
 | Store | A | B | C | D | F |
 | --- | --- | --- | --- | --- | --- |
-| GoLogDB | 14,856 | 94,702 | 272,064 | 97,497 | 21,599 |
-| etcd | 10,049 | 14,644 | 31,160 | 14,597 | 10,414 |
-| Valkey | 10,392 | 13,638 | 162,822 | 13,658 | 10,476 |
+| GoLogDB | 14,679 ± 196 | 119,743 ± 1,964 | 359,017 ± 5,171 | 130,377 ± 1,716 | 21,553 ± 312 |
+| etcd | 9,995 ± 74 | 14,656 ± 156 | 33,316 ± 427 | 14,693 ± 97 | 10,388 ± 35 |
+| Valkey | 13,740 ± 217 | 18,644 ± 59 | 157,438 ± 2,167 | 18,599 ± 68 | 14,959 ± 127 |
 
 | Store | A | B | C | D | F |
 | --- | --- | --- | --- | --- | --- |
-| GoLogDB | 2% | 26% | 62% | 27% | 3% |
-| etcd | 5% | 10% | 26% | 10% | 6% |
-| Valkey | 1% | 1% | 55% | 1% | 1% |
+| GoLogDB | 2% | 24% | 69% | 24% | 3% |
+| etcd | 7% | 12% | 31% | 12% | 7% |
+| Valkey | 2% | 2% | 49% | 2% | 2% |
 
 ## In-Process Stores
 
-Each store ran inside the go-ycsb process on the server instance with a sync on every acknowledged write. The runs took five rounds at 64 threads followed by five rounds at 1 thread, and the server's own processor ran the load generator, so the CPU readings in the raw results are the whole machine's. The rows use these settings.
+Each store ran inside the go-ycsb process with a sync on every acknowledged write. Each instance ran five rounds at 64 threads followed by five rounds at 1 thread, and the CPU readings in the raw results are those of the one processor. The rows use these settings.
 
 - The GoLogDB rows use the `store` package with its 2-millisecond group-commit window and two syncs per commit.
 - The bbolt rows write through `Batch` with the default maximum delay of 10 milliseconds, so its 1-thread rates follow that delay.
@@ -88,52 +83,39 @@ Each store ran inside the go-ycsb process on the server instance with a sync on 
 
 | Store | A | B | C | D | E | F |
 | --- | --- | --- | --- | --- | --- | --- |
-| GoLogDB | 268 | 2,619 | 183,883 | 2,655 | 1,996 | 402 |
-| bbolt | 165 | 1,632 | 264,170 | 1,621 | 1,338 | 248 |
-| Badger | 634 | 2,682 | 3,550 | 5,003 | 34 | 976 |
-| Pebble | 776 | 6,504 | 57,058 | 7,955 | 3,877 | 1,152 |
+| GoLogDB | 268 ± 4 | 2,629 ± 21 | 189,033 ± 6,015 | 2,641 ± 13 | 1,999 ± 16 | 400 ± 1 |
+| bbolt | 166 ± 1 | 1,651 ± 23 | 318,108 ± 6,707 | 1,629 ± 10 | 1,462 ± 20 | 248 ± 2 |
+| Badger | 728 ± 7 | 4,506 ± 53 | 14,579 ± 462 | 6,528 ± 68 | 106 ± 2 | 1,093 ± 5 |
+| Pebble | 755 ± 2 | 6,460 ± 48 | 57,288 ± 1,273 | 7,858 ± 33 | 3,840 ± 74 | 1,150 ± 2 |
 
 ### 64 Threads
 
 | Store | A | B | C | D | E | F |
 | --- | --- | --- | --- | --- | --- | --- |
-| GoLogDB | 13,132 | 42,705 | 178,048 | 49,973 | 5,629 | 19,746 |
-| bbolt | 2,233 | 21,629 | 316,338 | 85,535 | 12,023 | 3,343 |
-| Badger | 9,919 | 34,513 | 55,235 | 48,576 | 619 | 14,565 |
-| Pebble | 18,109 | 24,178 | 65,507 | 44,890 | 7,216 | 17,572 |
+| GoLogDB | 13,876 ± 178 | 48,342 ± 2,008 | 178,890 ± 6,962 | 63,896 ± 5,394 | 5,630 ± 65 | 19,920 ± 271 |
+| bbolt | 2,234 ± 1 | 21,421 ± 143 | 322,414 ± 8,344 | 85,541 ± 86 | 12,123 ± 241 | 3,341 ± 4 |
+| Badger | 17,268 ± 164 | 68,339 ± 1,075 | 147,237 ± 2,324 | 110,874 ± 1,447 | 1,380 ± 20 | 26,287 ± 424 |
+| Pebble | 18,676 ± 185 | 24,895 ± 250 | 64,094 ± 3,598 | 46,904 ± 2,123 | 6,884 ± 173 | 21,074 ± 572 |
 
-### Spread
-
-| Store | Threads | A | B | C | D | E | F |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| GoLogDB | 1 | 2.6% | 6.9% | 5.6% | 1.4% | 6.6% | 1.2% |
-| bbolt | 1 | 3.0% | 3.2% | 59.7% | 6.7% | 22.7% | 2.1% |
-| Badger | 1 | 12.9% | 42.2% | 48.0% | 29.4% | 44.9% | 8.0% |
-| Pebble | 1 | 12.7% | 1.2% | 13.4% | 2.4% | 1.5% | 1.0% |
-| GoLogDB | 64 | 48.0% | 47.9% | 14.2% | 75.4% | 9.0% | 27.4% |
-| bbolt | 64 | 6.9% | 7.3% | 9.2% | 1.1% | 3.4% | 7.3% |
-| Badger | 64 | 185.5% | 387.8% | 438.6% | 398.8% | 468.7% | 177.2% |
-| Pebble | 64 | 9.0% | 12.9% | 35.4% | 32.3% | 13.8% | 42.5% |
-
-Badger's rates fell across the five rounds. Its workload C rate at 64 threads fell from 246,339 in round 1 to 4,092 in round 5, and the server's I/O wait read 97 percent from round 3.
+Badger's rates fell across the five rounds at 64 threads. Its workload C rate fell from between 239,000 and 249,000 in round 1 to between 15,200 and 16,200 in round 5 on the five instances, where the processor's I/O wait read 93 to 94 percent. A Badger cell therefore depends on the number of rounds.
 
 ### Load Speed
 
 | Store | Inserts per second |
 | --- | --- |
-| GoLogDB | 7,127 |
-| bbolt | 4,151 |
-| Badger | 10,480 |
-| Pebble | 22,874 |
+| GoLogDB | 7,120 ± 29 |
+| bbolt | 4,148 ± 3 |
+| Badger | 10,457 ± 12 |
+| Pebble | 22,877 ± 365 |
 
 ### GoLogDB In-Process and over TLS
 
-The in-process row runs go-ycsb on the server's one processor, and the TLS row runs it on a separate load generator.
+The in-process row runs the store and go-ycsb together on one processor. The TLS row gives the server one processor and runs go-ycsb on three others of the same instance.
 
 | Path | A | B | C | D | E | F |
 | --- | --- | --- | --- | --- | --- | --- |
-| In-process | 13,132 | 42,705 | 178,048 | 49,973 | 5,629 | 19,746 |
-| Over TLS | 13,846 | 33,282 | 121,096 | 66,643 | 4,480 | 18,195 |
+| In-process | 13,876 ± 178 | 48,342 ± 2,008 | 178,890 ± 6,962 | 63,896 ± 5,394 | 5,630 ± 65 | 19,920 ± 271 |
+| Over TLS | 13,341 ± 212 | 32,446 ± 1,462 | 118,645 ± 2,125 | 63,689 ± 3,319 | 4,518 ± 71 | 18,769 ± 378 |
 
 ## Syncs per Acknowledged Update
 
@@ -235,7 +217,7 @@ The operations added by the range, condition, previous-value, and sequence frame
 The server reads each value into its reply and keeps one reply buffer of at most 256 KiB and one frame buffer for each connection (see [Limits](limits.md)). These runs differ from the runs above in setup, so their rates stay apart from those tables.
 
 - The server ran at commit `58b67f1` on an m9g.xlarge, on one processor (`taskset -c 0`) with plain loopback and a data directory on memory-backed storage, so every sync cost nothing. go-ycsb ran on the three other processors, and each run lasted 30 seconds after a load of 500,000 records of ten 100-byte fields.
-- Cells use the convention in Setup, with the minimum and maximum of the five runs in parentheses.
+- Each cell is the mean of five runs, with the minimum and maximum in parentheses.
 
 | workload, threads | operations per second | p50, µs | p99, µs | bytes allocated per operation | collector's share of the Go runtime's CPU time | peak PSS, MB |
 |---|---|---|---|---|---|---|
@@ -287,5 +269,7 @@ Separate runs without those two settings counted errors from two sources.
 `GOLOGDB_MEASURE=1 TMPDIR=DIRECTORY go test -run TestMeasureSynchronousWrites -v .` in the server's package runs the synchronous-write measurements on the directory's file system.
 
 The `benchmark` command in `benchmark/cmd/benchmark` starts the instances and runs each plan, and `go -C benchmark run ./cmd/benchmark ec2` creates and removes its EC2 resources. The command reads the subnet of the instances from `SUBNET` and the lifetime of each instance from `LIFETIME_MINUTES`. Each instance clones this repository from GitHub, so GitHub must hold the commit that the command names.
+
+For the tables of Network Key-Value Stores and In-Process Stores, `ec2 server` with the plan `replica` and the load generator address 127.0.0.1 prepares an instance of the design's type. `benchmark loopback INDEX DESIGN`, whose `one-processor` design also runs the in-process stores, then runs on it as root in a systemd unit with `HOME=/root` and `STORE_VOLUME=/opt/store-volume`. It leaves its results in `/opt/bench/pub` and writes `loopback.done` there at its end. One `one-processor` instance ran for about 3 hours 45 minutes, and one `four-processor` instance for about 28 minutes.
 
 `benchmark/results/ycsb.csv`, `benchmark/results/extended.csv`, `benchmark/results/synchronous.csv`, and `benchmark/results/readbuffers.csv` summarize the console results. The go-ycsb bindings are in `benchmark/ycsb`, and `benchmark/go-ycsb.patch` holds the changes to go-ycsb that the runs used. The server and its protocol are documented in [Protocol](protocol.md) and [Credentials](credentials.md).

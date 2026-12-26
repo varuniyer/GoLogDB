@@ -125,12 +125,19 @@ func finish(runner *workloadRunner, name string) {
 	}
 }
 
+// inProcessStores holds the go-ycsb properties of each store that runs inside go-ycsb.
+var inProcessStores = map[string][]string{
+	"boltdb":       {"-p", "bolt.path=" + data + "/bolt.db"},
+	"badger":       {"-p", "badger.dir=" + data + "/badger", "-p", "badger.sync_writes=true"},
+	"gologdbstore": {"-p", "gologdbstore.dir=" + data + "/store"},
+	"pebble":       {"-p", "pebble.dir=" + data + "/pebble"},
+}
+
 // serverAction runs one named action on a server instance, which the control endpoint or prepareInstance asks for.
 func serverAction(arguments []string) {
 	out := bench + "/out"
 	makeDirectories(out, storeDirectory)
 	raiseFileLimit()
-	badger := []string{"-p", "badger.dir=" + data + "/badger", "-p", "badger.sync_writes=true"}
 	requireArguments(arguments, 1)
 	action := arguments[0]
 	authority := []string{"-certificate-authority-file", bench + "/pub/ca.pem"}
@@ -268,7 +275,7 @@ func serverAction(arguments []string) {
 		fmt.Println("The job started.")
 	case "badger-run":
 		runner := tagged()
-		runner.database, runner.properties = "badger", badger
+		runner.database, runner.properties = "badger", inProcessStores["badger"]
 		for _, variant := range []string{"nofinish", "finish"} {
 			freshData()
 			runner.recordCount = integer(records)
@@ -293,18 +300,13 @@ func serverAction(arguments []string) {
 		}
 		runner.say("I " + runner.tag + " The badger run is done.")
 		finish(runner, "badger.done")
-	case "embedded-run":
+	case "in-process-run":
 		runner := tagged()
 		requireArguments(arguments, 3)
 		runner.database = arguments[2]
 		freshData()
 		var found bool
-		runner.properties, found = map[string][]string{
-			"boltdb":       {"-p", "bolt.path=" + data + "/bolt.db"},
-			"badger":       badger,
-			"gologdbstore": {"-p", "gologdbstore.dir=" + data + "/store"},
-			"pebble":       {"-p", "pebble.dir=" + data + "/pebble"},
-		}[runner.database]
+		runner.properties, found = inProcessStores[runner.database]
 		if !found {
 			fail("The store " + runner.database + " is unknown.")
 		}
@@ -317,8 +319,8 @@ func serverAction(arguments []string) {
 				}
 			}
 		}
-		runner.say("I " + runner.tag + " The " + runner.database + " embedded run is done.")
-		finish(runner, "embedded.done")
+		runner.say("I " + runner.tag + " The " + runner.database + " in-process run is done.")
+		finish(runner, "in-process.done")
 	case "syncinprocess-run":
 		runner := tagged()
 		emptyResults()

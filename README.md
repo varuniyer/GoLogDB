@@ -143,15 +143,15 @@ Among etcd, FoundationDB, TiKV, Amazon DynamoDB, and Valkey at the versions list
 
 ## Benchmark
 
-go-ycsb ran workloads A to F with 64 threads over 500,000 records of 1 KB against GoLogDB, etcd 3.7.5, and Valkey 9.2.2 with `appendfsync always`. Each server ran over TLS on an m9g.medium with one processor and synced every acknowledged write, and a separate m9g.2xlarge ran the load. Each rate is the mean of five 30-second runs in operations per second.
+go-ycsb ran workloads A to F with 64 threads over 500,000 records of 1 KB against GoLogDB, etcd 3.7.5, and Valkey 9.2.2 with `appendfsync always`. Each server ran over TLS on one processor with 3.9 GB of memory and synced every acknowledged write, and go-ycsb ran on three other processors of the same instance over loopback. Each rate is the mean ± sample standard deviation across five instances, in operations per second, of each instance's mean over five 30-second runs.
 
 | Store | A | B | C | D | F |
 | --- | --- | --- | --- | --- | --- |
-| GoLogDB | 13,846 | 33,282 | 121,096 | 66,643 | 18,195 |
-| etcd | 2,515 | 4,877 | 8,497 | 6,409 | 3,165 |
-| Valkey | 10,178 | 13,836 | 155,420 | 14,164 | 10,497 |
+| GoLogDB | 13,341 ± 212 | 32,446 ± 1,462 | 118,645 ± 2,125 | 63,689 ± 3,319 | 18,769 ± 378 |
+| etcd | 3,515 ± 157 | 7,075 ± 145 | 13,145 ± 215 | 7,198 ± 109 | 4,454 ± 118 |
+| Valkey | 12,532 ± 129 | 17,066 ± 38 | 154,161 ± 2,006 | 16,910 ± 113 | 13,314 ± 108 |
 
-Workload E, the scan workload, reached 4,480 for GoLogDB and 46 for etcd, and go-ycsb's Redis binding returns an error for scans. At 64 threads GoLogDB's rate was the highest of the three on workloads A, B, D, and F, and Valkey's was the highest on workload C. At one thread GoLogDB's workload A rate of 255 was the lowest of the three. The benchmark page holds the 1-thread and 64-thread runs, the in-process stores, the four-processor runs, the synchronous writes across two instances, and the bytes that each extended operation saves (see [Benchmarks](docs/benchmarks.md)).
+Workload E, the scan workload, reached 4,518 ± 71 for GoLogDB and 46 ± 3 for etcd, and go-ycsb's Redis binding returns an error for scans. At 64 threads GoLogDB's rate was the highest of the three on workloads A, B, D, and F, and Valkey's was the highest on workload C. At one thread GoLogDB's rate was the lowest of the three on workloads A, B, D, and F, and the highest on workload C. The benchmark page holds the 1-thread and 64-thread runs, the in-process stores, the four-processor runs, the synchronous writes across two instances, and the bytes that each extended operation saves (see [Benchmarks](docs/benchmarks.md)).
 
 ## Documentation
 
