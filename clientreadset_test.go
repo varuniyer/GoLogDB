@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"math/rand/v2"
 	"net"
 	"slices"
 	"strconv"
@@ -323,6 +324,71 @@ func expectRefused(t *testing.T, err error, refused bool) {
 	}
 }
 
+// checkEveryKindOfChangeRefuses checks that a scan, a count, and a grouped count each refuse after an insert into
+// the range, a re-put, and a delete, and accept after a write outside the range. Both clients are one project.
+func checkEveryKindOfChangeRefuses(t *testing.T, one, other clientUnderTest) {
+	t.Helper()
+	reads := map[string]func(readSetUnderTest){
+		"scan":  func(readSet readSetUnderTest) { drain(t, readSet, prefixScan("k", client.ScanOptions{})) },
+		"count": func(readSet readSetUnderTest) { must(readSet.Count([]byte("k")))(t) },
+		"count by delimiter": func(readSet readSetUnderTest) {
+			must(readSet.CountByDelimiter([]byte("k"), 1))(t)
+		},
+	}
+	changes := map[string]func(){
+		"insert into the range": func() { must(other.Put([]byte("k15"), []byte{}))(t) },
+		"re-put":                func() { must(other.Put([]byte("k1"), []byte("new")))(t) },
+		"delete":                func() { must(other.Delete([]byte("k2")))(t) },
+	}
+	for changeName, change := range changes {
+		for readName, read := range reads {
+			must(other.Delete([]byte("k15")))(t)
+			putEach(t, other, []byte{}, "k1", "k2")
+			err := commitAfter(t, one, func(readSet readSetUnderTest) {
+				read(readSet)
+				change()
+			})
+			if !errors.Is(err, client.ErrReadSetChanged) {
+				t.Fatalf("the %s after the %s committed with %v", readName, changeName, err)
+			}
+		}
+	}
+	expectRefused(t, commitAfter(t, one, func(readSet readSetUnderTest) {
+		reads["scan"](readSet)
+		must(other.Put([]byte("elsewhere"), []byte{}))(t)
+	}), false)
+}
+
+// checkTheRetryLoop checks that a function whose first two calls meet a change commits on its third call, and that
+// two attempts end with ErrReadSetChanged. Both clients are one project.
+func checkTheRetryLoop(t *testing.T, one, other clientUnderTest) {
+	t.Helper()
+	counter := []byte("counter")
+	must(one.Put(counter, []byte("0")))(t)
+	calls := 0
+	increment := func(readSet readSetUnderTest) error {
+		calls++
+		entry, _, err := readSet.Get(counter)
+		if err != nil {
+			return err
+		}
+		if calls < 3 {
+			must(other.Put(counter, entry.Value))(t)
+		}
+		number, err := strconv.Atoi(string(entry.Value))
+		readSet.Put(counter, strconv.AppendInt(nil, int64(number+1), 10))
+		return err
+	}
+	expectEqual(t, one.run(t, 5, increment), nil)
+	expectEqual(t, calls, 3)
+	calls = 0
+	expectRefused(t, one.run(t, 2, increment), true)
+	expectEqual(t, calls, 2)
+	if err := one.run(t, 0, increment); err == nil || !strings.Contains(err.Error(), "attempts is at least 1") {
+		t.Fatalf("a run of 0 attempts answered %v", err)
+	}
+}
+
 func TestClientsEachReadRecordsItsCondition(t *testing.T) {
 	forEachStubFixture(t, func(t *testing.T, fixture stubFixture) {
 		one, other := fixture.login(), fixture.login()
@@ -432,6 +498,12 @@ func TestClientsCommitSendsOnlyWhatACheckNeeds(t *testing.T) {
 	})
 }
 
+func TestClientsEveryKindOfChangeRefuses(t *testing.T) {
+	forEachStubFixture(t, func(t *testing.T, fixture stubFixture) {
+		checkEveryKindOfChangeRefuses(t, fixture.login(), fixture.login())
+	})
+}
+
 func TestClientsASequenceBelowTheMinimumRefuses(t *testing.T) {
 	forEachStubFixture(t, func(t *testing.T, fixture stubFixture) {
 		one := fixture.login()
@@ -507,5 +579,200 @@ func TestClientsReadSetLimits(t *testing.T) {
 		expectEqual(t, len(after), len(before))
 		_, _, err := one.Transaction(slices.Repeat([]client.Condition{client.RangeCondition{}}, 17), nil)
 		expectStatus(t, err, statusInvalid)
+	})
+}
+
+func TestClientsTheRetryLoop(t *testing.T) {
+	forEachStubFixture(t, func(t *testing.T, fixture stubFixture) {
+		one := fixture.login()
+		checkTheRetryLoop(t, one, fixture.login())
+		sequence, before := fixture.stub.snapshot()
+		entry, _, err := one.Get([]byte("counter"))
+		expectEqual(t, []any{entry, err}, []any{client.Entry{Key: []byte("counter"), Value: []byte("1"), Version: sequence, HasValue: true}, nil})
+		failure := errors.New("the function failed")
+		err = one.run(t, 3, func(readSet readSetUnderTest) error {
+			readSet.Put([]byte("never"), []byte{})
+			return failure
+		})
+		expectEqual(t, errors.Is(err, failure), true)
+		_, after := fixture.stub.snapshot()
+		expectEqual(t, len(after), len(before))
+		_, found, err := one.Get([]byte("never"))
+		expectEqual(t, []any{found, err}, []any{false, nil})
+	})
+}
+
+// A sequentialModel is a model of the store whose log of changes decides which reads a later write invalidates.
+type sequentialModel struct {
+	versions map[string]uint64
+	sequence uint64
+	log      []struct {
+		sequence uint64
+		key      string
+	}
+}
+
+func (model *sequentialModel) write(key string, deletion bool) {
+	if _, held := model.versions[key]; deletion && !held {
+		return
+	}
+	model.sequence++
+	if deletion {
+		delete(model.versions, key)
+	} else {
+		model.versions[key] = model.sequence
+	}
+	model.log = append(model.log, struct {
+		sequence uint64
+		key      string
+	}{model.sequence, key})
+}
+
+func (model *sequentialModel) changedSince(since uint64, seen func(string) bool) bool {
+	for _, change := range model.log {
+		if change.sequence > since && seen(change.key) {
+			return true
+		}
+	}
+	return false
+}
+
+func TestClientsAgainstASequentialModel(t *testing.T) {
+	forEachStubFixture(t, func(t *testing.T, fixture stubFixture) {
+		generator := rand.New(rand.NewPCG(2026, 0))
+		one, other := fixture.login(), fixture.login()
+		model := &sequentialModel{versions: map[string]uint64{}}
+		universe := numbered(12)
+		writeByOtherClient := func() {
+			for range generator.IntN(3) {
+				key := universe[generator.IntN(len(universe))]
+				deletion := generator.IntN(2) == 0
+				if deletion {
+					must(other.Delete([]byte(key)))(t)
+				} else {
+					must(other.Put([]byte(key), []byte("v")))(t)
+				}
+				model.write(key, deletion)
+			}
+		}
+		outcomes := map[bool]int{}
+		for range 200 {
+			writeByOtherClient()
+			// Each read adds a function that says whether a later write invalidated it.
+			var reads []func() bool
+			unread := slices.Clone(universe)
+			err := commitAfter(t, one, func(readSet readSetUnderTest) {
+				for range 1 + generator.IntN(4) {
+					choice := generator.IntN(4)
+					start := universe[generator.IntN(len(universe))]
+					end := ""
+					if index := generator.IntN(len(universe) + 1); index < len(universe) {
+						end = universe[index]
+					}
+					since := model.sequence
+					switch {
+					case choice == 0 && len(unread) > 0:
+						index := generator.IntN(len(unread))
+						key := unread[index]
+						unread = slices.Delete(unread, index, index+1)
+						entry, _, err := readSet.Get([]byte(key))
+						expectEqual(t, err, nil)
+						reads = append(reads, func() bool { return model.versions[key] != entry.Version })
+					case choice == 1:
+						prefix := start[:2]
+						must(readSet.Count([]byte(prefix)))(t)
+						reads = append(reads, func() bool {
+							return model.changedSince(since, func(key string) bool { return strings.HasPrefix(key, prefix) })
+						})
+					default:
+						limit := []*uint32{nil, new(uint32(1)), new(uint32(3))}[generator.IntN(3)]
+						backwards := generator.IntN(2) == 0
+						entries := drain(t, readSet, rangeScan(start, end, client.ScanOptions{Reverse: backwards, Limit: limit}))
+						last := ""
+						if limit != nil && len(entries) == int(*limit) {
+							last = string(entries[len(entries)-1].Key)
+							more := slices.ContainsFunc(slices.Collect(maps.Keys(model.versions)), func(key string) bool {
+								return inRange(key, start, end) && (backwards && key < last || !backwards && key > last)
+							})
+							if !more {
+								last = ""
+							}
+						}
+						reads = append(reads, func() bool {
+							return model.changedSince(since, func(key string) bool {
+								return inRange(key, start, end) && (last == "" || backwards && key >= last || !backwards && key <= last)
+							})
+						})
+					}
+					writeByOtherClient()
+				}
+			})
+			refused := slices.ContainsFunc(reads, func(changed func() bool) bool { return changed() })
+			expectRefused(t, err, refused)
+			outcomes[refused]++
+			if !refused {
+				model.write("out", false)
+			}
+		}
+		if min(outcomes[true], outcomes[false]) <= 40 {
+			t.Fatalf("the outcomes are %v", outcomes)
+		}
+		sequence, _ := fixture.stub.snapshot()
+		expectEqual(t, sequence, model.sequence)
+	})
+}
+
+func TestClientsConcurrentTransfersKeepTheTotal(t *testing.T) {
+	const accounts = 4
+	forEachStubFixture(t, func(t *testing.T, fixture stubFixture) {
+		setup := fixture.login()
+		for number := range accounts {
+			must(setup.Put(fmt.Appendf(nil, "account/%d", number), []byte("100")))(t)
+		}
+		var threads sync.WaitGroup
+		for seed := range uint64(8) {
+			connection := fixture.login()
+			threads.Add(1)
+			go func() {
+				defer threads.Done()
+				generator := rand.New(rand.NewPCG(seed, 0))
+				for range 25 {
+					chosen := generator.Perm(accounts)
+					source, target := fmt.Sprintf("account/%d", chosen[0]), fmt.Sprintf("account/%d", chosen[1])
+					err := connection.run(t, 10_000, func(readSet readSetUnderTest) error {
+						entries, err := readSet.open(t, prefixScan("account/", client.ScanOptions{}))(0)
+						if err != nil {
+							return err
+						}
+						balances := map[string]int{}
+						for _, entry := range entries {
+							balances[string(entry.Key)], err = strconv.Atoi(string(entry.Value))
+							if err != nil {
+								return err
+							}
+						}
+						count, err := readSet.Count([]byte("account/"))
+						if err != nil || count != accounts {
+							return errors.Join(err, errors.New("an account is missing"))
+						}
+						readSet.Put([]byte(source), strconv.AppendInt(nil, int64(balances[source]-1), 10))
+						readSet.Put([]byte(target), strconv.AppendInt(nil, int64(balances[target]+1), 10))
+						return nil
+					})
+					if err != nil {
+						t.Error(err)
+						return
+					}
+				}
+			}()
+		}
+		threads.Wait()
+		total := 0
+		for _, entry := range drain(t, setup, rangeScan("account/", "account0", client.ScanOptions{})) {
+			balance, err := strconv.Atoi(string(entry.Value))
+			expectEqual(t, err, nil)
+			total += balance
+		}
+		expectEqual(t, total, 100*accounts)
 	})
 }

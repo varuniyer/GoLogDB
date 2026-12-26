@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"GoLogDB/caps"
 	"GoLogDB/client"
 )
 
@@ -330,6 +331,32 @@ func TestClientsPreviousValues(t *testing.T) {
 		must(one.Put([]byte("empty"), []byte{}))(t)
 		expectEqual(t, must(one.DeleteReturningPrevious([]byte("empty")))(t).Entry,
 			&client.Entry{Key: []byte("empty"), Value: []byte{}, Version: removed.Version + 2, HasValue: true})
+	})
+}
+
+func TestClientsReadSetAgainstTheServer(t *testing.T) {
+	forEachClientFixture(t, func(t *testing.T, fixture clientFixture) {
+		one, other := fixture.one, fixture.loginAs("one", "the password of one")
+		checkEveryKindOfChangeRefuses(t, one, other)
+		checkTheRetryLoop(t, one, other)
+		putEach(t, one, []byte{}, "a", "k1", "k2")
+		expectEqual(t, must(one.Sequence())(t), must(other.Sequence())(t))
+		readSet := one.readSet(t)
+		_, _, err := readSet.Get([]byte("a"))
+		expectEqual(t, err, nil)
+		must(other.Put([]byte("a"), []byte("changed")))(t)
+		readSet.Put([]byte("out"), []byte{})
+		expectEqual(t, errors.Is(readSet.Commit(false), client.ErrReadSetChanged), true)
+		readSet = one.readSet(t)
+		must(readSet.open(t, rangeScan("k", "l", client.ScanOptions{Limit: new(uint32(1))}))(0))(t)
+		must(other.Put([]byte("k2"), []byte("outside the range that was read")))(t)
+		readSet.Put([]byte("out"), []byte{})
+		expectEqual(t, readSet.Commit(false), nil)
+		over := slices.Repeat([]client.Condition{client.RangeCondition{Sequence: must(one.Sequence())(t)}}, caps.RangeConditions+1)
+		_, _, err = one.Transaction(over, nil)
+		expectStatus(t, err, statusInvalid)
+		_, _, err = one.Transaction([]client.Condition{client.RangeCondition{Sequence: must(one.Sequence())(t) + 1}}, nil)
+		expectStatus(t, err, statusInvalid)
 	})
 }
 

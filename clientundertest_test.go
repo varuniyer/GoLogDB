@@ -59,6 +59,7 @@ type clientUnderTest interface {
 	SetCompressionDictionary(number uint32, dictionary []byte) error
 	DeleteProjectKeys(name string) (uint64, error)
 	readSet(t *testing.T) readSetUnderTest
+	run(t *testing.T, attempts int, function func(readSetUnderTest) error) error
 }
 
 // A dialer connects one client, over TLS when certificateAuthorityFile is set.
@@ -123,6 +124,10 @@ func dialGoClient(t *testing.T, address, certificateAuthorityFile, name, passwor
 func (c goClient) open(t *testing.T, call scanCall) scanner { return openGoScan(t, c.Client, call) }
 
 func (c goClient) readSet(*testing.T) readSetUnderTest { return goReadSet{c.NewReadSetTransaction()} }
+
+func (c goClient) run(_ *testing.T, attempts int, function func(readSetUnderTest) error) error {
+	return c.RunReadSetTransaction(attempts, func(readSet *client.ReadSetTransaction) error { return function(goReadSet{readSet}) })
+}
 
 type goReadSet struct{ *client.ReadSetTransaction }
 

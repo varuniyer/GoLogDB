@@ -38,6 +38,24 @@ func (c *Client) NewReadSetTransaction() *ReadSetTransaction {
 	return &ReadSetTransaction{client: c, positions: map[string]int{}, written: map[string]Effect{}}
 }
 
+// RunReadSetTransaction calls function with a new read set and commits it, and repeats both while they fail with
+// ErrReadSetChanged, for at most attempts calls. Any other failure ends the loop at once.
+func (c *Client) RunReadSetTransaction(attempts int, function func(*ReadSetTransaction) error) error {
+	if attempts < 1 {
+		return errors.New("attempts is at least 1.")
+	}
+	for attempt := 1; ; attempt++ {
+		readSet := c.NewReadSetTransaction()
+		err := function(readSet)
+		if err == nil && !readSet.committed {
+			err = readSet.Commit(false)
+		}
+		if attempt == attempts || !errors.Is(err, ErrReadSetChanged) {
+			return err
+		}
+	}
+}
+
 func (r *ReadSetTransaction) record(key []byte, version uint64, found bool) error {
 	position, seen := r.positions[string(key)]
 	if !seen {

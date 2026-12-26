@@ -10,7 +10,25 @@ A reply whose status is another one than OK or Refused is a `*ServerError` with 
 
 ## Read Set
 
-`Client.NewReadSetTransaction` returns a read set. The read set records and sends the conditions that [Python Client](python-client.md#read-set) lists. A refusal is `ErrReadSetChanged`. A call of `Commit(false)` sends writes, and `Commit(true)` also sends the conditions of a read set that holds only reads.
+`Client.NewReadSetTransaction` returns a read set, and `Client.RunReadSetTransaction(attempts, function)` runs a function with a new one until its commit succeeds. The read set records and sends the conditions that [Python Client](python-client.md#read-set) lists. A refusal is `ErrReadSetChanged`. A call of `Commit(false)` sends writes, and `Commit(true)` also sends the conditions of a read set that holds only reads.
+
+```go
+err := connection.RunReadSetTransaction(10, func(readSet *client.ReadSetTransaction) error {
+	balances := map[string]int{}
+	for entry, err := range readSet.Scan([]byte("account/"), client.ScanOptions{}) {
+		if err != nil {
+			return err
+		}
+		balances[string(entry.Key)], err = strconv.Atoi(string(entry.Value))
+		if err != nil {
+			return err
+		}
+	}
+	readSet.Put([]byte("account/a"), strconv.AppendInt(nil, int64(balances["account/a"]-1), 10))
+	readSet.Put([]byte("account/b"), strconv.AppendInt(nil, int64(balances["account/b"]+1), 10))
+	return nil
+})
+```
 
 ## Options
 
