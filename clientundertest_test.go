@@ -1,6 +1,7 @@
 package main
 
 import (
+	"iter"
 	"testing"
 
 	"GoLogDB/client"
@@ -8,9 +9,25 @@ import (
 
 // The tests of the clients run each scenario against the Go client in GoLogDB/client through clientUnderTest.
 
+// A scanCall is one call of Scan, whose prefix is from, or of ScanRange, whose start is from.
+type scanCall struct {
+	ranged  bool
+	from    []byte
+	end     *[]byte
+	options client.ScanOptions
+}
+
+// A scanner returns the next entries of one scan, at most limit of them, or all that remain for a limit of 0.
+type scanner func(limit int) ([]client.Entry, error)
+
 type clientUnderTest interface {
 	Get(key []byte) (client.Entry, bool, error)
 	Version(key []byte) (uint64, bool, error)
+	MultiGet(keys [][]byte) ([]*client.Entry, error)
+	Count(prefix []byte) (uint64, error)
+	CountByDelimiter(prefix []byte, delimiter byte) ([]client.Group, error)
+	CountByLength(prefix []byte, length uint32) ([]client.Group, error)
+	open(t *testing.T, call scanCall) scanner
 	GetIfVersionDiffers(key []byte, version uint64) (client.Entry, bool, error)
 	Sequence() (uint64, error)
 	Put(key, value []byte) (uint64, error)
@@ -18,6 +35,7 @@ type clientUnderTest interface {
 	PutReturningPrevious(key, value []byte) (client.Previous, error)
 	Delete(key []byte) (uint64, error)
 	DeleteReturningPrevious(key []byte) (client.Previous, error)
+	DeleteRange(start []byte, end *[]byte, limit *uint32) (uint64, error)
 	Lease(key, owner []byte, milliseconds uint64) (client.Lease, error)
 	SetCredential(name, password string) error
 	SetCompressionDictionary(number uint32, dictionary []byte) error
@@ -56,4 +74,24 @@ func dialGoClient(t *testing.T, address, certificateAuthorityFile, name, passwor
 	}
 	t.Cleanup(func() { connected.Close() })
 	return goClient{connected}, nil
+}
+
+func (c goClient) open(t *testing.T, call scanCall) scanner {
+	entries := c.Scan(call.from, call.options)
+	if call.ranged {
+		entries = c.ScanRange(call.from, call.end, call.options)
+	}
+	next, stop := iter.Pull2(entries)
+	t.Cleanup(stop)
+	return func(limit int) ([]client.Entry, error) {
+		var taken []client.Entry
+		for limit == 0 || len(taken) < limit {
+			entry, err, more := next()
+			if !more || err != nil {
+				return taken, err
+			}
+			taken = append(taken, entry)
+		}
+		return taken, nil
+	}
 }

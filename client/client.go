@@ -3,12 +3,15 @@ package client
 
 import (
 	"bufio"
+	"bytes"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
+	"iter"
+	"math"
 	"net"
 	"os"
 	"time"
@@ -19,9 +22,14 @@ const (
 	protocolVersion = 1
 
 	operationGet                      = 1
+	operationMultiGet                 = 2
+	operationScan                     = 3
+	operationCount                    = 4
 	operationPut                      = 5
 	operationDelete                   = 6
 	operationLease                    = 8
+	operationRangeScan                = 9
+	operationRangeDelete              = 10
 	operationSequence                 = 11
 	operationPutReturningPrevious     = 12
 	operationDeleteReturningPrevious  = 13
@@ -34,6 +42,12 @@ const (
 	statusUnconfirmed    = 11
 
 	flagKeysOnly = 1
+	flagReverse  = 2
+	flagResume   = 4
+
+	groupingNone        = 0
+	groupingByDelimiter = 1
+	groupingByLength    = 2
 )
 
 // defaultTimeout is the Timeout of a new Client.
@@ -78,6 +92,12 @@ type Entry struct {
 // A Pair is a key and a value to put.
 type Pair struct{ Key, Value []byte }
 
+// A Group is a group's key and the number of keys in it.
+type Group struct {
+	Key   []byte
+	Count uint64
+}
+
 // Previous is the reply of a write that returns the previous value: the write's version, or sequence number for a
 // delete, and the entry that the write replaced, which is nil when the key was absent before the write.
 type Previous struct {
@@ -90,6 +110,29 @@ type Previous struct {
 type Lease struct {
 	Taken  bool
 	Expiry uint64
+}
+
+// endKey returns a range's end as the protocol writes it, where an empty key states a range that is open above.
+func endKey(end *[]byte) []byte {
+	if end == nil {
+		return nil
+	}
+	return *end
+}
+
+// PrefixEnd returns the end key of the range of the keys that start with prefix, or nil for the range of an empty
+// prefix or of a prefix of 0xff bytes alone, which is open above.
+func PrefixEnd(prefix []byte) *[]byte {
+	bound := prefix
+	for len(bound) > 0 && bound[len(bound)-1] == 0xff {
+		bound = bound[:len(bound)-1]
+	}
+	if len(bound) == 0 {
+		return nil
+	}
+	end := bytes.Clone(bound)
+	end[len(end)-1]++
+	return &end
 }
 
 func appendBytes(body, content []byte) []byte {
@@ -142,6 +185,16 @@ func (f *fields) uint64() uint64 {
 }
 
 func (f *fields) bytes() []byte { return f.take(int(f.uint32())) }
+
+// count reads a number of items, each of which the reply holds in at least one byte.
+func (f *fields) count() int {
+	number := int(f.uint32())
+	if number > len(f.rest) {
+		f.err = errShortReply
+		return 0
+	}
+	return number
+}
 
 // A Client is one connection that logs in with one credential. One goroutine uses it at a time. Timeout bounds
 // each write of requests and each read of a reply, and starts at one minute.
@@ -285,6 +338,143 @@ func (c *Client) GetIfVersionDiffers(key []byte, version uint64) (Entry, bool, e
 	return c.get(key, 0, version)
 }
 
+// MultiGet returns one Entry for each key, in the keys' order, with nil for a key that the project lacks.
+func (c *Client) MultiGet(keys [][]byte) ([]*Entry, error) {
+	var entries []*Entry
+	for len(entries) < len(keys) {
+		remaining := keys[len(entries):]
+		body := binary.BigEndian.AppendUint32([]byte{operationMultiGet}, uint32(len(remaining)))
+		for _, key := range remaining {
+			body = appendBytes(body, key)
+		}
+		reply, err := c.call(body)
+		if err != nil {
+			return nil, err
+		}
+		reply.flag()
+		answered := reply.count()
+		if answered < 1 || answered > len(remaining) {
+			return nil, errors.Join(reply.err, errShortReply)
+		}
+		for _, key := range remaining[:answered] {
+			var entry *Entry
+			if reply.flag() {
+				version := reply.uint64()
+				entry = &Entry{key, reply.bytes(), version, true}
+			}
+			entries = append(entries, entry)
+		}
+		if reply.err != nil {
+			return nil, reply.err
+		}
+	}
+	return entries, nil
+}
+
+// ScanOptions change which entries a scan yields. Reverse yields them from the last key to the first, and KeysOnly
+// leaves each Value nil. A Limit is the most entries that the scan yields. A scan with a Cursor starts past
+// that key in the scan's order, and an empty key is a key like any other.
+type ScanOptions struct {
+	Reverse, KeysOnly bool
+	Limit             *uint32
+	Cursor            *[]byte
+}
+
+// entries yields a scan's entries a page at a time. The opening holds the operation and its range, and a range
+// scan's reply starts with a sequence number.
+func (c *Client) entries(opening []byte, options ScanOptions) iter.Seq2[Entry, error] {
+	return func(yield func(Entry, error) bool) {
+		var flags byte
+		if options.KeysOnly {
+			flags |= flagKeysOnly
+		}
+		if options.Reverse {
+			flags |= flagReverse
+		}
+		var after []byte
+		if options.Cursor != nil {
+			flags, after = flags|flagResume, *options.Cursor
+		}
+		for more, yielded := true, uint32(0); more && (options.Limit == nil || yielded < *options.Limit); {
+			limit := uint32(math.MaxUint32)
+			if options.Limit != nil {
+				limit = *options.Limit - yielded
+			}
+			body := appendBytes(append(bytes.Clone(opening), flags), after)
+			reply, err := c.call(binary.BigEndian.AppendUint32(body, limit))
+			if err != nil {
+				yield(Entry{}, err)
+				return
+			}
+			if opening[0] == operationRangeScan {
+				reply.uint64()
+			}
+			more = reply.flag()
+			for range reply.count() {
+				entry := Entry{Key: reply.bytes(), Version: reply.uint64()}
+				if !options.KeysOnly {
+					entry.Value, entry.HasValue = reply.bytes(), true
+				}
+				if reply.err != nil {
+					break
+				}
+				after, yielded = bytes.Clone(entry.Key), yielded+1
+				if !yield(entry, nil) {
+					return
+				}
+			}
+			if reply.err != nil {
+				yield(Entry{}, reply.err)
+				return
+			}
+			flags |= flagResume
+		}
+	}
+}
+
+// Scan yields the entries whose keys start with prefix, in key order. Each page reads the store at its own request.
+func (c *Client) Scan(prefix []byte, options ScanOptions) iter.Seq2[Entry, error] {
+	return c.entries(request(operationScan, prefix), options)
+}
+
+// ScanRange yields the entries whose keys lie from start up to end, which the range leaves out, and otherwise it
+// scans as Scan does. A nil end leaves the range open above.
+func (c *Client) ScanRange(start []byte, end *[]byte, options ScanOptions) iter.Seq2[Entry, error] {
+	return c.entries(request(operationRangeScan, start, endKey(end)), options)
+}
+
+func countBody(prefix []byte, grouping byte, parameter uint32) []byte {
+	return binary.BigEndian.AppendUint32(append(request(operationCount, prefix), grouping), parameter)
+}
+
+// Count returns the number of keys that start with prefix.
+func (c *Client) Count(prefix []byte) (uint64, error) {
+	return c.number(countBody(prefix, groupingNone, 0))
+}
+
+func (c *Client) grouped(prefix []byte, grouping byte, parameter uint32) ([]Group, error) {
+	reply, err := c.call(countBody(prefix, grouping, parameter))
+	if err != nil {
+		return nil, err
+	}
+	var found []Group
+	for range reply.count() {
+		found = append(found, Group{reply.bytes(), reply.uint64()})
+	}
+	return found, reply.err
+}
+
+// CountByDelimiter counts the keys under prefix in groups. A key's group is the key through the first delimiter
+// byte after prefix.
+func (c *Client) CountByDelimiter(prefix []byte, delimiter byte) ([]Group, error) {
+	return c.grouped(prefix, groupingByDelimiter, uint32(delimiter))
+}
+
+// CountByLength counts the keys under prefix in groups. A key's group is its first length bytes.
+func (c *Client) CountByLength(prefix []byte, length uint32) ([]Group, error) {
+	return c.grouped(prefix, groupingByLength, length)
+}
+
 // Sequence returns the sequence number of the state that the server holds now. A replica returns its own.
 func (c *Client) Sequence() (uint64, error) { return c.number([]byte{operationSequence}) }
 
@@ -349,6 +539,34 @@ func (c *Client) DeleteReturningPrevious(key []byte) (Previous, error) {
 // Delete removes the key and returns the sequence number of the removal.
 func (c *Client) Delete(key []byte) (uint64, error) {
 	return c.number(request(operationDelete, key))
+}
+
+// DeleteRange removes the keys from start up to end, which the range leaves out, and returns their number. It sends
+// requests that each delete at most limit keys, which is at least 1, or the server's cap for a nil limit.
+func (c *Client) DeleteRange(start []byte, end *[]byte, limit *uint32) (uint64, error) {
+	chunk := uint32(math.MaxUint32)
+	if limit != nil {
+		if *limit < 1 {
+			return 0, errors.New("A range delete's limit is at least 1.")
+		}
+		chunk = *limit
+	}
+	var deleted uint64
+	for more := true; more; {
+		reply, err := c.call(binary.BigEndian.AppendUint32(request(operationRangeDelete, start, endKey(end)), chunk))
+		if err != nil {
+			return deleted, err
+		}
+		reply.uint64()
+		deleted += reply.uint64()
+		more = reply.flag()
+		// The next request starts just past the last deleted key.
+		start = append(bytes.Clone(reply.bytes()), 0)
+		if reply.err != nil {
+			return deleted, reply.err
+		}
+	}
+	return deleted, nil
 }
 
 // Lease asks for the key's lease for the owner, which the server grants unless another owner's lease is running.

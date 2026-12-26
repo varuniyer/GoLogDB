@@ -158,7 +158,7 @@ Workload E, the scan workload, reached 4,518 ± 71 for GoLogDB and 46 ± 3 for e
 - [Server](docs/server.md) lists the server's flags and states how it commits.
 - [Protocol](docs/protocol.md) states every frame that a client and the server exchange.
 - [Credentials](docs/credentials.md) states what a project's credential and the administrative credential reach, and how they change while the server runs.
-- [Go Client](docs/go-client.md) lists the Go client's calls and errors.
+- [Go Client](docs/go-client.md) lists the Go client's calls, errors, and scan options.
 - [Python Client](docs/python-client.md) lists the Python client's calls and states how its read set records reads and commits them.
 - [Operations](docs/operations.md) lists the reads and writes of the package and states what a version is.
 - [File Formats and Recovery](docs/format.md) states the bytes of the log, the tree, and the value files and how the store checkpoints and recovers.

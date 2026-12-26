@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"crypto/tls"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -73,6 +75,72 @@ func expectStatus(t *testing.T, err error, status byte) {
 	}
 }
 
+func drain(t *testing.T, source clientUnderTest, call scanCall) []client.Entry {
+	t.Helper()
+	return must(source.open(t, call)(0))(t)
+}
+
+func expectEntries(t *testing.T, got []client.Entry, want []client.Entry) {
+	t.Helper()
+	if !slices.EqualFunc(got, want, func(a, b client.Entry) bool { return reflect.DeepEqual(a, b) }) {
+		t.Fatalf("got %d entries %.300v, and want %d entries %.300v", len(got), got, len(want), want)
+	}
+}
+
+func expectKeys(t *testing.T, entries []client.Entry, want ...string) {
+	t.Helper()
+	var keys []string
+	for _, entry := range entries {
+		keys = append(keys, string(entry.Key))
+	}
+	expectEqual(t, keys, want)
+}
+
+func putEach(t *testing.T, writer clientUnderTest, value []byte, keys ...string) []client.Entry {
+	t.Helper()
+	pairs := make([]client.Pair, len(keys))
+	for i, key := range keys {
+		pairs[i] = client.Pair{Key: []byte(key), Value: value}
+	}
+	versions := must(writer.PutMany(pairs))(t)
+	entries := make([]client.Entry, len(keys))
+	for i, key := range keys {
+		entries[i] = client.Entry{Key: []byte(key), Value: value, Version: versions[i], HasValue: true}
+	}
+	return entries
+}
+
+func reversed(entries []client.Entry) []client.Entry {
+	backwards := slices.Clone(entries)
+	slices.Reverse(backwards)
+	return backwards
+}
+
+func prefixScan(prefix string, options client.ScanOptions) scanCall {
+	return scanCall{from: []byte(prefix), options: options}
+}
+
+// endOf returns the end of a range, which is open above for an empty string.
+func endOf(end string) *[]byte {
+	if end == "" {
+		return nil
+	}
+	return new([]byte(end))
+}
+
+func rangeScan(start, end string, options client.ScanOptions) scanCall {
+	return scanCall{ranged: true, from: []byte(start), end: endOf(end), options: options}
+}
+
+// numbered returns the keys k00 and up.
+func numbered(count int) []string {
+	keys := make([]string, count)
+	for i := range keys {
+		keys[i] = fmt.Sprintf("k%02d", i)
+	}
+	return keys
+}
+
 func TestClientsGetPutDelete(t *testing.T) {
 	forEachClientFixture(t, func(t *testing.T, fixture clientFixture) {
 		one, key := fixture.one, []byte("k")
@@ -96,6 +164,108 @@ func TestClientsGetPutDelete(t *testing.T) {
 		expectEqual(t, must(one.Delete(key))(t), second+1)
 		_, found, err = one.Get(key)
 		expectEqual(t, []any{found, err}, []any{false, nil})
+	})
+}
+
+func TestClientsMultiGetAndScanAcrossPages(t *testing.T) {
+	forEachClientFixture(t, func(t *testing.T, fixture clientFixture) {
+		one, megabyte, keys := fixture.one, bytes.Repeat([]byte("v"), 1<<20), numbered(20)
+		expected := putEach(t, one, megabyte, keys...)
+		for i := range expected {
+			expectEqual(t, expected[i].Version, expected[0].Version+uint64(i))
+		}
+		wanted := [][]byte{}
+		var found []*client.Entry
+		for i := range expected {
+			wanted, found = append(wanted, expected[i].Key), append(found, &expected[i])
+		}
+		expectEqual(t, must(one.MultiGet(append(wanted, []byte("absent"))))(t), append(found, nil))
+		expectEqual(t, len(must(one.MultiGet(nil))(t)), 0)
+		expectEntries(t, drain(t, one, prefixScan("", client.ScanOptions{})), expected)
+		expectEntries(t, drain(t, one, prefixScan("", client.ScanOptions{Reverse: true})), reversed(expected))
+		expectEntries(t, drain(t, one, prefixScan("k1", client.ScanOptions{Limit: new(uint32(3))})), expected[10:13])
+		expectEntries(t, drain(t, one, prefixScan("k1", client.ScanOptions{Reverse: true, Limit: new(uint32(11))})), reversed(expected[10:]))
+		var bare []client.Entry
+		for _, entry := range expected {
+			bare = append(bare, client.Entry{Key: entry.Key, Version: entry.Version})
+		}
+		expectEntries(t, drain(t, one, prefixScan("", client.ScanOptions{KeysOnly: true})), bare)
+		expectEntries(t, drain(t, one, prefixScan("x", client.ScanOptions{})), nil)
+	})
+}
+
+func TestClientsRangeScan(t *testing.T) {
+	forEachClientFixture(t, func(t *testing.T, fixture clientFixture) {
+		one, megabyte := fixture.one, bytes.Repeat([]byte("v"), 1<<20)
+		expected := putEach(t, one, megabyte, append(numbered(20), "\xff", "\xff\xff")...)
+		expectEntries(t, drain(t, one, rangeScan("", "", client.ScanOptions{})), expected)
+		expectEntries(t, drain(t, one, rangeScan("k05", "k08", client.ScanOptions{})), expected[5:8])
+		expectEntries(t, drain(t, one, rangeScan("k18", "", client.ScanOptions{})), expected[18:])
+		expectEntries(t, drain(t, one, rangeScan("k18", "", client.ScanOptions{Reverse: true})), reversed(expected[18:]))
+		expectEntries(t, drain(t, one, rangeScan("k05", "k08", client.ScanOptions{Reverse: true})), reversed(expected[5:8]))
+		expectEntries(t, drain(t, one, rangeScan("k05", "k15", client.ScanOptions{Limit: new(uint32(3))})), expected[5:8])
+		expectEntries(t, drain(t, one, rangeScan("k08", "k05", client.ScanOptions{})), nil)
+		expectEntries(t, drain(t, one, rangeScan("k05", "k05", client.ScanOptions{})), nil)
+		expectEntries(t, drain(t, one, rangeScan("\xff", "", client.ScanOptions{})), expected[20:])
+		expectEntries(t, must(one.open(t, rangeScan("k19", "\xff\xff", client.ScanOptions{KeysOnly: true}))(2))(t), []client.Entry{
+			{Key: []byte("k19"), Version: expected[19].Version}, {Key: []byte("\xff"), Version: expected[20].Version}})
+		for _, prefix := range []string{"k1", "k", "\xff", "", "k1\xff"} {
+			ranged := scanCall{ranged: true, from: []byte(prefix), end: client.PrefixEnd([]byte(prefix))}
+			expectEntries(t, drain(t, one, ranged), drain(t, one, prefixScan(prefix, client.ScanOptions{})))
+		}
+		for prefix, end := range map[string]string{"a": "b", "a\xff": "b", "a\ufffd": "a\ufffe", "\xff": "", "": ""} {
+			expectEqual(t, client.PrefixEnd([]byte(prefix)), endOf(end))
+		}
+		expectEntries(t, drain(t, one, rangeScan("", "", client.ScanOptions{Limit: new(uint32(0))})), nil)
+	})
+}
+
+func TestClientsDeleteRange(t *testing.T) {
+	forEachClientFixture(t, func(t *testing.T, fixture clientFixture) {
+		one, keys := fixture.one, numbered(25)
+		deleteRange := func(start, end string, limit *uint32) uint64 {
+			return must(one.DeleteRange([]byte(start), endOf(end), limit))(t)
+		}
+		everything := prefixScan("", client.ScanOptions{})
+		putEach(t, one, []byte{}, keys...)
+		expectEqual(t, deleteRange("k20", "k10", nil), uint64(0))
+		expectEqual(t, deleteRange("k05", "k10", new(uint32(2))), uint64(5))
+		expectKeys(t, drain(t, one, everything), slices.Concat(keys[:5], keys[10:])...)
+		expectEqual(t, deleteRange("k15", "", new(uint32(4))), uint64(10))
+		expectKeys(t, drain(t, one, everything), slices.Concat(keys[:5], keys[10:15])...)
+		expectEqual(t, deleteRange("", "", nil), uint64(10))
+		expectEntries(t, drain(t, one, everything), nil)
+		expectEqual(t, deleteRange("", "", nil), uint64(0))
+		if _, err := one.DeleteRange(nil, nil, new(uint32(0))); err == nil {
+			t.Fatal("a range delete with the limit 0 passed")
+		}
+		putEach(t, one, []byte{}, "", "\x00", "a", "a\x00", "a\x00\x00", "b")
+		expectEqual(t, deleteRange("", "", new(uint32(1))), uint64(6))
+		expectEntries(t, drain(t, one, everything), nil)
+	})
+}
+
+func TestClientsRangeDeleteStaysInItsProject(t *testing.T) {
+	forEachClientFixture(t, func(t *testing.T, fixture clientFixture) {
+		putEach(t, fixture.one, []byte{}, "a", "\xff")
+		two := fixture.loginAs("two", "the password of two")
+		putEach(t, two, []byte{}, "a", "\xff")
+		expectEqual(t, must(two.DeleteRange(nil, nil, nil))(t), uint64(2))
+		expectKeys(t, drain(t, fixture.one, rangeScan("", "", client.ScanOptions{})), "a", "\xff")
+		expectEqual(t, must(fixture.one.DeleteRange([]byte("\xff"), nil, nil))(t), uint64(1))
+	})
+}
+
+func TestClientsCounts(t *testing.T) {
+	forEachClientFixture(t, func(t *testing.T, fixture clientFixture) {
+		one := fixture.one
+		putEach(t, one, []byte{}, "a/1", "a/2", "b/1", "c")
+		expectEqual(t, must(one.Count(nil))(t), uint64(4))
+		expectEqual(t, must(one.Count([]byte("a/")))(t), uint64(2))
+		expectEqual(t, must(one.CountByDelimiter(nil, '/'))(t),
+			[]client.Group{{Key: []byte("a/"), Count: 2}, {Key: []byte("b/"), Count: 1}, {Key: []byte("c"), Count: 1}})
+		expectEqual(t, must(one.CountByLength(nil, 1))(t),
+			[]client.Group{{Key: []byte("a"), Count: 2}, {Key: []byte("b"), Count: 1}, {Key: []byte("c"), Count: 1}})
 	})
 }
 
