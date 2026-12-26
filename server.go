@@ -39,8 +39,6 @@ const (
 	semaphoreBytes            = 128 << 20
 	deletedKeysPerCommit      = 4096
 	maxRangeDeleteKeys        = 100_000
-	maxKeyConditions          = 10_000
-	maxRangeConditions        = 16
 )
 
 // limits holds the limits that a test lowers on its own server.

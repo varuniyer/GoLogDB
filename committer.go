@@ -7,6 +7,7 @@ import (
 	"log"
 	"time"
 
+	"GoLogDB/caps"
 	"GoLogDB/store"
 )
 
@@ -163,8 +164,8 @@ func apply(transaction *store.Transaction, queued *write, now time.Time, returne
 			conditions[i] = store.Condition{OnRange: true, HasEnd: true, Since: required.since}
 			conditions[i].Key, conditions[i].End = queued.from.storedRange(required.key, required.end)
 		}
-		if ranges > maxRangeConditions || len(conditions)-ranges > maxKeyConditions {
-			return append([]byte{statusInvalid}, fmt.Sprintf("A transaction names at most %d range conditions and %d key conditions.", maxRangeConditions, maxKeyConditions)...)
+		if ranges > caps.RangeConditions || len(conditions)-ranges > caps.KeyConditions {
+			return append([]byte{statusInvalid}, fmt.Sprintf("A transaction names at most %d range conditions and %d key conditions.", caps.RangeConditions, caps.KeyConditions)...)
 		}
 		var sums []byte
 		applied, err := transaction.Batch(conditions, func() error {

@@ -20,7 +20,8 @@ type scanCall struct {
 // A scanner returns the next entries of one scan, at most limit of them, or all that remain for a limit of 0.
 type scanner func(limit int) ([]client.Entry, error)
 
-type clientUnderTest interface {
+// readingClient holds the reads that a connection and a read set share.
+type readingClient interface {
 	Get(key []byte) (client.Entry, bool, error)
 	Version(key []byte) (uint64, bool, error)
 	MultiGet(keys [][]byte) ([]*client.Entry, error)
@@ -28,6 +29,20 @@ type clientUnderTest interface {
 	CountByDelimiter(prefix []byte, delimiter byte) ([]client.Group, error)
 	CountByLength(prefix []byte, length uint32) ([]client.Group, error)
 	open(t *testing.T, call scanCall) scanner
+}
+
+type readSetUnderTest interface {
+	readingClient
+	Put(key, value []byte)
+	Delete(key []byte)
+	Add(key []byte, amount int64)
+	Commit(checkReads bool) error
+	Result() (client.Result, bool)
+	ReadSequence() (uint64, bool)
+}
+
+type clientUnderTest interface {
+	readingClient
 	GetIfVersionDiffers(key []byte, version uint64) (client.Entry, bool, error)
 	Sequence() (uint64, error)
 	Put(key, value []byte) (uint64, error)
@@ -43,6 +58,7 @@ type clientUnderTest interface {
 	ListCredentials() ([]string, error)
 	SetCompressionDictionary(number uint32, dictionary []byte) error
 	DeleteProjectKeys(name string) (uint64, error)
+	readSet(t *testing.T) readSetUnderTest
 }
 
 // A dialer connects one client, over TLS when certificateAuthorityFile is set.
@@ -59,6 +75,30 @@ func mustDial(t *testing.T, dial dialer, address, certificateAuthorityFile, name
 		t.Fatal(err)
 	}
 	return connected
+}
+
+// openGoScan opens a scan of a connection or of a read set.
+func openGoScan(t *testing.T, source interface {
+	Scan(prefix []byte, options client.ScanOptions) iter.Seq2[client.Entry, error]
+	ScanRange(start []byte, end *[]byte, options client.ScanOptions) iter.Seq2[client.Entry, error]
+}, call scanCall) scanner {
+	entries := source.Scan(call.from, call.options)
+	if call.ranged {
+		entries = source.ScanRange(call.from, call.end, call.options)
+	}
+	next, stop := iter.Pull2(entries)
+	t.Cleanup(stop)
+	return func(limit int) ([]client.Entry, error) {
+		var taken []client.Entry
+		for limit == 0 || len(taken) < limit {
+			entry, err, more := next()
+			if !more || err != nil {
+				return taken, err
+			}
+			taken = append(taken, entry)
+		}
+		return taken, nil
+	}
 }
 
 type goClient struct{ *client.Client }
@@ -80,22 +120,12 @@ func dialGoClient(t *testing.T, address, certificateAuthorityFile, name, passwor
 	return goClient{connected}, nil
 }
 
-func (c goClient) open(t *testing.T, call scanCall) scanner {
-	entries := c.Scan(call.from, call.options)
-	if call.ranged {
-		entries = c.ScanRange(call.from, call.end, call.options)
-	}
-	next, stop := iter.Pull2(entries)
-	t.Cleanup(stop)
-	return func(limit int) ([]client.Entry, error) {
-		var taken []client.Entry
-		for limit == 0 || len(taken) < limit {
-			entry, err, more := next()
-			if !more || err != nil {
-				return taken, err
-			}
-			taken = append(taken, entry)
-		}
-		return taken, nil
-	}
+func (c goClient) open(t *testing.T, call scanCall) scanner { return openGoScan(t, c.Client, call) }
+
+func (c goClient) readSet(*testing.T) readSetUnderTest { return goReadSet{c.NewReadSetTransaction()} }
+
+type goReadSet struct{ *client.ReadSetTransaction }
+
+func (r goReadSet) open(t *testing.T, call scanCall) scanner {
+	return openGoScan(t, r.ReadSetTransaction, call)
 }

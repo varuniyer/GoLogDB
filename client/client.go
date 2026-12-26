@@ -177,6 +177,7 @@ func (c AtValue) appendCondition(body []byte) []byte {
 // An Effect is a Put, Delete, or Add.
 type Effect interface {
 	appendEffect(body []byte) []byte
+	key() []byte
 }
 
 type Put struct{ Key, Value []byte }
@@ -200,6 +201,12 @@ func (e Delete) appendEffect(body []byte) []byte {
 func (e Add) appendEffect(body []byte) []byte {
 	return binary.BigEndian.AppendUint64(appendBytes(append(body, effectAdd), e.Key), uint64(e.Amount))
 }
+
+func (e Put) key() []byte { return e.Key }
+
+func (e Delete) key() []byte { return e.Key }
+
+func (e Add) key() []byte { return e.Key }
 
 // endKey returns a range's end as the protocol writes it, where an empty key states a range that is open above.
 func endKey(end *[]byte) []byte {
@@ -283,6 +290,14 @@ func (f *fields) count() int {
 		return 0
 	}
 	return number
+}
+
+func (f *fields) groups() ([]Group, error) {
+	var found []Group
+	for range f.count() {
+		found = append(found, Group{f.bytes(), f.uint64()})
+	}
+	return found, f.err
 }
 
 // A Client is one connection that logs in with one credential. One goroutine uses it at a time. Timeout bounds
@@ -469,9 +484,18 @@ type ScanOptions struct {
 	Cursor            *[]byte
 }
 
+// scanRecord is what one range scan of a read set has read: the sequence number of its first reply, the key it
+// read last, and whether it read to the end of its range.
+type scanRecord struct {
+	start                        []byte
+	last, end                    *[]byte
+	reverse, sequenced, finished bool
+	sequence                     uint64
+}
+
 // entries yields a scan's entries a page at a time. The opening holds the operation and its range, and a range
-// scan's reply starts with a sequence number.
-func (c *Client) entries(opening []byte, options ScanOptions) iter.Seq2[Entry, error] {
+// scan's reply starts with a sequence number, which record takes with the last key that the caller takes.
+func (c *Client) entries(opening []byte, options ScanOptions, record *scanRecord) iter.Seq2[Entry, error] {
 	return func(yield func(Entry, error) bool) {
 		var flags byte
 		if options.KeysOnly {
@@ -496,7 +520,10 @@ func (c *Client) entries(opening []byte, options ScanOptions) iter.Seq2[Entry, e
 				return
 			}
 			if opening[0] == operationRangeScan {
-				reply.uint64()
+				sequence := reply.uint64()
+				if record != nil && !record.sequenced && reply.err == nil {
+					record.sequence, record.sequenced = sequence, true
+				}
 			}
 			more = reply.flag()
 			for range reply.count() {
@@ -508,6 +535,9 @@ func (c *Client) entries(opening []byte, options ScanOptions) iter.Seq2[Entry, e
 					break
 				}
 				after, yielded = bytes.Clone(entry.Key), yielded+1
+				if record != nil {
+					record.last = new(after)
+				}
 				if !yield(entry, nil) {
 					return
 				}
@@ -516,6 +546,9 @@ func (c *Client) entries(opening []byte, options ScanOptions) iter.Seq2[Entry, e
 				yield(Entry{}, reply.err)
 				return
 			}
+			if record != nil && !more {
+				record.finished = true
+			}
 			flags |= flagResume
 		}
 	}
@@ -523,13 +556,13 @@ func (c *Client) entries(opening []byte, options ScanOptions) iter.Seq2[Entry, e
 
 // Scan yields the entries whose keys start with prefix, in key order. Each page reads the store at its own request.
 func (c *Client) Scan(prefix []byte, options ScanOptions) iter.Seq2[Entry, error] {
-	return c.entries(request(operationScan, prefix), options)
+	return c.entries(request(operationScan, prefix), options, nil)
 }
 
 // ScanRange yields the entries whose keys lie from start up to end, which the range leaves out, and otherwise it
 // scans as Scan does. A nil end leaves the range open above.
 func (c *Client) ScanRange(start []byte, end *[]byte, options ScanOptions) iter.Seq2[Entry, error] {
-	return c.entries(request(operationRangeScan, start, endKey(end)), options)
+	return c.entries(request(operationRangeScan, start, endKey(end)), options, nil)
 }
 
 func countBody(prefix []byte, grouping byte, parameter uint32) []byte {
@@ -546,11 +579,7 @@ func (c *Client) grouped(prefix []byte, grouping byte, parameter uint32) ([]Grou
 	if err != nil {
 		return nil, err
 	}
-	var found []Group
-	for range reply.count() {
-		found = append(found, Group{reply.bytes(), reply.uint64()})
-	}
-	return found, reply.err
+	return reply.groups()
 }
 
 // CountByDelimiter counts the keys under prefix in groups. A key's group is the key through the first delimiter

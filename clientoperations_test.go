@@ -75,7 +75,7 @@ func expectStatus(t *testing.T, err error, status byte) {
 	}
 }
 
-func drain(t *testing.T, source clientUnderTest, call scanCall) []client.Entry {
+func drain(t *testing.T, source readingClient, call scanCall) []client.Entry {
 	t.Helper()
 	return must(source.open(t, call)(0))(t)
 }

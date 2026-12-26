@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"testing"
 
+	"GoLogDB/caps"
 	"GoLogDB/store"
 )
 
@@ -82,8 +83,8 @@ func TestRangeConditionLimits(t *testing.T) {
 		}
 		return transactionRequest(conditions, nil)
 	}
-	client.must(t, statusOK, ranges(maxRangeConditions, sequence))
-	client.must(t, statusInvalid, ranges(maxRangeConditions+1, sequence))
+	client.must(t, statusOK, ranges(caps.RangeConditions, sequence))
+	client.must(t, statusInvalid, ranges(caps.RangeConditions+1, sequence))
 	client.must(t, statusInvalid, ranges(1, sequence+1))
 	keys := func(count int) []byte {
 		conditions := make([]condition, count)
@@ -92,8 +93,8 @@ func TestRangeConditionLimits(t *testing.T) {
 		}
 		return transactionRequest(conditions, nil)
 	}
-	client.must(t, statusOK, keys(maxKeyConditions))
-	client.must(t, statusInvalid, keys(maxKeyConditions+1))
+	client.must(t, statusOK, keys(caps.KeyConditions))
+	client.must(t, statusInvalid, keys(caps.KeyConditions+1))
 	// A range that holds one key more than the 1,000,000 that docs/limits.md gives as the scan limit.
 	if err := runningServer.store.Update(func(transaction *store.Transaction) error {
 		for i := range 1_000_001 {

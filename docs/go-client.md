@@ -8,6 +8,10 @@ The methods map to the operations of [Protocol](protocol.md): `Get`, `Version`, 
 
 A reply whose status is another one than OK or Refused is a `*ServerError` with the status. Status 10 is a `*TooFewReplicas`, and status 11 is an `*UnconfirmedWrite` that holds the commit's sequence number. Both unwrap to a `*ServerError`. [Python Client](python-client.md#synchronous-writes) states what each status means for the write.
 
+## Read Set
+
+`Client.NewReadSetTransaction` returns a read set. The read set records and sends the conditions that [Python Client](python-client.md#read-set) lists. A refusal is `ErrReadSetChanged`. A call of `Commit(false)` sends writes, and `Commit(true)` also sends the conditions of a read set that holds only reads.
+
 ## Options
 
 `ScanOptions.Limit`, `ScanOptions.Cursor`, and the limit of `DeleteRange` are pointers, such as `new(uint32(10))`. The end of `ScanRange`, `DeleteRange`, and `RangeCondition` is a pointer too.
